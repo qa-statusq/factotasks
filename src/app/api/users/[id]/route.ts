@@ -60,7 +60,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (b.password.length > 200) return fail("Password is too long");
     update.password_hash = await hashPassword(b.password);
     update.must_change_password = true;
-    await Promise.all([sb.from("push_subscriptions").delete().eq("user_id", id), sb.from("auth_throttle").delete().eq("key", `email:${String(target.email).toLowerCase()}`)]);
+    // A reset unlocks the account: its account-wide key and every per-address key (LIKE wildcards escaped).
+    const mailKey = `email:${String(target.email).toLowerCase()}`;
+    const likeSafe = mailKey.replace(/[\\%_]/g, (c) => "\\" + c);
+    await Promise.all([
+      sb.from("push_subscriptions").delete().eq("user_id", id),
+      sb.from("auth_throttle").delete().eq("key", mailKey),
+      sb.from("auth_throttle").delete().like("key", `${likeSafe}|ip:%`),
+    ]);
     changes.push("password reset");
   }
   if ("first_name" in b || "last_name" in b) {

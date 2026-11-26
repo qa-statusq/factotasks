@@ -150,19 +150,24 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
   const { id } = await params;
   if (!isUuid(id)) return fail("Meeting not found", 404);
-  // Its files and recordings leave storage for good first (their rows go with the meeting).
+  // The meeting row goes FIRST (files, recordings and notes cascade); the stored files are removed
+  // only once that succeeded, after the response — a failed delete never leaves a meeting whose
+  // recordings are already gone.
   const sb = getSupabase();
   const [files, recs] = await Promise.all([
     sb.from("meeting_attachments").select("drive_file_id, preview_file_id").eq("meeting_id", id),
     sb.from("meeting_recordings").select("drive_file_id").eq("meeting_id", id),
   ]);
+  if (files.error || recs.error) return serverError((files.error ?? recs.error)!);
   const fileRows = (files.data ?? []) as { drive_file_id: string | null; preview_file_id: string | null }[];
   const driveIds = [...fileRows.flatMap((f) => [f.drive_file_id, f.preview_file_id]), ...((recs.data ?? []) as { drive_file_id: string | null }[]).map((f) => f.drive_file_id)].filter((x): x is string => !!x);
-  for (const f of driveIds) await deleteFile(f).catch(() => undefined);
   // One round trip: delete and read back the title for the activity log.
   const { data: gone, error } = await sb.from("meetings").delete().eq("id", id).select("title").maybeSingle();
   if (error) return serverError(error);
   if (!gone) return fail("Meeting not found", 404);
+  after(async () => {
+    for (let i = 0; i < driveIds.length; i += 4) await Promise.all(driveIds.slice(i, i + 4).map((f) => deleteFile(f).catch(() => undefined)));
+  });
   after(() => logActivity({ action: "meeting.delete", entityType: "meeting", entityId: id, summary: `Deleted meeting “${gone.title}”` }));
   return ok();
 }

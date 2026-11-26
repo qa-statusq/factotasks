@@ -5,8 +5,8 @@ import { ok, fail, serverError, readJsonObject, memberJson, storageFail } from "
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUuid } from "@/lib/validate";
 import { renameFile, deleteFile, unshareFile } from "@/lib/google-drive";
-import { loadRecording, loadShares, canManage, canUpload, publicRecording, recordingFileName } from "@/lib/recordings";
-import { canAccessRecording } from "@/lib/series-access";
+import { loadRecording, loadShares, canManage, publicRecording, recordingFileName } from "@/lib/recordings";
+import { canAccessRecording, canKeepUploading } from "@/lib/series-access";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +57,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const rec = await loadRecording(id);
   if (!rec) return fail("Recording not found", 404);
   // An admin deletes any recording; the person recording may discard their own one while it is still open.
-  if (!canManage(u) && !(rec.status !== "ready" && canUpload(u, rec))) return fail("Only an admin can delete a recording", 403);
+  if (!canManage(u) && !(rec.status !== "ready" && (await canKeepUploading(u, rec)))) return fail("Only an admin can delete a recording", 403);
   if (rec.drive_file_id) {
     try {
       // Shares first, so nobody keeps access even if the delete falls back to the bin.

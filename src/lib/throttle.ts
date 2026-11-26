@@ -1,29 +1,88 @@
 import { getSupabase } from "./supabase";
 
-const MAX_FAILS = 5; // attempts before lockout (per e-mail; the per-address cap is a fixed window in the login route)
+const MAX_FAILS = 5; // wrong passwords for ONE e-mail from ONE address before that pair is locked
+const ACCOUNT_FAILS = 25; // wrong passwords for one e-mail from ANY address (spread-out guessing) before the account is
 const BASE_LOCK_MIN = 15; // first lockout duration (minutes), escalates
 
-const capFor = (_key: string) => MAX_FAILS;
+/**
+ * Two keys per sign-in (see accountKeys): the tight cap is per e-mail AND address, so someone who
+ * only knows a teammate's e-mail can lock that pair — their own connection — but not the teammate;
+ * the account-wide cap is a backstop that only guessing from many addresses at once reaches.
+ */
+const capFor = (key: string) => (key.includes("|ip:") ? MAX_FAILS : ACCOUNT_FAILS);
+
+/** The throttle keys for one sign-in attempt. */
+export function accountKeys(mail: string, ip: string): string[] {
+  return [`email:${mail}|ip:${ip}`, `email:${mail}`];
+}
 
 interface ThrottleState {
   locked: boolean;
   retryAfterSec: number;
 }
 
-/** Best-effort client IP from proxy headers. The FIRST x-forwarded-for entry
- * is client-supplied and trivially spoofable behind Google's load balancers
- * (Firebase App Hosting appends the REAL client IP at the END of the chain) —
- * an attacker rotating fake first entries could bypass every IP-keyed limit.
- * The LAST entry is written by trusted infrastructure, so key on that. */
+/* ---- client address behind proxies ---- */
+
+/** IPv4 dotted quad → 32-bit number (null for anything else). */
+function ipv4(ip: string): number | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  if (o.some((x) => x > 255)) return null;
+  return ((o[0] << 24) >>> 0) + (o[1] << 16) + (o[2] << 8) + o[3];
+}
+
+/** "a.b.c.d/n" or a single address → a matcher. IPv6 entries match exactly (lower-cased). */
+function matcher(spec: string): (ip: string) => boolean {
+  const [base, bits] = spec.trim().toLowerCase().split("/");
+  const b = ipv4(base);
+  if (b === null) return (ip) => ip.toLowerCase() === base;
+  const n = bits === undefined ? 32 : Math.max(0, Math.min(32, Number(bits) || 0));
+  const mask = n === 0 ? 0 : (0xffffffff << (32 - n)) >>> 0;
+  return (ip) => {
+    const v = ipv4(ip);
+    return v !== null && ((v & mask) >>> 0) === ((b & mask) >>> 0);
+  };
+}
+
+/**
+ * Hops that are never the visitor: private / loopback networks, Google's load-balancer and
+ * health-check ranges, and whatever XFF_TRUSTED_PROXIES lists (comma-separated addresses or
+ * CIDRs — e.g. the app's own load-balancer address if the hosting appends it).
+ */
+const PROXY_SPECS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "35.191.0.0/16", "130.211.0.0/22", "::1"];
+let proxyMatchers: ((ip: string) => boolean)[] | null = null;
+function isProxy(ip: string): boolean {
+  if (!proxyMatchers) {
+    const extra = (process.env.XFF_TRUSTED_PROXIES || "").split(",").map((s) => s.trim()).filter(Boolean);
+    proxyMatchers = [...PROXY_SPECS, ...extra].map(matcher);
+  }
+  const v6 = ip.toLowerCase();
+  if (v6.startsWith("fc") || v6.startsWith("fd") || v6.startsWith("fe80:")) return true; // IPv6 private / link-local
+  return proxyMatchers.some((m) => m(ip));
+}
+
+let shapeLogged = false;
+/**
+ * Best-effort client IP from proxy headers. The FIRST x-forwarded-for entry is client-supplied and
+ * trivially spoofable (an attacker rotating fake first entries could bypass every IP-keyed limit), so
+ * the chain is read from the RIGHT — the end written by trusted infrastructure — skipping hops that
+ * are proxies (isProxy). If the hosting appends a public load-balancer address that isn't in a known
+ * range, name it in XFF_TRUSTED_PROXIES, or set XFF_TRUSTED_HOPS to the number of trailing hops to drop.
+ */
 export function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
     const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
-    // XFF_TRUSTED_HOPS = how many trailing entries were added by YOUR proxies
-    // (0 = none, so the last entry is the client; 1 = one load balancer appended
-    // itself after the client, so the client is second-to-last). Default 0.
+    if (!shapeLogged && parts.length) {
+      // Once per instance, no addresses: lets an admin confirm in the logs how many hops arrive.
+      shapeLogged = true;
+      console.info(`[throttle] x-forwarded-for carries ${parts.length} entr${parts.length === 1 ? "y" : "ies"}`);
+    }
     const hops = Math.max(0, Math.min(5, Number(process.env.XFF_TRUSTED_HOPS) || 0));
-    const pick = parts[parts.length - 1 - hops] ?? parts[0];
+    let i = parts.length - 1 - hops;
+    while (i > 0 && isProxy(parts[i])) i--;
+    const pick = parts[Math.max(0, i)];
     if (pick) return pick;
   }
   return req.headers.get("x-real-ip") || "unknown";

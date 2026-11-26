@@ -187,6 +187,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** Delete (admin; creator while still "todo"). */
+/* ---- stored files of a deleted task ---- */
+type StoredFile = { storage_path?: string | null; drive_file_id?: string | null; preview_file_id?: string | null };
+
+/** Best effort, a few at a time, after the response: Drive files and any legacy bucket objects. */
+async function removeStoredFiles(files: StoredFile[], tag: string): Promise<void> {
+  const driveIds = files.flatMap((f) => [f.drive_file_id, f.preview_file_id]).filter((x): x is string => !!x);
+  for (let i = 0; i < driveIds.length; i += 4) await Promise.all(driveIds.slice(i, i + 4).map((d) => deleteFile(d).catch(() => undefined)));
+  // Only rows that really live in the legacy bucket (Drive-backed ones have no storage path).
+  const paths = files.map((f) => f.storage_path).filter((p): p is string => !!p);
+  if (paths.length) {
+    const { error } = await getSupabase().storage.from("attachments").remove(paths);
+    if (error) console.error(`[${tag}] attachment cleanup failed:`, error);
+  }
+}
+
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
@@ -196,20 +211,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const own = await loadOwnership(id);
   if (!own) return fail("Task not found", 404);
   if (!canDeleteTask(u, own)) return fail("Only an admin can delete a task once work has started", 403);
-  // Attachments in storage go first (the DB rows cascade with the task).
+  // The task row goes FIRST (its attachment rows cascade); the stored files are removed only once
+  // that succeeded — a failed delete must never leave a task whose files are already gone.
   const sb = getSupabase();
   const { data: files, error: fErr } = await sb.from("task_attachments").select("storage_path, drive_file_id, preview_file_id").eq("task_id", id);
   if (fErr) return serverError(fErr);
-  for (const f of (files ?? []) as { drive_file_id?: string | null; preview_file_id?: string | null }[]) {
-    if (f.drive_file_id) await deleteFile(f.drive_file_id).catch(() => undefined);
-    if (f.preview_file_id) await deleteFile(f.preview_file_id).catch(() => undefined);
-  }
-  if (files?.length) {
-    const { error: sErr } = await sb.storage.from("attachments").remove(files.map((f) => f.storage_path as string));
-    if (sErr) console.error("[tasks] attachment cleanup failed:", sErr);
-  }
   const { error } = await sb.from("tasks").delete().eq("id", id);
   if (error) return serverError(error);
+  after(() => removeStoredFiles((files ?? []) as StoredFile[], "tasks"));
   after(() =>
     logActivity({ action: "task.delete", entityType: "task", entityId: id, summary: `Deleted ${taskRef(own.number)} “${own.title}”`, metadata: { number: own.number } })
   );

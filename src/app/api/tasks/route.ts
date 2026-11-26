@@ -155,9 +155,9 @@ export async function GET(req: NextRequest) {
   } else if (sort === "due") {
     q = q.order("due_date", { ascending: true, nullsFirst: false }).order("number", { ascending: false }).range(offset, offset + limit);
   } else {
-    // priority: urgent first. Ordering by a CASE isn't expressible through
-    // PostgREST, so sort the (bounded) page server-side after fetching.
-    q = q.order("updated_at", { ascending: false }).range(offset, offset + limit);
+    // priority: urgent first, then nearest due date — ordered IN SQL (priority_order, 040), so
+    // every page continues where the last one stopped.
+    q = q.order("priority_order", { ascending: true }).order("due_date", { ascending: true, nullsFirst: false }).order("number", { ascending: false }).range(offset, offset + limit);
   }
   if (keyset) q = q.limit(limit + 1);
 
@@ -166,11 +166,7 @@ export async function GET(req: NextRequest) {
   const rows = (data || []) as unknown as { task_card: TaskCard; updated_at: string; created_at: string; id: string; number: number }[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
-  let tasks = page.map((r) => r.task_card);
-  if (sort === "priority") {
-    const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-    tasks = [...tasks].sort((a, b) => rank[a.priority] - rank[b.priority] || (a.due_date || "9").localeCompare(b.due_date || "9"));
-  }
+  const tasks = page.map((r) => r.task_card);
   const last = page[page.length - 1];
   let nextCursor: string | null = null;
   if (hasMore && last) {

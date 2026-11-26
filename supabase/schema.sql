@@ -259,6 +259,10 @@ create index if not exists tasks_due_idx       on tasks (due_date) where status 
 create index if not exists tasks_requested_idx on tasks (requested_at) where requested_status is not null;
 create index if not exists tasks_completed_idx on tasks (completed_at desc) where completed_at is not null;
 create index if not exists tasks_created_idx   on tasks (created_at desc);
+-- (040) Priority as a sortable number (urgent 0 … low 3): the task list orders by it IN SQL, so
+-- "sort by priority" is right across pages, not just within the loaded one.
+alter table tasks add column if not exists priority_order smallint generated always as (case priority when 'urgent' then 0 when 'high' then 1 when 'medium' then 2 else 3 end) stored;
+create index if not exists tasks_priority_order_idx on tasks (priority_order, due_date, number desc);
 -- Upgrades from before 005: widen the status checks for 'partial' (partly released).
 alter table tasks drop constraint if exists tasks_status_check;
 alter table tasks add constraint tasks_status_check check (status in ('todo','in_progress','in_review','on_hold','partial','done','cancelled'));
@@ -1500,6 +1504,32 @@ $$;
 
 -- (023) The task ids on a meeting's agenda (pending + done in its window, pinned ones
 -- included) without building a single card — the Tasks screen's "Meeting" filter.
+-- (040) The meetings a member may open — those of their series, and the one-time meetings they
+-- were added to — worked out IN the database, so the request never carries a growing id list.
+-- Returns table rows: the API embeds series / creator / counts on top as for a plain select.
+create or replace function member_meetings(p_user uuid)
+returns setof meetings
+language sql
+stable
+set search_path = public
+as $$
+  select m.* from meetings m
+  where m.series_id in (select sm.series_id from meeting_series_members sm where sm.user_id = p_user)
+     or (m.series_id is null and exists (select 1 from meeting_members mb where mb.meeting_id = m.id and mb.user_id = p_user));
+$$;
+
+-- (040) The recordings of those meetings.
+create or replace function member_recordings(p_user uuid)
+returns setof meeting_recordings
+language sql
+stable
+set search_path = public
+as $$
+  select r.* from meeting_recordings r join meetings m on m.id = r.meeting_id
+  where m.series_id in (select sm.series_id from meeting_series_members sm where sm.user_id = p_user)
+     or (m.series_id is null and exists (select 1 from meeting_members mb where mb.meeting_id = m.id and mb.user_id = p_user));
+$$;
+
 create or replace function meeting_task_ids(p_meeting uuid)
 returns setof uuid
 language sql

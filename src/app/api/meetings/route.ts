@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
 import { MEETING_SELECT, SERIES_SELECT, shapeMeeting, shapeSeries, defaultTitle, ensureDefaultSeries, scopeForMember, normalizeScope } from "@/lib/meetings";
-import { memberSeriesIds, memberMeetingIds, closeOverdueMeetings } from "@/lib/series-access";
+import { closeOverdueMeetings, memberSeriesIds, memberMeetingIds } from "@/lib/series-access";
 import { NO_APPS_ID } from "@/lib/meeting-agenda";
 import { visibleAppIds } from "@/lib/visibility";
 
@@ -17,16 +17,29 @@ export async function GET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   await closeOverdueMeetings();
-  let q = getSupabase().from("meetings").select(MEETING_SELECT).order("held_at", { ascending: false }).limit(200);
-  if (u.role !== "admin") {
-    const [mine, oneTime] = await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+  const sb = getSupabase();
+  let data: unknown[] | null;
+  let error: unknown;
+  if (u.role === "admin") {
+    ({ data, error } = await sb.from("meetings").select(MEETING_SELECT).order("held_at", { ascending: false }).limit(200));
+  } else {
+    // A member: their series' meetings and their one-time meetings, worked out in SQL (member_meetings,
+    // 040) — the request stays the same size however many meetings they have been part of.
+    const [list, inSeries, inOneTime] = await Promise.all([
+      sb.rpc("member_meetings", { p_user: u.uid }).select(MEETING_SELECT).order("held_at", { ascending: false }).limit(200),
+      sb.from("meeting_series_members").select("series_id", { count: "exact", head: true }).eq("user_id", u.uid),
+      sb.from("meeting_members").select("meeting_id", { count: "exact", head: true }).eq("user_id", u.uid),
+    ]);
     // (037) A meetings-only member not yet added to any meeting sees an empty list, not an error.
-    if (!mine.length && !oneTime.length) return u.meetingsOnly ? memberJson(u, { meetings: [] }) : NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
-    // Ids are validated uuids from our own tables, so the PostgREST filter string is safe.
-    const parts = [mine.length ? `series_id.in.(${mine.join(",")})` : "", oneTime.length ? `id.in.(${oneTime.join(",")})` : ""].filter(Boolean);
-    q = q.or(parts.join(","));
+    if (!list.error && !(inSeries.count ?? 0) && !(inOneTime.count ?? 0)) return u.meetingsOnly ? memberJson(u, { meetings: [] }) : NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
+    ({ data, error } = list as unknown as { data: unknown[] | null; error: unknown });
+    if (error) {
+      // member_meetings not there yet (code deployed before migration 040): the id-list query.
+      const [mine, oneTime] = await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+      const parts = [mine.length ? `series_id.in.(${mine.join(",")})` : "", oneTime.length ? `id.in.(${oneTime.join(",")})` : ""].filter(Boolean);
+      ({ data, error } = parts.length ? await sb.from("meetings").select(MEETING_SELECT).or(parts.join(",")).order("held_at", { ascending: false }).limit(200) : { data: [], error: null });
+    }
   }
-  const { data, error } = await q;
   if (error) return serverError(error);
   // A member's copy names only the apps they may see (the label still knows the meeting is limited).
   const allowed = await visibleAppIds(u);

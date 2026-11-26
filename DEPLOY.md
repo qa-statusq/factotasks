@@ -51,9 +51,11 @@ Backend `factotasks` was created on 2026-10-22; rollouts run automatically on ev
 # apart from the other panels' secrets in the same Firebase project.
 firebase apphosting:secrets:set FACTOTASKS_SUPABASE_SERVICE_ROLE_KEY --project pf-balance-vspl
 firebase apphosting:secrets:set FACTOTASKS_AUTH_SECRET --project pf-balance-vspl
-# Optional: XFF_TRUSTED_HOPS=1 if a load balancer in front of App Hosting appends
-# its own address to X-Forwarded-For (the login throttle keys on the client IP;
-# default 0 = the last entry is the client).
+# Client IP for rate limits: X-Forwarded-For is read from the right, skipping private and
+# Google load-balancer ranges automatically. The server logs "[throttle] x-forwarded-for
+# carries N entries" once per instance. If a public proxy address you know is appended, set
+# XFF_TRUSTED_PROXIES=<ip or CIDR>[,…] (plain env in apphosting.yaml), or as a last resort
+# XFF_TRUSTED_HOPS=<number of trailing hops to drop>.
 firebase apphosting:secrets:set FACTOTASKS_CRON_SECRET --project pf-balance-vspl
 firebase apphosting:secrets:set FACTOTASKS_VAPID_PRIVATE_KEY --project pf-balance-vspl
 # Meeting recordings: the Google service-account key as ONE line of JSON (the value of

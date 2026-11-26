@@ -5,7 +5,8 @@ import { fail, serverError, readCappedBody, storageFail } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { uploadChunk, uploadStatus, DriveError, DRIVE_CHUNK_BYTES } from "@/lib/google-drive";
-import { loadRecording, canUpload, publicRecording, RECORDING_SELECT, shapeRecording } from "@/lib/recordings";
+import { loadRecording, publicRecording, RECORDING_SELECT, shapeRecording } from "@/lib/recordings";
+import { canKeepUploading } from "@/lib/series-access";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
-  if (!rec || !canUpload(u, rec)) return fail("Recording not found", 404);
+  if (!rec || !(await canKeepUploading(u, rec))) return fail("Recording not found", 404);
   if (rec.status !== "uploading" || !rec.upload_uri) return fail("This recording is not being uploaded", 409);
   const offset = Number(req.headers.get("x-chunk-offset") ?? "NaN");
   // The total comes from the browser only: size_bytes is overwritten with progress while a live
@@ -92,7 +93,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
-  if (!rec || !canUpload(u, rec)) return fail("Recording not found", 404);
+  if (!rec || !(await canKeepUploading(u, rec))) return fail("Recording not found", 404);
   if (rec.status !== "uploading" || !rec.upload_uri) return NextResponse.json({ done: rec.status === "ready", received: rec.status === "ready" ? rec.size_bytes : 0, recording: rec.status === "ready" ? publicRecording(rec) : null });
   try {
     // Ask with an open total ("bytes */*"): declaring size_bytes (progress so far) as the final

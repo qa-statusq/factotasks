@@ -100,3 +100,15 @@ export async function closeOverdueMeetings(force = false): Promise<number> {
   }
   return closed;
 }
+
+/**
+ * Who may keep pushing bytes into a recording's upload: an admin, or whoever started it while they are
+ * STILL part of the meeting — someone taken off the meeting (or its series) stops adding to it. What
+ * already arrived is kept (finalize may still close the upload). Lives here, not in lib/recordings
+ * (which client components import for its formatters), so no server-only code reaches the browser.
+ */
+export async function canKeepUploading(u: Pick<SessionUser, "uid" | "role">, r: { recorded_by: string | null; meeting: { id: string; series?: { id: string } | null } | null }): Promise<boolean> {
+  if (u.role === "admin") return true;
+  if (r.recorded_by !== u.uid) return false;
+  return canAccessRecording(u, r.meeting);
+}

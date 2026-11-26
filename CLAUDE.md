@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-036
+supabase/migrations/     numbered incremental migrations 001-040
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -65,14 +65,14 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
 - Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`
   (stored as `FACTOTASKS_<NAME>`)
-- Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_HOPS`
+- Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
 
 ## Architecture & data model
 - Tables: `users`, `user_sessions`, `auth_throttle`, `apps`, `app_members`, `releases`, `tasks`, `task_assignees`,
   `task_targets` (task<->release), `task_general_apps`, `task_status_log`, `task_comments`, `task_attachments`,
   `meetings`, `meeting_series`, `meeting_series_members`, `meeting_tasks`, `meeting_notes`, `meeting_attachments`,
-  `meeting_recordings`, `recording_shares`, `notifications`, `push_subscriptions`, `activity_log`, `app_settings`.
+  `meeting_recordings`, `recording_shares`, `meeting_members` (038), `notifications`, `push_subscriptions`, `activity_log`, `app_settings`.
 - Every screen = one aggregate RPC (`dashboard_pack`, `apps_overview`, `team_overview`, `meeting_pack`, `report_pack`);
   lists use keyset pagination. Client SWR cache + sessionStorage snapshot + 45 s change-counter poll (live updates).
 - Status changes are atomic in `task_apply_status`; members' changes park in `requested_status` until admin
@@ -80,6 +80,13 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Durations are **office working time** (`work_seconds()`: Mon-Fri 09:00-13:00 + 13:45-18:45 IST; 1d = 9h).
 - MOM carry-forward count is computed, never stored.
 - Roles `admin` | `member`; members see only what visibility rules allow (migrations 007/008/027/028 tightened this).
+- Meeting access (`lib/series-access.ts`): admins; members of the meeting's series; for a ONE-TIME meeting
+  (`series_id` null) its `meeting_members`. Member lists come from `member_meetings` / `member_recordings` (040).
+  App scope "no apps" = sentinel `NO_APPS_ID` in `app_ids` (`lib/meeting-agenda.ts`); empty `app_ids` = every app.
+- `users.meetings_only` (037): member sees only Meetings/Recordings/Inbox; server blocks dashboard/team/releases/analytics.
+- Members adding a task to an already-released version file an approval request; the target waits unstamped
+  (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
+- Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.
 - Attachments: up to 500 MB; files > 24 MB go browser -> Shared Drive in pieces; served through the panel
   (`lib/serve-file.ts`, range support); magic-byte sniffing, generated keys. UI must never name the storage service.
   (README still describes Supabase Storage / 15 MB — outdated since migration 020.)

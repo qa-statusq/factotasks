@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword, safeEqual } from "@/lib/password";
 import { createSession, setSessionCookie } from "@/lib/auth";
 import { openSession } from "@/lib/sessions";
 import { rateLimited } from "@/lib/rate-limit";
-import { checkThrottle, registerFailure, clearThrottle, clientIp, reserveAttempt, overLimit, lockIfExceeded } from "@/lib/throttle";
+import { checkThrottle, registerFailure, clearThrottle, clientIp, reserveAttempt, overLimit, lockIfExceeded, accountKeys } from "@/lib/throttle";
 import { logActivity } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
@@ -40,9 +40,11 @@ export async function POST(req: NextRequest) {
   // Per address: a fixed window that resets by itself, so an office behind one
   // NAT is never locked out by its own successful sign-ins; the escalating lock
   // below is per e-mail only.
-  const ipLimited = await rateLimited(`ip:${clientIp(req)}`, "login", 40, 900);
+  const ip = clientIp(req);
+  const ipLimited = await rateLimited(`ip:${ip}`, "login", 40, 900);
   if (ipLimited) return ipLimited;
-  const keys = [`email:${mail}`];
+  // Per e-mail+address (tight) and per e-mail (loose backstop): see accountKeys.
+  const keys = accountKeys(mail, ip);
 
   // Brute-force lockout.
   const throttle = await checkThrottle(keys);
@@ -90,7 +92,7 @@ export async function POST(req: NextRequest) {
     // Bookkeeping after the reply: the cookie is already on it.
     const ip = clientIp(req);
     after(async () => {
-      await Promise.all([clearThrottle([`email:${mail}`]), sb.from("users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id)]);
+      await Promise.all([clearThrottle(keys), sb.from("users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id)]);
       await logActivity({ action: "auth.login", actor: { id: user.id, email: user.email }, summary: "Signed in", ip });
     });
     return NextResponse.json({ ok: true, mustChangePassword: !!user.must_change_password });
