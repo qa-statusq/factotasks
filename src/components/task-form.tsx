@@ -17,7 +17,6 @@ import { useToast } from "@/components/ui/toast";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/cn";
-import { istDayKey } from "@/lib/ist";
 import { LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
 import { IconAndroid, IconApple, IconCheck, IconSearch } from "@/components/ui/icons";
 import { Segmented } from "@/components/ui/segmented";
@@ -51,9 +50,6 @@ export interface TaskFormValues {
   /** Its title, so the field can show it even once it is out of the recent list. */
   origin_meeting_title?: string | null;
 }
-
-/** How far back "Given in meeting" offers meetings. */
-const ORIGIN_WINDOW_DAYS = 30;
 
 const TYPE_OPTIONS = TASK_TYPES.map((t) => ({ value: t, label: TYPE_META[t].label }));
 const PRIORITY_OPTIONS = PRIORITIES.map((p) => ({ value: p, label: PRIORITY_META[p].label }));
@@ -316,25 +312,10 @@ export function TaskFormSheet({
   }, [seriesData, initial?.series_id, initial?.series_name]);
   // Nothing to choose from: no field at all (admins always see it once a series exists).
   const showSeries = seriesOptions.length > 1;
-  // (041) "Given in meeting": the meetings of the last few weeks this person takes part in, so a
-  // task written down in a meeting and added later is counted in that meeting's task check.
-  const canMeet = me?.role === "admin" || (me?.series_ids?.length ?? 0) > 0 || (me?.meeting_ids?.length ?? 0) > 0;
-  const [originId, setOriginId] = useState<string>(initial?.origin_meeting_id ?? "");
-  const { data: meetingsData } = useCachedFetch<{ meetings: { id: string; title: string; held_at: string }[] }>(canMeet ? "/api/meetings" : null);
-  const originOptions = useMemo(() => {
-    const now = Date.now();
-    const since = now - ORIGIN_WINDOW_DAYS * 86_400_000;
-    const soon = now + 86_400_000;
-    const list = (meetingsData?.meetings ?? [])
-      .filter((m) => {
-        const t = Date.parse(m.held_at);
-        return t >= since && t <= soon;
-      })
-      .map((m) => ({ value: m.id, label: `${m.title} · ${prettyDate(istDayKey(m.held_at))}` }));
-    if (initial?.origin_meeting_id && !list.some((o) => o.value === initial.origin_meeting_id)) list.push({ value: initial.origin_meeting_id, label: initial.origin_meeting_title || "Its meeting" });
-    return [{ value: "", label: "Not from a meeting" }, ...list];
-  }, [meetingsData, initial?.origin_meeting_id, initial?.origin_meeting_title]);
-  const showOrigin = originOptions.length > 1;
+  // (041) The meeting a task was given in is never a field here: it comes from the meeting page's
+  // "Add a task", or the server sets it when the task is attached to a series above (see lib/tasks autoOrigin).
+  // An edit just carries the value through unchanged.
+  const originId = initial?.origin_meeting_id ?? "";
   const [busy, setBusy] = useState<false | "primary" | "secondary">(false);
   // Validation and save problems surface as error toasts, not inline text.
   const setError = (m: string) => {
@@ -499,12 +480,6 @@ export function TaskFormSheet({
         {showSeries && (
           <Field label="Meeting" hint={onApps.length ? "Optional: tasks on apps already reach the meetings that cover their apps." : "A team-wide task reaches a meeting only when attached here. It then shows on that series' meetings until it's done."}>
             <Dropdown value={seriesId} onChange={setSeriesId} options={seriesOptions} />
-          </Field>
-        )}
-
-        {showOrigin && (
-          <Field label="Add to meeting" hint="Optional: the meeting where this task was given — it shows in that meeting's task list.">
-            <Dropdown value={originId} onChange={setOriginId} options={originOptions} />
           </Field>
         )}
 

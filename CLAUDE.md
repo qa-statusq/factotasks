@@ -87,8 +87,10 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - After a meeting (041): tasks carry `origin_meeting_id` ("Add to meeting"); the meeting page lists them, an admin
   marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
   draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
-- Recording transcripts (041, `lib/transcript/*`): Opus pulled from the WebM by byte range (seek index), muxed to Ogg,
-  sent to Gemini in 20-min pieces, client-driven and resumable; summary + action items at the end (`recording_transcripts`).
+- Recording action items (041, `lib/transcript/*`, table `recording_transcripts`): NOT a transcript — only tasks/decisions as
+  short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 30-min pieces + one merge.
+  Driven in the background by `components/transcript-runner` (any open tab, one per browser) and by the store-check cron
+  (`advanceIdle`) when no tab is open. Gemini falls back to Flash-Lite on 503 (`lib/gemini.ts`).
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped

@@ -1,24 +1,32 @@
 import { getSupabase } from "@/lib/supabase";
 import { streamFile, DriveError } from "@/lib/google-drive";
 import { readSeekIndex, buildSeekIndex } from "@/lib/recording-index";
-import { generate, generateJson, uploadFile, deleteFile, geminiModel, GeminiError, type GeminiPart } from "@/lib/gemini";
+import { generateJson, uploadFile, deleteFile, geminiModel, GeminiError, type GeminiPart } from "@/lib/gemini";
 import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 
 /**
- * A recording's transcript, made ONE unit of work per request (the browser drives the loop, so
- * no request runs long and a closed tab just pauses it): each unit is the next 20-minute piece of
- * audio, and the last one is the summary + action items. A 2-hour meeting = 6 pieces + 1 summary
- * — few requests, because the free tier's daily request allowance is the tight limit.
+ * A recording's ACTION ITEMS — not a word-for-word transcript: what someone was told to do, what
+ * someone said will be done, new tasks and decisions, as short English points whatever language
+ * (Gujarati / Hindi / English) was spoken.
+ *
+ * Made ONE unit of work per request: each unit is the next 30-minute piece of audio (its points
+ * only — a small answer, so each request is quick), and the last unit merges the pieces' points
+ * into one de-duplicated list (text only; skipped for a one-piece meeting). A 2-hour meeting =
+ * 4 pieces + 1 merge. Units are driven by any open panel tab (components/transcript-runner) and,
+ * with no tab open, by the 30-minute cron — nobody has to keep a page open.
  */
-export const PIECE_SEC = 1200;
+export const PIECE_SEC = 1800;
 /** Audio up to this size goes inline with the request; larger goes through the Files API. */
 const INLINE_MAX = 14 * 1024 * 1024;
 
+type Item = TranscriptActionItem;
 interface Piece {
   i: number;
-  text: string;
+  items?: Item[];
+  /** Rows made before action-items-only carried a transcript text: they are started over. */
+  text?: string;
 }
 interface Row {
   recording_id: string;
@@ -27,12 +35,13 @@ interface Row {
   piece_count: number;
   pieces: Piece[];
   summary: string | null;
-  action_items: TranscriptActionItem[];
+  action_items: Item[];
   error: string | null;
   model: string | null;
+  created_by: string | null;
   updated_at: string;
 }
-const COLS = "recording_id, status, piece_sec, piece_count, pieces, summary, action_items, error, model, updated_at";
+const COLS = "recording_id, status, piece_sec, piece_count, pieces, summary, action_items, error, model, created_by, updated_at";
 
 export interface TranscribableRecording {
   id: string;
@@ -49,17 +58,17 @@ export class TranscriptError extends Error {
   }
 }
 
+/** Points so far (while running: the pieces' points in order; once done: the merged list). */
 export function shapeTranscript(r: Row): RecordingTranscript {
   const pieces = [...(r.pieces ?? [])].sort((a, b) => a.i - b.i);
+  const merge = r.piece_count > 1 ? 1 : 0;
   return {
     recording_id: r.recording_id,
     status: r.status,
     piece_sec: r.piece_sec,
-    total: r.piece_count,
-    done: pieces.length,
-    text: pieces.map((p) => p.text.trim()).filter(Boolean).join("\n"),
-    summary: r.summary,
-    action_items: Array.isArray(r.action_items) ? r.action_items : [],
+    total: r.piece_count + merge,
+    done: Math.min(r.piece_count, pieces.filter((p) => Array.isArray(p.items)).length) + (r.status === "done" ? merge : 0),
+    action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.flatMap((p) => (Array.isArray(p.items) ? p.items : [])),
     error: r.error,
     updated_at: r.updated_at,
   };
@@ -67,17 +76,17 @@ export function shapeTranscript(r: Row): RecordingTranscript {
 
 export async function loadTranscript(recordingId: string): Promise<Row | null> {
   const { data, error } = await getSupabase().from("recording_transcripts").select(COLS).eq("recording_id", recordingId).maybeSingle();
-  if (error) throw new TranscriptError("Transcripts aren't set up in the database yet (run migration 041)", 503);
+  if (error) throw new TranscriptError("Action items aren't set up in the database yet (run migration 041)", 503);
   return (data as Row | null) ?? null;
 }
 
-/** Create (or reset) the transcript row: piece count from the recording's length. */
+/** Create (or reset) the row: piece count from the recording's length. */
 export async function startTranscript(rec: TranscribableRecording, uid: string): Promise<Row> {
-  if (!/webm|matroska/i.test(rec.mime)) throw new TranscriptError("Transcripts work for recordings made in Chrome or Edge (this one was recorded in another browser's format)");
+  if (!/webm|matroska/i.test(rec.mime)) throw new TranscriptError("Action items work for recordings made in Chrome or Edge (this one was recorded in another browser's format)");
   const piece_count = Math.max(1, Math.ceil(rec.duration_sec / PIECE_SEC));
   const row = { recording_id: rec.id, status: "running", piece_sec: PIECE_SEC, piece_count, pieces: [], summary: null, action_items: [], error: null, model: geminiModel(), created_by: uid };
   const { data, error } = await getSupabase().from("recording_transcripts").upsert(row, { onConflict: "recording_id" }).select(COLS).single();
-  if (error || !data) throw new TranscriptError("Couldn't start the transcript", 500);
+  if (error || !data) throw new TranscriptError("Couldn't start", 500);
   return data as Row;
 }
 
@@ -93,7 +102,7 @@ async function readHead(fileId: string): Promise<OpusTrack> {
     const r = await streamFile(fileId, `bytes=0-${size - 1}`);
     const bytes = new Uint8Array(await r.arrayBuffer());
     const parsed = parseHead(bytes);
-    if (!parsed) throw new TranscriptError("This recording has no sound track that can be transcribed");
+    if (!parsed) throw new TranscriptError("This recording has no sound track to listen to");
     if ("info" in parsed) {
       if (heads.size > 200) heads.clear();
       heads.set(fileId, parsed.info);
@@ -136,48 +145,70 @@ async function teamNames(): Promise<string[]> {
   return names;
 }
 
-const clock = (sec: number) => {
-  const s = Math.max(0, Math.round(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${String(m).padStart(2, "0")}:${ss}`;
-};
-
-/** The model writes times from the start of ITS clip; move them to the meeting's clock. */
-export function shiftTimes(text: string, offsetSec: number): string {
-  return text.replace(/^\s*\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/gm, (_m, h: string | undefined, m: string, s: string) => `[${clock(offsetSec + Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s))}]`);
-}
+const RULES = [
+  "Write each point in clear, simple English, whatever language was spoken (Gujarati, Hindi, English or mixed). Translate the MEANING, not word by word.",
+  'One point = one thing to do or one decision. Short and specific: start a task with a verb ("Add store listing translations for Indian languages"); state a decision plainly ("Rotational shift will not be added to InOut for now").',
+  'Keep exact names, app names, versions, numbers, prices and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations.',
+  'owner: who must do it, when it is said (use the team member\'s name as spelled in the list), else null. due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
+  'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
+];
 
 function pieceSystem(names: string[]): string {
   return [
-    "You transcribe recorded business meetings of a mobile app team in India. People speak Gujarati, Hindi and English, often mixed in one sentence.",
-    "Write a VERBATIM transcript of the audio: every sentence that is said, in order. Never summarize, shorten, translate or skip anything.",
-    "Keep each language as spoken: Gujarati in Gujarati script, Hindi in Devanagari, English in English. Keep English technical words (app names, features, store, release, ads…) in English.",
-    "Format: one line per turn — `[mm:ss] Speaker: text` — where mm:ss is the time from the start of THIS audio clip.",
-    "Name a speaker when the conversation makes their name clear (someone addresses them, or they introduce themselves); otherwise use Speaker 1, Speaker 2… and keep the same label for the same voice.",
-    "Mark unclear words as [inaudible]. Leave out silence, music and noise. Output only the transcript lines, nothing else.",
-    names.length ? `Team members (for spelling names): ${names.join(", ")}.` : "",
+    "You listen to a recorded meeting of a mobile app team in India and pick out ONLY:",
+    '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
+    "- new tasks or follow-ups that came up,",
+    "- decisions that were taken.",
+    "Ignore everything else: status updates with nothing to do, explanations, small talk, repetition.",
+    ...RULES,
+    "If nothing in this part qualifies, return an empty list.",
+    names.length ? `Team members: ${names.join(", ")}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-const ACTION_SCHEMA = {
+const ITEMS_SCHEMA = {
   type: "OBJECT",
   properties: {
-    summary: { type: "STRING" },
-    action_items: {
+    items: {
       type: "ARRAY",
       items: {
         type: "OBJECT",
-        properties: { text: { type: "STRING" }, owner: { type: "STRING", nullable: true }, due: { type: "STRING", nullable: true } },
-        required: ["text"],
+        properties: {
+          kind: { type: "STRING", enum: ["task", "decision"] },
+          text: { type: "STRING" },
+          owner: { type: "STRING", nullable: true },
+          due: { type: "STRING", nullable: true },
+        },
+        required: ["kind", "text"],
       },
     },
   },
-  required: ["summary", "action_items"],
+  required: ["items"],
 };
+
+const EMPTY = /^(null|none|unknown|n\/a|-)$/i;
+function cleanItems(raw: unknown): Item[] {
+  const list = Array.isArray((raw as { items?: unknown } | null)?.items) ? ((raw as { items: unknown[] }).items as Record<string, unknown>[]) : [];
+  const seen = new Set<string>();
+  const out: Item[] = [];
+  for (const a of list) {
+    const text = String(a?.text ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^[-•*\d.)\s]+/, "")
+      .slice(0, 300);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const owner = a?.owner ? String(a.owner).trim().slice(0, 80) : null;
+    const due = a?.due ? String(a.due).trim().slice(0, 40) : null;
+    out.push({ kind: a?.kind === "decision" ? "decision" : "task", text, owner: owner && !EMPTY.test(owner) ? owner : null, due: due && !EMPTY.test(due) ? due : null });
+  }
+  return out.slice(0, 150);
+}
 
 /* ---------------- one unit of work ---------------- */
 
@@ -185,38 +216,43 @@ const working = new Set<string>();
 
 export type StepResult = { row: Row; busy?: boolean };
 
-/** Save a finished piece (optimistic on updated_at, so two tabs never lose each other's work). */
+/** Save a finished piece (optimistic on updated_at, so two runners never lose each other's work). */
 async function savePiece(id: string, piece: Piece): Promise<Row> {
   const sb = getSupabase();
   for (let attempt = 0; attempt < 3; attempt++) {
     const cur = await loadTranscript(id);
-    if (!cur) throw new TranscriptError("The transcript was removed", 409);
+    if (!cur) throw new TranscriptError("It was removed", 409);
     if (cur.pieces.some((p) => p.i === piece.i)) return cur;
-    const { data } = await sb
-      .from("recording_transcripts")
-      .update({ pieces: [...cur.pieces, piece], error: null })
-      .eq("recording_id", id)
-      .eq("updated_at", cur.updated_at)
-      .select(COLS)
-      .maybeSingle();
+    const { data } = await sb.from("recording_transcripts").update({ pieces: [...cur.pieces, piece], error: null }).eq("recording_id", id).eq("updated_at", cur.updated_at).select(COLS).maybeSingle();
     if (data) return data as Row;
   }
-  throw new TranscriptError("Couldn't save the transcript — try again", 409);
+  throw new TranscriptError("Couldn't save — try again", 409);
+}
+
+async function finish(id: string, items: Item[]): Promise<Row> {
+  const { data, error } = await getSupabase().from("recording_transcripts").update({ status: "done", summary: null, action_items: items, error: null }).eq("recording_id", id).select(COLS).single();
+  if (error || !data) throw new TranscriptError("Couldn't save — try again", 500);
+  return data as Row;
 }
 
 /**
- * Do the next unit: the first missing piece, or — once every piece is in — the summary. Returns the
- * row as it stands after. GeminiError (e.g. a 429) is thrown for the route to report; anything
- * else marks the transcript failed.
+ * Do the next unit: the first missing piece, or — once every piece is in — the merge. GeminiError
+ * (a free-tier limit, a busy model) and storage hiccups are thrown for the caller to retry later;
+ * anything else marks it failed.
  */
 export async function step(rec: TranscribableRecording): Promise<StepResult> {
   const sb = getSupabase();
   let row = await loadTranscript(rec.id);
-  if (!row) throw new TranscriptError("No transcript has been started", 404);
+  if (!row) throw new TranscriptError("Nothing has been started", 404);
   if (row.status !== "running") return { row };
   if (working.has(rec.id)) return { row, busy: true };
   working.add(rec.id);
   try {
+    // Pieces from before action-items-only carried a transcript text: start those over.
+    if (row.pieces.some((p) => !Array.isArray(p.items))) {
+      const { data } = await sb.from("recording_transcripts").update({ pieces: [] }).eq("recording_id", rec.id).select(COLS).single();
+      if (data) row = data as Row;
+    }
     const have = new Set(row.pieces.map((p) => p.i));
     let next = -1;
     for (let i = 0; i < row.piece_count; i++)
@@ -227,67 +263,84 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
     const names = await teamNames();
     if (next >= 0) {
       const audio = await pieceAudio(rec, next, row.piece_count, row.piece_sec);
-      let text = "";
+      let items: Item[] = [];
       if (audio) {
         let fileName: string | null = null;
         try {
           let part: GeminiPart;
           if (audio.length <= INLINE_MAX) part = { inline_data: { mime_type: "audio/ogg", data: Buffer.from(audio).toString("base64") } };
           else {
-            const f = await uploadFile(audio, "audio/ogg", `${rec.name} part ${next + 1}`);
-            fileName = f.name;
-            part = { file_data: { mime_type: "audio/ogg", file_uri: f.uri } };
+            const up = await uploadFile(audio, "audio/ogg", `${rec.name} part ${next + 1}`);
+            fileName = up.name;
+            part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
           }
-          const prev = row.pieces.find((p) => p.i === next - 1)?.text ?? "";
-          const context = prev ? `This is part ${next + 1} of ${row.piece_count} of the meeting. The previous part ended with:\n---\n${prev.slice(-800)}\n---\nKeep the same speaker names. Transcribe only THIS clip.` : `This is part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
-          const raw = await generate([{ text: context }, part], { system: pieceSystem(names), temperature: 0.1, maxOutputTokens: 60_000, timeoutMs: 270_000 });
-          text = shiftTimes(raw.trim(), next * row.piece_sec);
+          const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
+          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(names), schema: ITEMS_SCHEMA, temperature: 0.2, maxOutputTokens: 8192, timeoutMs: 240_000 });
+          items = cleanItems(out);
         } finally {
           if (fileName) void deleteFile(fileName);
         }
       }
-      row = await savePiece(rec.id, { i: next, text: text || `[${clock(next * row.piece_sec)}] [no speech in this part]` });
+      row = await savePiece(rec.id, { i: next, items });
+      // A one-piece meeting needs no merge: done at once.
+      if (row.piece_count === 1 && row.pieces.length >= 1) row = await finish(rec.id, items);
       return { row };
     }
-    // Every piece is in: the summary and the action items.
-    const full = shapeTranscript(row).text;
-    const out = await generateJson<{ summary?: string; action_items?: { text?: string; owner?: string | null; due?: string | null }[] }>(
-      [{ text: `Meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""} transcript:\n\n${full}` }],
-      {
-        system: [
-          "You read the transcript of a mobile app team's meeting (Gujarati, Hindi and English mixed) and write, in clear English:",
-          "1. summary: 5–10 short lines starting with \"- \", the decisions and main points only.",
-          "2. action_items: EVERY task, assignment, follow-up or decision that someone has to act on — miss none. One item per distinct task, merged when the same task is said twice.",
-          "Each item's text is a short, specific task title in the imperative (e.g. \"Add store listing translations in Indian languages\"), keeping product names, numbers and prices exactly; no filler words.",
-          "owner: the person responsible when the meeting says so (use the team member's name as spelled below), else null. due: the deadline as said (\"Friday\", \"18 Dec\") when one is said, else null.",
-          names.length ? `Team members: ${names.join(", ")}.` : "",
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        schema: ACTION_SCHEMA,
-        temperature: 0.2,
-        maxOutputTokens: 16_000,
-      }
-    );
-    const items: TranscriptActionItem[] = (out.action_items ?? [])
-      .map((a) => ({ text: String(a.text ?? "").trim().slice(0, 300), owner: a.owner ? String(a.owner).trim().slice(0, 80) : null, due: a.due ? String(a.due).trim().slice(0, 40) : null }))
-      .filter((a) => a.text)
-      .slice(0, 200);
-    const { data } = await sb
-      .from("recording_transcripts")
-      .update({ status: "done", summary: String(out.summary ?? "").trim().slice(0, 8000) || null, action_items: items, error: null })
-      .eq("recording_id", rec.id)
-      .select(COLS)
-      .single();
-    return { row: (data as Row) ?? row };
+    // Every piece is in: merge into one clean list (text only — cheap).
+    const all = [...row.pieces].sort((a, b) => a.i - b.i).flatMap((p) => p.items ?? []);
+    let merged = all;
+    if (all.length > 1) {
+      const out = await generateJson<unknown>([{ text: all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n") }], {
+        system: ["These points were picked out of consecutive parts of ONE meeting. Merge them into one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES].join("\n"),
+        schema: ITEMS_SCHEMA,
+        temperature: 0.1,
+        maxOutputTokens: 8192,
+        timeoutMs: 120_000,
+      });
+      const cleaned = cleanItems(out);
+      if (cleaned.length) merged = cleaned;
+    }
+    return { row: await finish(rec.id, merged) };
   } catch (e) {
-    if (e instanceof GeminiError && (e.status === 429 || e.status === 503 || e.status >= 500)) throw e; // passing: the route reports it, the transcript stays running
+    if (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) throw e; // passing: retried later, it stays running
     if (e instanceof DriveError) throw e; // storage hiccup: passing too
-    const message = e instanceof TranscriptError || e instanceof GeminiError ? e.message : "Something went wrong while transcribing";
+    const message = e instanceof TranscriptError || e instanceof GeminiError ? e.message : "Something went wrong while finding the action items";
     if (!(e instanceof TranscriptError || e instanceof GeminiError)) console.error("[transcript] step failed:", e);
     await sb.from("recording_transcripts").update({ status: "failed", error: message.slice(0, 500) }).eq("recording_id", rec.id);
     throw e instanceof TranscriptError ? e : new TranscriptError(message, e instanceof GeminiError ? e.status : 500);
   } finally {
     working.delete(rec.id);
   }
+}
+
+/** A recording in the shape step() needs (null when it can't be worked on). */
+export async function transcribableById(id: string): Promise<TranscribableRecording | null> {
+  const { data } = await getSupabase().from("meeting_recordings").select("id, name, mime, status, drive_file_id, duration_sec, meeting:meetings(title)").eq("id", id).maybeSingle();
+  if (!data || data.status !== "ready" || !data.drive_file_id || !data.duration_sec) return null;
+  const mt = (Array.isArray(data.meeting) ? data.meeting[0] : data.meeting) as { title?: string } | null;
+  return { id: data.id as string, name: data.name as string, mime: data.mime as string, drive_file_id: data.drive_file_id as string, duration_sec: data.duration_sec as number, meetingTitle: mt?.title ?? null };
+}
+
+/**
+ * The cron's share (no panel tab open): move each job nobody advanced for a while, a few units
+ * each. Errors only leave it for the next run.
+ */
+export async function advanceIdle(maxJobs = 2, idleMs = 8 * 60_000, deadlineMs = 200_000): Promise<number> {
+  const until = Date.now() + deadlineMs;
+  const { data } = await getSupabase().from("recording_transcripts").select("recording_id").eq("status", "running").lt("updated_at", new Date(Date.now() - idleMs).toISOString()).order("updated_at").limit(maxJobs);
+  let moved = 0;
+  for (const r of data ?? []) {
+    const rec = await transcribableById(r.recording_id as string);
+    if (!rec) continue;
+    try {
+      while (Date.now() < until) {
+        const out = await step(rec);
+        moved++;
+        if (out.busy || out.row.status !== "running") break;
+      }
+    } catch (e) {
+      if (!(e instanceof GeminiError) && !(e instanceof DriveError) && !(e instanceof TranscriptError)) console.error("[transcript] cron:", e);
+    }
+  }
+  return moved;
 }

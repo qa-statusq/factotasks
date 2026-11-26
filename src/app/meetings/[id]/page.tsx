@@ -14,7 +14,7 @@ import { ReleaseStatusBadge, PlatformBadge, PriorityBadge, AppTile, TargetChips,
 import { StatusMenu } from "@/components/status-menu";
 import { DueChip, PILL_WIDTH } from "@/components/task-list";
 import { NoteComposer, NoteList } from "@/components/meeting-notes";
-import { MeetingRecordingsCard } from "@/components/recordings";
+import { MeetingRecordingsCard, PlayerSheet } from "@/components/recordings";
 import { MeetingFilesCard } from "@/components/task-attachments";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
 import { AddTaskSheet } from "@/components/add-task-sheet";
@@ -38,7 +38,7 @@ import { LIMITS, taskRef } from "@/lib/domain";
 import { useOnChange } from "@/lib/use-on-change";
 import { IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink, IconPlay } from "@/components/ui/icons";
 import { istDayKey } from "@/lib/ist";
-import type { AppOverview, DeckPack, Meeting, MeetingNote, MeetingPack, MeetingSeries, TaskCard } from "@/lib/types";
+import type { AppOverview, DeckPack, Meeting, MeetingNote, MeetingPack, MeetingSeries, Recording, TaskCard } from "@/lib/types";
 import { useTaskComposer } from "@/components/task-composer";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import type { UserBrief } from "@/lib/types";
@@ -116,8 +116,11 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
   const [editing, setEditing] = useState(false);
   // The meeting's recordings (the same cached list the Recordings card reads — no extra request):
   // a shortcut in the header, so they never look lost below a long agenda.
-  const { data: recs } = useCachedFetch<{ recordings: { id: string }[] }>(`/api/meetings/${m.id}/recordings`);
+  const { data: recs } = useCachedFetch<{ recordings: Recording[] }>(`/api/meetings/${m.id}/recordings`);
   const recCount = recs?.recordings.length ?? 0;
+  const playable = (recs?.recordings ?? []).filter((r) => r.status === "ready");
+  const [playing, setPlaying] = useState<Recording | null>(null);
+  const hasPoints = playable.some((r) => r.transcript_status === "done");
   async function remove() {
     if (!(await confirm({ title: "Delete this meeting?", message: "Its minutes go too, and its files and recordings are deleted permanently. Tasks are untouched.", confirmLabel: "Delete", tone: "danger" }))) return;
     // Goes at once — out of every list, and off this page; the server catches up in the
@@ -170,9 +173,23 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           </Link>
           {canRecordMeeting(m) && <RecordButton meetingId={m.id} title={m.title} />}
           {recCount > 0 && (
-            <a href="#recordings" className={buttonClass("secondary", "sm")} title="Jump to this meeting's recordings">
-              <IconPlay size={13} /> {recCount} recording{recCount === 1 ? "" : "s"}
-            </a>
+            <Button
+              variant="secondary"
+              size="sm"
+              title={playable.length === 1 ? "Play this meeting's recording" : "Show this meeting's recordings"}
+              onClick={() => {
+                // One recording: play it right here. Several: bring the Recordings box into view (it sits below a long agenda on narrower screens).
+                if (playable.length === 1) setPlaying(playable[0]);
+                else document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
+              <IconPlay size={13} /> {playable.length === 1 ? "Play recording" : `${recCount} recordings`}
+            </Button>
+          )}
+          {hasPoints && (
+            <button type="button" onClick={() => document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" })} className={buttonClass("secondary", "sm", "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100")} title="This meeting's recording has its action items — open them from Recordings">
+              <IconCheck size={13} /> Action items
+            </button>
           )}
           {canAdd && (
             <Button
@@ -242,7 +259,9 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
 
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6 xl:self-start">
+        {/* Pinned beside the agenda on wide screens — and scrollable on its own, so a column taller than
+            the screen (long minutes, files) never hides its lower boxes (Recordings, People) off-screen. */}
+        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6 xl:max-h-[calc(100dvh-3rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:pb-1 xl:pr-1">
           <section className="rounded-xl border border-line bg-surface p-4">
             <h2 className="mb-2 text-[13px] font-semibold text-ink">Minutes</h2>
             {!readOnly && <NoteComposer meetingId={m.id} cacheKey={cacheKey} task={noteTask} onClear={() => setNoteTask(null)} autoFocus={!!noteTask} />}
@@ -313,6 +332,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           }}
         />
       )}
+      {playing && <PlayerSheet r={playing} onClose={() => setPlaying(null)} />}
       {adding && <AddTaskSheet meetingId={m.id} cacheKey={cacheKey} pinned={pack.pinned ?? []} onClose={() => setAdding(false)} />}
     </div>
   );

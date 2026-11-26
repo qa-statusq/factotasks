@@ -274,3 +274,14 @@ export async function loadCard(taskId: string): Promise<TaskCard | null> {
   const { data } = await getSupabase().from("tasks").select("task_card").eq("id", taskId).maybeSingle();
   return (data?.task_card as TaskCard | undefined) ?? null;
 }
+
+/**
+ * (041) A task attached to a meeting series AFTER that series' meeting was closed is a task given in
+ * that meeting (people add what they wrote down once the meeting is over): it joins the meeting's
+ * task list — while the admin hasn't marked the list done yet. Returns the meeting id, or null.
+ */
+export async function autoOrigin(seriesId: string): Promise<string | null> {
+  const { data, error } = await getSupabase().from("meetings").select("id, status, tasks_checked_at").eq("series_id", seriesId).lte("held_at", new Date().toISOString()).order("held_at", { ascending: false }).limit(1).maybeSingle();
+  if (error || !data) return null;
+  return data.status === "finalized" && !data.tasks_checked_at ? (data.id as string) : null;
+}

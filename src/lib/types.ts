@@ -345,6 +345,8 @@ export interface Recording {
   updated_at: string;
   recorder: UserBrief | null;
   meeting: { id: string; title: string; held_at: string; status: "open" | "finalized"; series: { id: string; name: string; color: string } | null } | null;
+  /** (041) Its action items: being made, ready, stopped with a problem, or none yet (null). */
+  transcript_status?: "running" | "done" | "failed" | null;
   /** E-mail addresses given access (only sent to people who may manage it). */
   shares: RecordingShare[];
 }
@@ -412,6 +414,8 @@ export interface Me {
 
 /** (041) An AI action item heard in a recording. */
 export interface TranscriptActionItem {
+  /** "task" (something to do) or "decision"; older items have none (a task). */
+  kind?: "task" | "decision";
   text: string;
   owner: string | null;
   due: string | null;
@@ -426,9 +430,7 @@ export interface RecordingTranscript {
   total: number;
   /** Pieces transcribed so far. */
   done: number;
-  /** The transcript so far, pieces joined in order. */
-  text: string;
-  summary: string | null;
+  /** Points found so far (while running) or the final merged list (once done). */
   action_items: TranscriptActionItem[];
   error: string | null;
   updated_at: string;

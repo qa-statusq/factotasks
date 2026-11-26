@@ -10,7 +10,7 @@ import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { istToday } from "@/lib/ist";
 import { canAccessMeeting, canAccessSeries, canUseOriginMeeting } from "@/lib/series-access";
 import { rateLimited } from "@/lib/rate-limit";
-import { taskPatch, validateTaskRefs, syncTargets, linkTargetToRelease, loadCard, syncGeneralApps } from "@/lib/tasks";
+import { taskPatch, validateTaskRefs, syncTargets, linkTargetToRelease, loadCard, syncGeneralApps, autoOrigin } from "@/lib/tasks";
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import type { TaskCard } from "@/lib/types";
@@ -188,6 +188,11 @@ export async function POST(req: NextRequest) {
   if ("error" in v) return fail(v.error);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
   if (v.patch.origin_meeting_id && !(await canUseOriginMeeting(u, v.patch.origin_meeting_id))) return fail("You can only link a task to a meeting you take part in");
+  // Attached to a series whose meeting is already closed: it is a task given in that meeting.
+  if (!v.patch.origin_meeting_id && v.patch.series_id) {
+    const auto = await autoOrigin(v.patch.series_id);
+    if (auto) v.patch.origin_meeting_id = auto;
+  }
   const refErr = await validateTaskRefs(v.patch, v.assignees, undefined, await visibleAppIds(u));
   if (refErr) return fail(refErr);
 

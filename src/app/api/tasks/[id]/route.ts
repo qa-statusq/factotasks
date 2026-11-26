@@ -5,7 +5,7 @@ import { ok, fail, serverError, readJsonObject, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { taskRef } from "@/lib/domain";
-import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps } from "@/lib/tasks";
+import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin } from "@/lib/tasks";
 import { canSeeTask, visibleAppIds } from "@/lib/visibility";
 import { deleteFile } from "@/lib/google-drive";
 import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/task-access";
@@ -146,11 +146,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (Object.keys(v.patch).length === 0 && !v.assignees) return fail("Nothing to update");
   if (!(await canSeeTask(u, id))) return fail("Task not found", 404);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
-  if ("origin_meeting_id" in v.patch) {
+  if ("origin_meeting_id" in v.patch || v.patch.series_id) {
     // The form always sends the field. Unchanged → nothing to write; a link to a meeting this person
     // can't open (so their form showed none) is not theirs to clear.
-    const { data: cur, error: curErr } = await getSupabase().from("tasks").select("origin_meeting_id").eq("id", id).maybeSingle();
+    const { data: cur, error: curErr } = await getSupabase().from("tasks").select("origin_meeting_id, series_id").eq("id", id).maybeSingle();
     const was = curErr ? null : ((cur as { origin_meeting_id?: string | null } | null)?.origin_meeting_id ?? null);
+    // Newly attached to a series whose meeting is already closed: given in that meeting (unless it already says where).
+    if (!curErr && !was && v.patch.series_id && v.patch.series_id !== (cur as { series_id?: string | null } | null)?.series_id) {
+      const auto = await autoOrigin(v.patch.series_id);
+      if (auto) v.patch.origin_meeting_id = auto;
+    }
     if (curErr || was === (v.patch.origin_meeting_id ?? null) || (was && !(await canUseOriginMeeting(u, was)))) delete v.patch.origin_meeting_id;
     else if (v.patch.origin_meeting_id && !(await canUseOriginMeeting(u, v.patch.origin_meeting_id))) return fail("You can only link a task to a meeting you take part in");
   }

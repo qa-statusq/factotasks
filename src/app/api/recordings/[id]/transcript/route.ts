@@ -9,8 +9,8 @@ import { GeminiError, geminiConfigured } from "@/lib/gemini";
 import { loadTranscript, shapeTranscript, startTranscript, step, TranscriptError, type TranscribableRecording } from "@/lib/transcript/run";
 
 export const dynamic = "force-dynamic";
-// One unit = reading ~20 minutes of audio from storage and the AI writing it out: about a minute,
-// sometimes more; never the whole meeting in one request.
+// One unit = reading ~30 minutes of audio from storage and the AI picking out its points: well
+// under a minute usually; never the whole meeting in one request.
 export const maxDuration = 300;
 
 async function guard(id: string) {
@@ -27,7 +27,7 @@ function transcribable(rec: RecordingRow): TranscribableRecording | null {
   return { id: rec.id, name: rec.name, mime: rec.mime, drive_file_id: rec.drive_file_id, duration_sec: rec.duration_sec, meetingTitle: rec.meeting?.title ?? null };
 }
 
-/** The transcript as it stands: { transcript: RecordingTranscript | null, enabled }. */
+/** The action items as they stand: { transcript: RecordingTranscript | null, enabled }. */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const g = await guard(id);
@@ -42,10 +42,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /**
- * Body { action: "start" | "next" | "restart" } — does ONE unit of work and returns
- * { transcript, busy? }. "start" begins one (or just continues an existing one), "restart"
- * throws the old one away (admins, or anyone once it failed). A free-tier limit answers 429
- * { error, retry_after_sec, daily } and the transcript stays where it was.
+ * Body { action: "start" | "next" | "restart" }.
+ *   start / restart — queue the job and answer at once (the background runner and the cron do the
+ *     work, so no page has to stay open). "restart" throws the old result away (admins, or anyone
+ *     once it failed).
+ *   next — do ONE unit of work and return { transcript, busy? } (what the runner calls).
+ * A free-tier limit answers 429 { error, retry_after_sec, daily }; the job stays where it was.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -60,13 +62,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     let row = await loadTranscript(id);
     if (action === "restart") {
-      if (row && u.role !== "admin" && row.status !== "failed") return fail("Only an admin can redo a transcript", 403);
+      if (row && u.role !== "admin" && row.status !== "failed") return fail("Only an admin can redo this", 403);
       row = await startTranscript(t, u.uid);
-    } else if (!row) {
-      if (action !== "start") return fail("No transcript has been started", 404);
-      row = await startTranscript(t, u.uid);
+      return memberJson(u, { transcript: shapeTranscript(row) });
     }
-    if (row.status === "failed") return memberJson(u, { transcript: shapeTranscript(row) });
+    if (!row) {
+      if (action !== "start") return fail("Nothing has been started", 404);
+      row = await startTranscript(t, u.uid);
+      return memberJson(u, { transcript: shapeTranscript(row) });
+    }
+    if (action === "start" || row.status !== "running") return memberJson(u, { transcript: shapeTranscript(row) });
     const out = await step(t);
     return memberJson(u, { transcript: shapeTranscript(out.row), ...(out.busy ? { busy: true, retry_after_sec: 5 } : {}) });
   } catch (e) {

@@ -49,7 +49,7 @@ function likelyTask(item: GivenActionItem, tasks: TaskCard[]): TaskCard | null {
 /**
  * (041) After a meeting: the tasks people add to it (the check), then its MOM mail.
  *
- *   1. Members add the tasks they were given ("Add a task" here, or "Add to meeting" on any task).
+ *   1. Members add the tasks they were given ("Add a task" here, or by attaching a task to this meeting's series).
  *   2. An admin sees every one, who hasn't added any yet and the action items the recording heard,
  *      and marks the list checked (undo any time to add what was missed).
  *   3. Then makes the MOM from those tasks, edits it in place, and finalizes it — everyone on the
@@ -187,7 +187,7 @@ function GivenTasksCard({ meeting, pack: data, refresh, momFinal }: { meeting: M
             <TaskRows tasks={data.tasks} />
           ) : (
             <p className="text-[12.5px] text-ink-subtle">
-              No tasks yet. Ask the team to add the tasks they were given — with <b>Add a task</b> on this meeting, or <b>Add to meeting</b> on any task.
+              No tasks yet. Ask the team to add the tasks they were given — with <b>Add a task</b> on this meeting, or by picking this meeting&apos;s series in a task&apos;s <b>Meeting</b> field.
             </p>
           )}
 

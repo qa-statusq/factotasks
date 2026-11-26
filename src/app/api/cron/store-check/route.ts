@@ -3,16 +3,18 @@ import { getSupabase } from "@/lib/supabase";
 import { safeEqual } from "@/lib/password";
 import { runStoreCheck } from "@/lib/store-check";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
+import { advanceIdle } from "@/lib/transcript/run";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /**
  * Store check, called by cron-job.org every 30 minutes with `Authorization:
  * Bearer <CRON_SECRET>` (see DEPLOY.md). A version that isn't released yet but
  * is already live on Google Play / the App Store is marked released, dated when
  * the store published it. With no version pending, no store is contacted.
- * It also creates a repeating meeting the day before it is held (lib/meeting-schedule).
+ * It also creates a repeating meeting the day before it is held (lib/meeting-schedule), and moves
+ * on recording action items nobody's open tab is working on (lib/transcript/run advanceIdle).
  * `?dry=1` reports what it would do and changes nothing.
  */
 export async function GET(req: NextRequest) {
@@ -33,8 +35,15 @@ export async function GET(req: NextRequest) {
       console.error("[cron] scheduled meetings:", e);
       return null;
     });
-    const result = await runStoreCheck({ dryRun });
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0 });
+    // Action items left with no tab to drive them: a few units each, in parallel with the store check.
+    const [result, transcriptUnits] = await Promise.all([
+      runStoreCheck({ dryRun }),
+      dryRun ? Promise.resolve(0) : advanceIdle().catch((e) => {
+        console.error("[cron] action items:", e);
+        return 0;
+      }),
+    ]);
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

@@ -13,6 +13,7 @@ import { SessionProvider, useSession } from "@/components/providers/session-prov
 import { ThemeSync } from "@/lib/theme";
 import { ThemeQuick } from "@/components/theme-picker";
 import { RecorderProvider } from "@/lib/use-recorder";
+import { TranscriptRunner } from "@/components/transcript-runner";
 import { RecorderOverlay } from "@/components/recording-controls";
 import { ClockProvider } from "@/components/providers/clock-provider";
 import { TaskComposerProvider, useTaskComposer } from "@/components/task-composer";
@@ -565,6 +566,7 @@ export default function AppShell({ children, navHint }: { children: React.ReactN
             <RecorderProvider>
               <TaskComposerProvider>{presenting ? children : <Shell navHint={navHint}>{children}</Shell>}</TaskComposerProvider>
               <RecorderOverlay />
+              <SignedInRunner />
             </RecorderProvider>
           </ClockProvider>
         </SessionProvider>
@@ -820,4 +822,10 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       </main>
     </div>
   );
+}
+
+/** Recording action items keep moving from any page, for a signed-in person only (no requests on the sign-in screen). */
+function SignedInRunner() {
+  const { me } = useSession();
+  return me ? <TranscriptRunner /> : null;
 }

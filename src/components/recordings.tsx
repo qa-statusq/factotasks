@@ -11,14 +11,15 @@ import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
-import { useCachedFetch, mutate, mutatePrefix, reportAuthFailure } from "@/lib/client-cache";
+import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
+import { kickTranscripts } from "@/components/transcript-runner";
 import { postJson, deleteJson } from "@/lib/http";
 import { istTime, istDate } from "@/lib/time";
 import { When } from "@/components/ui/live-time";
 import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconSearch, IconDownload, IconRefresh, IconCheck } from "@/components/ui/icons";
+import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconRefresh, IconCheck } from "@/components/ui/icons";
 import type { Recording, RecordingShare, RecordingTranscript } from "@/lib/types";
 import { timeoutSignal, copyText } from "@/lib/compat";
 
@@ -117,8 +118,20 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
         </div>
         {ready && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <Button variant="secondary" size="sm" onClick={onTranscript} className="h-7 px-2 text-[12px]" title="Transcript, summary and action items">
-              <IconFile size={13} /> Transcript
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onTranscript}
+              className={cn(
+                "h-7 px-2 text-[12px]",
+                r.transcript_status === "done" && "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
+                r.transcript_status === "running" && "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100",
+                r.transcript_status === "failed" && "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+              )}
+              title={r.transcript_status === "done" ? "Action items are ready — open them" : r.transcript_status === "running" ? "Action items are being made in the background" : r.transcript_status === "failed" ? "Making the action items stopped — open to try again" : "What was decided and what has to be done — short English points"}
+            >
+              {r.transcript_status === "done" ? <IconCheck size={13} /> : r.transcript_status === "running" ? <Spinner className="h-3 w-3" /> : <IconFile size={13} />}
+              {r.transcript_status === "running" ? "Finding action items…" : "Action items"}
             </Button>
             {canManage && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} className="h-7 px-2 text-[12px] [&_span]:inline" />}
             {canManage && (
@@ -348,291 +361,160 @@ export function MeetingRecordingsCard({ meetingId }: { meetingId: string }) {
   );
 }
 
-/* ---------------- transcript ---------------- */
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    const t = window.setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        window.clearTimeout(t);
-        reject(new DOMException("aborted", "AbortError"));
-      },
-      { once: true }
-    );
-  });
+/* ---------------- action items ---------------- */
 
 type TranscriptResponse = { transcript: RecordingTranscript | null; enabled: boolean };
+type Point = RecordingTranscript["action_items"][number];
+
+const pointLine = (a: Point) => `${a.text}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (by ${a.due})` : ""}`;
 
 /**
- * Transcript, summary and action items of a recording (free AI). The browser drives it one piece
- * at a time — each request transcribes about 20 minutes — so closing the sheet only pauses it and
- * "Continue" picks up where it stopped. Free-tier pauses are waited out with a countdown.
+ * The meeting's action items and decisions, heard in the recording by the free AI — short English
+ * points, whatever language was spoken. Started here, then it runs in the background (any open
+ * panel tab moves it on, the server's cron when none is): close this, come back, see the progress.
  */
 function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
   const { isAdmin } = useSession();
   const { toast } = useToast();
   const { confirm } = useDialog();
   const key = `/api/recordings/${r.id}/transcript`;
-  const { data, error: loadError } = useCachedFetch<TranscriptResponse>(key);
-  const [live, setLive] = useState<RecordingTranscript | null | undefined>(undefined);
-  const t = live !== undefined ? live : data?.transcript;
-  const [running, setRunning] = useState(false);
-  const [wait, setWait] = useState<{ until: number; message: string } | null>(null);
-  const [daily, setDaily] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const [query, setQuery] = useState("");
-  const abort = useRef<AbortController | null>(null);
-  useEffect(() => () => abort.current?.abort(), []);
+  const { data, error: loadError, refresh } = useCachedFetch<TranscriptResponse>(key);
+  const [busy, setBusy] = useState(false);
+  const t = data?.transcript ?? null;
+  const running = t?.status === "running";
+
+  // While it runs, this sheet only WATCHES (the runner does the work): a light re-read every few seconds.
   useEffect(() => {
-    if (!wait) return;
-    const i = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(i);
-  }, [wait]);
+    if (!running) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [running, refresh]);
 
-  async function run(first: "start" | "next" | "restart") {
-    abort.current?.abort();
-    const ac = new AbortController();
-    abort.current = ac;
-    setRunning(true);
-    setWait(null);
-    setDaily(null);
-    let action = first;
-    try {
-      // Bounded: pieces + summary + a few free-tier pauses (a 4-hour meeting is ~13 units).
-      for (let n = 0; n < 80 && !ac.signal.aborted; n++) {
-        const res = await fetch(key, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }), signal: ac.signal });
-        const j = (await res.json().catch(() => ({}))) as { transcript?: RecordingTranscript; busy?: boolean; error?: string; retry_after_sec?: number; daily?: boolean };
-        if (res.status === 401) {
-          reportAuthFailure({ status: 401 });
-          return;
-        }
-        action = "next";
-        if (res.ok && j.transcript) {
-          setLive(j.transcript);
-          mutate(key, { transcript: j.transcript, enabled: true });
-          if (j.transcript.status !== "running") {
-            if (j.transcript.status === "done") toast("Transcript ready");
-            return;
-          }
-          if (j.busy) await sleep(5000, ac.signal);
-          continue;
-        }
-        if (res.status === 429 && j.daily) {
-          setDaily(j.error || "Today's free AI allowance is used up");
-          return;
-        }
-        if (res.status === 429 || res.status === 503) {
-          const sec = Math.min(300, Math.max(5, j.retry_after_sec ?? 30));
-          setNow(Date.now());
-          setWait({ until: Date.now() + sec * 1000, message: j.error || "The free AI is busy for a moment" });
-          await sleep(sec * 1000, ac.signal);
-          setWait(null);
-          continue;
-        }
-        toast(j.error || "Couldn't make the transcript", "error");
-        // Show the stored state (e.g. failed, with its reason).
-        const g = await fetch(key, { credentials: "same-origin", signal: ac.signal })
-          .then((x) => (x.ok ? (x.json() as Promise<TranscriptResponse>) : null))
-          .catch(() => null);
-        if (g) setLive(g.transcript);
-        return;
-      }
-    } catch (e) {
-      if ((e as { name?: string } | null)?.name !== "AbortError") toast("The connection dropped — press Continue to pick up where it stopped", "error");
-    } finally {
-      if (abort.current === ac) {
-        abort.current = null;
-        setRunning(false);
-        setWait(null);
-      }
-    }
+  async function start(action: "start" | "restart") {
+    if (action === "restart" && !(await confirm({ title: "Find the action items again?", message: "The current list is replaced by a new one from the recording.", confirmLabel: "Find again" }))) return;
+    setBusy(true);
+    const res = await postJson<{ transcript?: RecordingTranscript; error?: string }>(key, { action });
+    setBusy(false);
+    if (!res.ok || !res.data?.transcript) return toast(res.data?.error || "Couldn't start", "error");
+    mutate(key, { transcript: res.data.transcript, enabled: true });
+    // The recording's button turns "being made" everywhere it shows.
+    mutatePrefix("/api/recordings");
+    mutate(`/api/meetings/${r.meeting_id}/recordings`);
+    kickTranscripts();
+    toast("Started — it keeps going in the background, you can close this");
   }
 
-  async function redo() {
-    if (!(await confirm({ title: "Make the transcript again?", message: "The current transcript, summary and action items are replaced. This uses the free AI allowance again.", confirmLabel: "Make again" }))) return;
-    void run("restart");
-  }
-
-  const enabled = data?.enabled !== false;
-  const total = t?.total ?? Math.max(1, Math.ceil((r.duration_sec ?? 0) / 1200));
-  const done = t?.done ?? 0;
-  const pct = t?.status === "done" ? 100 : Math.round((Math.min(done, total) / (total + 1)) * 100);
-  const stage = done < total ? `Transcribing part ${Math.min(done + 1, total)} of ${total}…` : "Writing the summary and action items…";
-  const lines = (t?.text ?? "").split("\n").filter(Boolean);
-  const q = query.trim().toLowerCase();
-  const shownLines = q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
-  const waitSec = wait ? Math.max(0, Math.ceil((wait.until - now) / 1000)) : 0;
-  const fileBase = recordingFileName(r).replace(/\.[a-z0-9]{2,4}$/i, "");
-  const itemLine = (a: RecordingTranscript["action_items"][number]) => `${a.text}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (${a.due})` : ""}`;
-
-  async function copy(text: string, what: string) {
-    if (await copyText(text)) toast(`${what} copied`);
-    else toast("Couldn't copy", "error");
-  }
-  function download() {
-    if (!t) return;
-    const body = [
-      `${r.meeting?.title ?? recordingLabel(r)} — ${recordingLabel(r)}`,
-      "",
-      t.action_items.length ? `ACTION ITEMS\n${t.action_items.map((a) => `- ${itemLine(a)}`).join("\n")}\n` : "",
-      t.summary ? `SUMMARY\n${t.summary}\n` : "",
-      "TRANSCRIPT",
-      t.text,
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([body], { type: "text/plain;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${fileBase} transcript.txt`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-  }
+  const tasks = (t?.action_items ?? []).filter((a) => a.kind !== "decision");
+  const decisions = (t?.action_items ?? []).filter((a) => a.kind === "decision");
+  const allText = [tasks.length ? ["Action items:", ...tasks.map((a) => `• ${pointLine(a)}`)].join("\n") : "", decisions.length ? ["Decisions:", ...decisions.map((a) => `• ${pointLine(a)}`)].join("\n") : ""].filter(Boolean).join("\n\n");
+  const copy = async (text: string, what: string) => ((await copyText(text)) ? toast(`${what} copied`) : toast("Couldn't copy", "error"));
+  const pct = t && t.total ? Math.round((t.done / t.total) * 100) : 0;
+  const lastPiece = t ? t.done >= t.total - (t.total > 1 ? 1 : 0) : false;
 
   return (
     <Sheet
-      title="Transcript"
-      description={`${r.meeting ? `${r.meeting.title} · ` : ""}${recordingLabel(r)} · ${fmtDuration(r.duration_sec)}`}
+      title="Action items"
+      description={recordingLabel(r)}
       onClose={onClose}
-      wide
       footer={
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {t?.status === "done" && (
-            <>
-              <Button variant="secondary" size="sm" onClick={download}>
-                <IconDownload size={14} /> Download .txt
+        t && t.status === "done" ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isAdmin && (
+              <Button variant="secondary" size="sm" onClick={() => start("restart")} disabled={busy} className="mr-auto">
+                <IconRefresh size={13} /> Find again
               </Button>
-              {isAdmin && (
-                <Button variant="secondary" size="sm" onClick={redo} disabled={running}>
-                  <IconRefresh size={14} /> Make again
-                </Button>
-              )}
-            </>
-          )}
-          <Button size="sm" onClick={onClose}>Close</Button>
-        </div>
+            )}
+            <Button size="sm" onClick={() => copy(allText, "Action items")} disabled={!allText}>
+              Copy all
+            </Button>
+          </div>
+        ) : undefined
       }
     >
       {!data && !loadError ? (
-        <div className="flex justify-center py-10">
-          <Spinner />
+        <div className="flex items-center gap-2 py-6 text-[13px] text-ink-muted">
+          <Spinner /> Loading…
         </div>
-      ) : !enabled && !t ? (
-        <p className="text-[13px] text-ink-muted">Transcripts aren&apos;t set up on this server yet — an admin needs to add the free Gemini API key.</p>
+      ) : data && !data.enabled ? (
+        <p className="text-[13px] text-ink-muted">This isn&apos;t set up on this server yet — an admin needs to add the free Gemini API key.</p>
       ) : !t ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-[13px] text-ink-muted">
-            The AI writes down everything said — Gujarati, Hindi and English as spoken — then a short summary and the <b className="font-semibold text-ink">action items</b>, so no task from the meeting is missed.
+          <p className="text-[13px] leading-relaxed text-ink-muted">
+            The AI listens to the recording and lists only <b className="text-ink">what has to be done</b> — instructions, &ldquo;this will be done&rdquo;, new tasks — and the <b className="text-ink">decisions</b>, as short English points, whether the meeting was in English, Hindi or Gujarati.
           </p>
-          <p className="text-[12px] text-ink-subtle">Free AI · about a minute for every 20 minutes of meeting · keep this open while it works (closing only pauses it).</p>
-          <Button size="sm" onClick={() => run("start")} disabled={running}>
-            {running ? <Spinner /> : <IconFile size={14} />} Make transcript
+          <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. About a minute for every half hour of meeting.</p>
+          <Button onClick={() => start("start")} disabled={busy}>
+            {busy ? <Spinner /> : <IconCheck size={14} />} Find action items
           </Button>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          {t.status !== "done" && (
-            <div className="rounded-lg border border-line bg-canvas p-3" role="status" aria-live="polite">
-              {t.status === "failed" ? (
-                <div className="flex flex-col items-start gap-2">
-                  <p className="text-[13px] font-semibold text-red-600">The transcript stopped</p>
-                  {t.error && <p className="text-[12.5px] text-ink-muted">{t.error}</p>}
-                  <Button size="sm" onClick={() => run("restart")} disabled={running}>
-                    <IconRefresh size={14} /> Try again
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 text-[13px]">
-                    {running && !wait && <Spinner className="h-3.5 w-3.5" />}
-                    <span className="min-w-0 flex-1 font-medium text-ink">{daily ? "Paused for today" : wait ? `${wait.message} — continuing in ${waitSec}s` : running ? stage : `Paused at ${done} of ${total} parts`}</span>
-                    <span className="text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
-                  </div>
-                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-line/70">
-                    <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${Math.max(3, pct)}%` }} />
-                  </div>
-                  {daily && <p className="mt-2 text-[12.5px] text-ink-muted">{daily}. Open this again tomorrow and press Continue — the parts already done are kept.</p>}
-                  {!running && (
-                    <Button size="sm" className="mt-2.5" onClick={() => run("next")}>
-                      Continue
-                    </Button>
-                  )}
-                  {running && <p className="mt-2 text-[11.5px] text-ink-subtle">Keep this open — closing it pauses the transcript.</p>}
-                </>
-              )}
+          {running && (
+            <div className="rounded-lg border border-line bg-canvas/60 p-3">
+              <div className="flex items-center gap-2 text-[13px] text-ink">
+                <Spinner />
+                <span className="font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : `Listening to part ${Math.min(t.done + 1, t.total - (t.total > 1 ? 1 : 0))} of ${t.total - (t.total > 1 ? 1 : 0)}…`}</span>
+                <span className="ml-auto text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/70">
+                <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${Math.max(4, pct)}%` }} />
+              </div>
+              <p className="mt-2 text-[11.5px] text-ink-subtle">
+                Keeps going in the background — you can close this. Last progress <When iso={t.updated_at} />. If it stays still for long, Google&apos;s free allowance is pausing it; it continues on its own.
+              </p>
+            </div>
+          )}
+          {t.status === "failed" && (
+            <div className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-3 text-[12.5px] text-red-800">
+              <span>{t.error || "It stopped with a problem."}</span>
+              <Button size="sm" variant="secondary" onClick={() => start("restart")} disabled={busy}>
+                <IconRefresh size={13} /> Try again
+              </Button>
             </div>
           )}
 
-          {t.status === "done" && (
-            <section>
-              <div className="mb-1.5 flex items-center gap-2">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Action items</h3>
-                <span className="rounded-full bg-canvas px-1.5 text-[11px] tabular-nums text-ink-muted">{t.action_items.length}</span>
-                {t.action_items.length > 0 && (
-                  <button type="button" onClick={() => copy(t.action_items.map((a) => `- ${itemLine(a)}`).join("\n"), "Action items")} className="ml-auto text-[12px] font-medium text-ink-subtle hover:text-ink">
-                    Copy all
-                  </button>
-                )}
-              </div>
-              {t.action_items.length ? (
-                <ul className="divide-y divide-line/70 rounded-lg border border-line">
-                  {t.action_items.map((a, i) => (
-                    <li key={i} className="flex items-start gap-2 px-3 py-2">
-                      <IconCheck size={13} className="mt-1 shrink-0 text-ink-subtle" />
-                      <div className="min-w-0 flex-1">
-                        <p className="break-words text-[13px] text-ink">{a.text}</p>
-                        {(a.owner || a.due) && <p className="text-[11.5px] text-ink-subtle">{[a.owner, a.due].filter(Boolean).join(" · ")}</p>}
-                      </div>
-                      <button type="button" onClick={() => copy(a.text, "Task")} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-ink-subtle hover:bg-canvas hover:text-ink" title="Copy">
-                        Copy
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-[12.5px] text-ink-subtle">No tasks were heard in this recording.</p>
-              )}
-            </section>
+          {(tasks.length > 0 || decisions.length > 0) && (
+            <>
+              {running && <p className="-mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Found so far</p>}
+              <PointList title="Action items" items={tasks} onCopy={(a) => copy(pointLine(a), "Point")} />
+              <PointList title="Decisions" items={decisions} onCopy={(a) => copy(pointLine(a), "Point")} />
+            </>
           )}
-
-          {t.status === "done" && t.summary && (
-            <section>
-              <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Summary</h3>
-              <div className="whitespace-pre-wrap break-words rounded-lg bg-canvas px-3 py-2 text-[13px] leading-relaxed text-ink">{t.summary}</div>
-            </section>
-          )}
-
-          {lines.length > 0 && (
-            <section>
-              <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Transcript{t.status !== "done" ? " so far" : ""}</h3>
-                <button type="button" onClick={() => copy(t.text, "Transcript")} className="ml-auto text-[12px] font-medium text-ink-subtle hover:text-ink">
-                  Copy all
-                </button>
-              </div>
-              <label className="relative mb-2 block">
-                <IconSearch size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-subtle" />
-                <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find in transcript" className="h-8 pl-7 text-[12.5px]" aria-label="Find in transcript" />
-              </label>
-              <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-line px-3 py-2">
-                {shownLines.length ? (
-                  shownLines.map((l, i) => {
-                    const m = /^\[([\d:]+)\]\s*(.*)$/.exec(l);
-                    return (
-                      <p key={i} className="flex gap-2 py-0.5 text-[13px] leading-relaxed text-ink">
-                        {m && <span className="shrink-0 font-mono text-[11.5px] leading-[1.6rem] tabular-nums text-ink-subtle">{m[1]}</span>}
-                        <span className="min-w-0 break-words">{m ? m[2] : l}</span>
-                      </p>
-                    );
-                  })
-                ) : (
-                  <p className="py-2 text-[12.5px] text-ink-subtle">Nothing matches “{query}”.</p>
-                )}
-              </div>
-            </section>
-          )}
+          {t.status === "done" && !tasks.length && !decisions.length && <p className="text-[13px] text-ink-muted">No tasks or decisions were heard in this recording.</p>}
         </div>
       )}
     </Sheet>
+  );
+}
+
+function PointList({ title, items, onCopy }: { title: string; items: Point[]; onCopy: (a: Point) => void }) {
+  if (!items.length) return null;
+  return (
+    <section>
+      <h3 className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+        {title} <span className="tabular-nums text-ink-muted">· {items.length}</span>
+      </h3>
+      <ol className="flex flex-col divide-y divide-line/60 rounded-lg border border-line/70">
+        {items.map((a, i) => (
+          <li key={i} className="group flex items-start gap-2.5 px-3 py-2 text-[13px]">
+            <span className="mt-px w-5 shrink-0 text-right tabular-nums text-ink-subtle">{i + 1}.</span>
+            <span className="min-w-0 flex-1">
+              <span className="text-ink">{a.text}</span>
+              {(a.owner || a.due) && (
+                <span className="mt-0.5 flex flex-wrap gap-1.5">
+                  {a.owner && <span className="rounded bg-canvas px-1.5 py-px text-[11px] text-ink-muted">{a.owner}</span>}
+                  {a.due && <span className="rounded bg-amber-50 px-1.5 py-px text-[11px] text-amber-800">by {a.due}</span>}
+                </span>
+              )}
+            </span>
+            <button type="button" onClick={() => onCopy(a)} className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-ink-subtle opacity-60 hover:bg-canvas hover:text-ink hover:opacity-100 group-hover:opacity-100" title="Copy this point">
+              Copy
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

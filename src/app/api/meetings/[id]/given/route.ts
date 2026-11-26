@@ -78,8 +78,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!transcripts.error) {
     for (const r of (transcripts.data ?? []) as { action_items: unknown }[]) {
       for (const a of Array.isArray(r.action_items) ? r.action_items : []) {
-        const x = a as Partial<GivenActionItem>;
-        if (typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), owner: x.owner ?? null, due: x.due ?? null });
+        const x = a as Partial<GivenActionItem> & { kind?: string };
+        // Decisions are for reading; only things to DO are matched against the added tasks.
+        if (x.kind !== "decision" && typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), owner: x.owner ?? null, due: x.due ?? null });
       }
     }
   }
