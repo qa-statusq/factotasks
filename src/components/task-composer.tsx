@@ -26,6 +26,12 @@ interface ComposerDefaults {
   /** Attach to this meeting series (a meeting's "New task"): it joins that series' meetings. */
   series_id?: string | null;
   series_name?: string | null;
+  /** (041) The meeting the task was given in (the meeting page's "New task", an action item). */
+  origin_meeting_id?: string | null;
+  origin_meeting_title?: string | null;
+  /** Prefill (e.g. an action item heard in the meeting's transcript). */
+  title?: string;
+  description?: string;
   /** Called with the created task (e.g. a list that wants to react). */
   onCreated?: (task: TaskCard) => void;
 }
@@ -92,6 +98,10 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
         priority: defaults.priority,
         series_id: defaults.series_id ?? null,
         series_name: defaults.series_name ?? null,
+        origin_meeting_id: defaults.origin_meeting_id ?? null,
+        origin_meeting_title: defaults.origin_meeting_title ?? null,
+        title: defaults.title,
+        description: defaults.description,
       }}
       onClose={onClose}
       onSubmit={(v, o) => create(v, false, o?.another)}

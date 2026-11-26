@@ -18,6 +18,7 @@ import { MeetingRecordingsCard } from "@/components/recordings";
 import { MeetingFilesCard } from "@/components/task-attachments";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
 import { AddTaskSheet } from "@/components/add-task-sheet";
+import { MeetingFollowUp } from "@/components/meeting-given";
 import { SeriesBadge, ScopeLabel, MeetingStatusBadge } from "@/components/meeting-series";
 import { useToast } from "@/components/ui/toast";
 import { ClampedText } from "@/components/ui/clamped-text";
@@ -35,7 +36,8 @@ import { istDate } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import { LIMITS, taskRef } from "@/lib/domain";
 import { useOnChange } from "@/lib/use-on-change";
-import { IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink } from "@/components/ui/icons";
+import { IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink, IconPlay } from "@/components/ui/icons";
+import { istDayKey } from "@/lib/ist";
 import type { AppOverview, DeckPack, Meeting, MeetingNote, MeetingPack, MeetingSeries, TaskCard } from "@/lib/types";
 import { useTaskComposer } from "@/components/task-composer";
 import { PeoplePicker } from "@/components/ui/people-picker";
@@ -112,6 +114,10 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
     await patch({ status: "finalized" }, "Meeting closed", "fin");
   }
   const [editing, setEditing] = useState(false);
+  // The meeting's recordings (the same cached list the Recordings card reads — no extra request):
+  // a shortcut in the header, so they never look lost below a long agenda.
+  const { data: recs } = useCachedFetch<{ recordings: { id: string }[] }>(`/api/meetings/${m.id}/recordings`);
+  const recCount = recs?.recordings.length ?? 0;
   async function remove() {
     if (!(await confirm({ title: "Delete this meeting?", message: "Its minutes go too, and its files and recordings are deleted permanently. Tasks are untouched.", confirmLabel: "Delete", tone: "danger" }))) return;
     // Goes at once — out of every list, and off this page; the server catches up in the
@@ -163,6 +169,11 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             <IconPrint size={14} /> Print
           </Link>
           {canRecordMeeting(m) && <RecordButton meetingId={m.id} title={m.title} />}
+          {recCount > 0 && (
+            <a href="#recordings" className={buttonClass("secondary", "sm")} title="Jump to this meeting's recordings">
+              <IconPlay size={13} /> {recCount} recording{recCount === 1 ? "" : "s"}
+            </a>
+          )}
           {canAdd && (
             <Button
               variant="secondary"
@@ -174,7 +185,13 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
                   series_name: pack.series?.name ?? null,
                   // A meeting about one app: the task ships on it (both platforms; trimmed to what the app has).
                   app_id: m.app_ids?.length === 1 ? m.app_ids[0] : null,
-                  onCreated: () => mutate(cacheKey),
+                  // (041) Made from the meeting page: given in this meeting (counts in its task check).
+                  origin_meeting_id: m.id,
+                  origin_meeting_title: m.title,
+                  onCreated: () => {
+                    mutate(cacheKey);
+                    mutate(`/api/meetings/${m.id}/given`);
+                  },
                 })
               }
             >
@@ -216,6 +233,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
+          <MeetingFollowUp meeting={m} seriesName={pack.series?.name ?? null} />
           {agenda.length === 0 ? (
             <EmptyState icon={<IconPresentation size={20} />} title="Nothing to discuss yet" description="Tasks created or completed and releases since the last meeting show up here, app by app." />
           ) : (
@@ -284,9 +302,13 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           seriesName={pack.series?.name ?? null}
           seriesAutoClose={seriesClose}
           memberIds={m.series_id ? null : (m.member_ids ?? [])}
+          momEditorIds={m.mom_editor_ids ?? []}
           busy={busy === "edit"}
           onClose={() => setEditing(false)}
           onSave={async (body) => {
+            // Moving a recorded meeting to another day: say plainly that its recordings stay with it.
+            const movedDay = typeof body.held_at === "string" && istDayKey(body.held_at) !== istDayKey(m.held_at);
+            if (movedDay && recCount > 0 && !(await confirm({ title: "Move this meeting to another day?", message: `Its ${recCount === 1 ? "recording stays" : `${recCount} recordings stay`} with this meeting (under Recordings), and its agenda moves to the new date. Recording again is possible from the new day.`, confirmLabel: "Move meeting" }))) return;
             if (await patch(body, "Meeting updated", "edit")) setEditing(false);
           }}
         />
@@ -409,12 +431,15 @@ function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }
 }
 
 /** Title and closing rule of one meeting. The closing rule follows the series unless set here. */
-function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClose, memberIds, busy, onClose, onSave }: { title: string; heldAt: string; autoClose: boolean | null; seriesName: string | null; seriesAutoClose: boolean; /** (038) A one-time meeting's people; null for a series meeting. */ memberIds: string[] | null; busy: boolean; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
+function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClose, memberIds, momEditorIds, busy, onClose, onSave }: { title: string; heldAt: string; autoClose: boolean | null; seriesName: string | null; seriesAutoClose: boolean; /** (038) A one-time meeting's people; null for a series meeting. */ memberIds: string[] | null; /** (041) Its MOM editors. */ momEditorIds: string[]; busy: boolean; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
   const oneTime = memberIds !== null;
   const { data: ud } = useCachedFetch<{ users: (UserBrief & { role?: string })[] }>(oneTime ? "/api/users" : null);
   const people = (ud?.users ?? []).filter((x) => x.is_active !== false && x.role !== "admin");
   const [members, setMembers] = useState<string[]>(memberIds ?? []);
   const peopleChanged = oneTime && [...members].sort().join() !== [...(memberIds ?? [])].sort().join();
+  const [editors, setEditors] = useState<string[]>(momEditorIds);
+  const keptEditors = editors.filter((x) => members.includes(x));
+  const editorsChanged = oneTime && [...keptEditors].sort().join() !== [...momEditorIds].sort().join();
   const [name, setName] = useState(title);
   // When it is held, as the India wall clock the date picker shows (YYYY-MM-DDTHH:MM).
   const startWhen = isoToIstLocal(heldAt);
@@ -432,7 +457,7 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
   const [rule, setRule] = useState<"series" | "auto" | "manual">(startClose == null ? "series" : startClose ? "auto" : "manual");
   const next = rule === "series" ? null : rule === "auto";
   const timeChanged = !!when && when !== startWhen;
-  const dirty = name.trim() !== title || next !== startClose || timeChanged || peopleChanged;
+  const dirty = name.trim() !== title || next !== startClose || timeChanged || peopleChanged || editorsChanged;
   const options: { id: "series" | "auto" | "manual"; label: string; hint: string }[] = [
     { id: "series", label: `Follow the series — now: ${seriesAutoClose ? "closes by itself" : "stays open until closed"}`, hint: `Uses ${seriesName ? `the ${seriesName} setting` : "the series' setting"} (Meetings → Series → Closing). If that setting changes later, this meeting changes with it.` },
     { id: "auto", label: "Always close by itself at the end of its day", hint: "This meeting closes on its own the night after its day — even if the series is later set to stay open." },
@@ -447,7 +472,7 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void onSave({ ...(name.trim() !== title ? { title: name.trim() } : {}), ...(timeChanged ? { held_at: istLocalToIso(when) } : {}), ...(next !== startClose ? { auto_close: next } : {}), ...(peopleChanged ? { member_ids: members } : {}) })} disabled={busy || !dirty || !name.trim() || !when}>
+          <Button onClick={() => void onSave({ ...(name.trim() !== title ? { title: name.trim() } : {}), ...(timeChanged ? { held_at: istLocalToIso(when) } : {}), ...(next !== startClose ? { auto_close: next } : {}), ...(peopleChanged ? { member_ids: members } : {}), ...(editorsChanged ? { mom_editor_ids: keptEditors } : {}) })} disabled={busy || !dirty || !name.trim() || !when}>
             {busy ? <Spinner /> : <IconCheck size={14} />} Save
           </Button>
         </div>
@@ -481,6 +506,13 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
             <span className="text-sm font-medium text-ink">People</span>
             <PeoplePicker users={people} value={members} onChange={setMembers} placeholder="Add team members…" max={100} />
             <span className="text-xs text-ink-subtle">They see this meeting and its recordings, write minutes and the agenda & remarks, present and record. Admins always take part.</span>
+          </div>
+        )}
+        {oneTime && members.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-ink">Can edit the MOM</span>
+            <PeoplePicker users={people.filter((p) => members.includes(p.id))} value={keptEditors} onChange={setEditors} placeholder="Pick who can edit the MOM…" max={100} />
+            <span className="text-xs text-ink-subtle">After an admin makes the MOM, these people can edit and finalize it. Making it and unfinalizing stay with admins.</span>
           </div>
         )}
       </div>

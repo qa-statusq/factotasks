@@ -138,6 +138,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
   const [scope, setScope] = useState<Scope>({ app_ids: series?.app_ids ?? [] });
   const [order, setOrder] = useState<string[]>(series?.app_order ?? []);
   const [members, setMembers] = useState<string[]>(series?.member_ids ?? []);
+  const [momEditors, setMomEditors] = useState<string[]>(series?.mom_editor_ids ?? []);
   const [autoClose, setAutoClose] = useState<boolean>(series?.auto_close ?? true);
   // (036) Repeats weekly: created the day before. Off = null weekday.
   const [recurDay, setRecurDay] = useState<number | null>(series?.recur_weekday ?? null);
@@ -163,6 +164,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
     scope.app_ids.join() !== series.app_ids.join() ||
     order.join() !== (series.app_order ?? []).join() ||
     [...members].sort().join() !== [...(series.member_ids ?? [])].sort().join() ||
+    [...momEditors.filter((x) => members.includes(x))].sort().join() !== [...(series.mom_editor_ids ?? [])].sort().join() ||
     autoClose !== (series.auto_close ?? true) ||
     recurDay !== (series.recur_weekday ?? null) ||
     (recurDay !== null && recurTime !== (series.recur_time ?? ""));
@@ -175,7 +177,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
       return;
     }
     setBusy(true);
-    const body = { name: name.trim(), app_ids: scope.app_ids, app_order: order, member_ids: picked.map((u) => u.id), auto_close: autoClose, recur_weekday: recurDay, recur_time: recurDay === null ? null : recurTime };
+    const body = { name: name.trim(), app_ids: scope.app_ids, app_order: order, member_ids: picked.map((u) => u.id), ...(series ? { mom_editor_ids: momEditors.filter((x) => members.includes(x)) } : {}), auto_close: autoClose, recur_weekday: recurDay, recur_time: recurDay === null ? null : recurTime };
     const r = series ? await postJson<{ series?: { id: string }; error?: string }>(`/api/meeting-series/${series.id}`, body, "PATCH") : await postJson<{ series?: { id: string }; error?: string }>("/api/meeting-series", body);
     setBusy(false);
     if (r.ok) {
@@ -226,6 +228,13 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
 
       <Section icon={<IconUsers size={15} />} title="People" hint="Team members who take part. They see this series' meetings and recordings, can present, print, record and add tasks, and move their own tasks. Closing, deleting, minutes and sharing stay with admins.">
         <PeoplePicker users={people} value={members} onChange={setMembers} placeholder="Add team members…" max={50} />
+        {series && picked.length > 0 && (
+          <div className="mt-3 border-t border-line/70 pt-3">
+            <p className="mb-1.5 text-[12.5px] font-medium text-ink">Can edit the MOM</p>
+            <p className="mb-2 text-[12px] text-ink-subtle">After an admin makes a meeting&apos;s MOM, these people can edit it and finalize it. Making it and unfinalizing stay with admins.</p>
+            <PeoplePicker users={picked} value={momEditors.filter((x) => members.includes(x))} onChange={setMomEditors} placeholder="Pick who can edit the MOM…" max={50} />
+          </div>
+        )}
         {admins.length > 0 && (
           <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-subtle">
             <span>Admin{admins.length === 1 ? "" : "s"} always take{admins.length === 1 ? "s" : ""} part:</span>

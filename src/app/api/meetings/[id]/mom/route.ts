@@ -1,0 +1,78 @@
+import { NextRequest, NextResponse, after } from "next/server";
+import { requireAccessUser } from "@/lib/guard";
+import { fail, readJsonObject, memberJson } from "@/lib/api";
+import { isUuid, parseDate } from "@/lib/validate";
+import { rateLimited } from "@/lib/rate-limit";
+import { displayName } from "@/lib/name";
+import { loadMeeting } from "@/lib/meetings";
+import { canAccessMeeting } from "@/lib/series-access";
+import { logActivity } from "@/lib/activity";
+import { buildMom, readMom, saveDraft, setFinal, momEditorIds, type MomView } from "@/lib/mom";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 120;
+
+async function guard(params: Promise<{ id: string }>) {
+  const u = await requireAccessUser();
+  if (u instanceof NextResponse) return { res: u };
+  const { id } = await params;
+  if (!isUuid(id)) return { res: fail("Meeting not found", 404) };
+  const m = await loadMeeting(id);
+  if (!m) return { res: fail("Meeting not found", 404) };
+  if (!(await canAccessMeeting(u, m))) return { res: NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 }) };
+  // Admins, and the members picked to edit the MOM (on the series, or on a one-time meeting).
+  const canEdit = u.role === "admin" || (await momEditorIds(m as { id: string; series_id: string | null })).includes(u.uid);
+  return { u, m, canEdit };
+}
+
+const send = (u: { role: string }, v: MomView, canEdit: boolean) => memberJson(u, { mom: { ...v, can_edit: canEdit } });
+
+/**
+ * (041) The meeting's MOM. Admins and MOM editors get the draft; everyone else on the meeting
+ * gets it once it is FINALIZED (never a draft). Members never get the recipients' addresses.
+ */
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = await guard(params);
+  if ("res" in g) return g.res;
+  const v = await readMom(g.m.id);
+  if (!v) return fail("Meeting not found", 404);
+  if (g.u.role !== "admin") {
+    const visible = v.draft && (v.status === "final" || g.canEdit);
+    const shown = visible && v.draft ? { ...v, draft: { ...v.draft, recipients: [], warning: null } } : { ...v, draft: null, status: null };
+    return send(g.u, shown, g.canEdit);
+  }
+  return send(g.u, v, true);
+}
+
+/**
+ * Body:
+ *   { action: "make", deadline?, include_open?, include_done? }   admins
+ *   { action: "save", draft }                                     admins and MOM editors
+ *   { action: "finalize" }                                        admins and MOM editors
+ *   { action: "unfinalize" }                                      admins
+ */
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = await guard(params);
+  if ("res" in g) return g.res;
+  const { u, m, canEdit } = g;
+  const b0 = await readJsonObject(req);
+  const adminOnly = b0.action === "make" || b0.action === "unfinalize";
+  if (adminOnly ? u.role !== "admin" : !canEdit) return NextResponse.json({ error: adminOnly ? "Only an admin can do that" : "You can't edit this MOM" }, { status: 403 });
+  const b = b0;
+  const me = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
+  let r;
+  if (b.action === "make") {
+    const limited = await rateLimited(u.uid, "mom", 15, 600);
+    if (limited) return limited;
+    const deadline = b.deadline == null || b.deadline === "" ? null : parseDate(b.deadline);
+    if (b.deadline && !deadline) return fail("Pick a valid date");
+    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me });
+  } else if (b.action === "save") r = await saveDraft(m.id, b.draft);
+  else if (b.action === "finalize" || b.action === "unfinalize") {
+    r = await setFinal(m.id, b.action === "finalize", me);
+    if (!("error" in r)) after(() => logActivity({ action: `meeting.mom.${b.action}`, entityType: "meeting", entityId: m.id, summary: `${b.action === "finalize" ? "Finalized" : "Unfinalized"} the MOM of “${m.title}”` }));
+  } else return fail("Unknown action");
+  if ("error" in r) return fail(r.error, r.status);
+  if (u.role !== "admin" && r.draft) r = { ...r, draft: { ...r.draft, recipients: [], warning: null } };
+  return send(u, r, canEdit);
+}

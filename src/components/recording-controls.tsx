@@ -6,14 +6,15 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { PlayerSheet } from "@/components/recordings";
-import { useRecorder, screenRecordingSupported, audioRecordingSupported, type RecordMode } from "@/lib/use-recorder";
+import { RecordCheck } from "@/components/record-check";
+import { useRecorder, screenRecordingSupported, audioRecordingSupported, type RecordMode, type RecLevels } from "@/lib/use-recorder";
 import { fmtClock, fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { istDayKey } from "@/lib/ist";
 import { cn } from "@/lib/cn";
 import { useLatest } from "@/lib/use-latest";
 import { anchorRect } from "@/lib/viewport";
-import { IconCircleDot, IconDownload, IconX, IconMic, IconVideo, IconChevronDown, IconPlay, IconCheck, IconPresentation } from "@/components/ui/icons";
+import { IconCircleDot, IconDownload, IconX, IconMic, IconVideo, IconChevronDown, IconPlay, IconCheck, IconPresentation, IconAlert, IconMonitor } from "@/components/ui/icons";
 
 /** True on the meeting's day in India and any day after, while the meeting is still open. */
 export function canRecordMeeting(m: { status: "open" | "finalized"; held_at: string }): boolean {
@@ -54,7 +55,7 @@ export function RecordButton({ meetingId, title, className }: { meetingId: strin
   if (!audioRecordingSupported()) return null;
   const mine = state.meetingId === meetingId;
   if (state.phase === "recording" && mine) return <RecordingChip seconds={state.seconds} mode={state.mode} onStop={stop} className={className} />;
-  const busy = state.phase === "starting" || state.phase === "recording" || state.phase === "finishing";
+  const busy = state.phase === "checking" || state.phase === "starting" || state.phase === "recording" || state.phase === "finishing";
   const pick = (mode: RecordMode) => {
     setOpen(false);
     void start(meetingId, title, mode);
@@ -83,7 +84,7 @@ export function RecordButton({ meetingId, title, className }: { meetingId: strin
               <IconVideo size={16} className="mt-0.5 shrink-0 text-ink-muted" />
               <span>
                 <span className="block text-[13px] font-medium text-ink">Screen + audio</span>
-                <span className="block text-[11.5px] text-ink-subtle">The whole screen, its sound and your microphone</span>
+                <span className="block text-[11.5px] text-ink-subtle">The whole screen, its sound and your microphone — checked before it starts</span>
               </span>
             </button>
           )}
@@ -122,6 +123,42 @@ export function RecordingBadge({ seconds, className }: { seconds: number; classN
     <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-rose-700 ring-1 ring-inset ring-rose-200", className)}>
       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" aria-hidden /> Recording · {fmtClock(seconds)}
     </span>
+  );
+}
+
+/**
+ * Two live dots in the dock — microphone and computer sound — that brighten with the level.
+ * Polls the recorder's taps on its own 250 ms timer, so only this tiny component re-renders.
+ */
+function LevelDots({ levels }: { levels: () => RecLevels }) {
+  const [lv, setLv] = useState<RecLevels>({ mic: null, system: null });
+  useEffect(() => {
+    const t = window.setInterval(() => setLv(levels()), 250);
+    return () => window.clearInterval(t);
+  }, [levels]);
+  const dot = (v: number | null, label: string, Icon: typeof IconMic) =>
+    v === null ? null : (
+      <span className="inline-flex items-center gap-1 text-ink-subtle" title={label}>
+        <Icon size={12} />
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 transition-opacity duration-200" style={{ opacity: Math.min(1, 0.2 + Math.sqrt(v) * 6) }} aria-hidden />
+      </span>
+    );
+  if (lv.mic === null && lv.system === null) return null;
+  return (
+    <span className="hidden shrink-0 items-center gap-2 sm:inline-flex" aria-hidden>
+      {dot(lv.mic, "Microphone", IconMic)}
+      {dot(lv.system, "Computer sound", IconMonitor)}
+    </span>
+  );
+}
+
+/** The sound warning while recording: amber for "check this", grey for "may be fine". */
+function SoundWarning({ text, soft, className }: { text: string; soft: boolean; className?: string }) {
+  return (
+    <div role="alert" className={cn("pointer-events-auto flex max-w-full items-start gap-2 rounded-xl border px-3 py-2 text-[12.5px] shadow-[0_6px_24px_rgba(0,0,0,0.12)]", soft ? "border-line bg-surface text-ink-muted" : "border-amber-300 bg-amber-50 text-amber-900", className)}>
+      <IconAlert size={14} className={cn("mt-0.5 shrink-0", soft ? "text-ink-subtle" : "text-amber-600")} />
+      <span className="min-w-0">{text}</span>
+    </div>
   );
 }
 
@@ -177,7 +214,7 @@ function useSavingBar(active: boolean, startedAt: number, uploadFraction: number
  *  - on failure: the dialog with Try again and a download of the file.
  */
 export function RecorderOverlay() {
-  const { state, stop, retry, dismiss } = useRecorder();
+  const { state, stop, retry, dismiss, begin, cancelCheck, levels } = useRecorder();
   const pathname = usePathname();
   const presenting = /^\/meetings\/[^/]+\/present$/.test(pathname ?? "");
   const { phase } = state;
@@ -206,14 +243,22 @@ export function RecorderOverlay() {
     return () => window.clearTimeout(t);
   }, [phase, hold, player, dismiss]);
 
+  if (phase === "checking") return <RecordCheck key={`${state.meetingId}:${state.mode}`} mode={state.mode} title={state.title} onCancel={cancelCheck} onStart={begin} />;
   if (phase === "idle" || phase === "starting" || startFailure) return null;
   const pct = Math.round(bar * 100);
   const label = state.saved ? recordingLabel(state.saved) : state.title;
 
   if (phase === "recording") {
-    if (presenting) return null;
+    // On the deck its own band shows the time; a sound problem still has to be seen.
+    if (presenting)
+      return state.warning ? (
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
+          <SoundWarning text={state.warning.text} soft={state.warning.soft} className="max-w-[40rem]" />
+        </div>
+      ) : null;
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+        {state.warning && <SoundWarning text={state.warning.text} soft={state.warning.soft} className="max-w-[36rem]" />}
         <div role="status" aria-live="polite" className="pointer-events-auto flex h-10 max-w-full items-center gap-3 rounded-full border border-line bg-surface pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-[0_6px_24px_rgba(0,0,0,0.12)]">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" aria-hidden />
           <span className="shrink-0 font-semibold tabular-nums">{fmtClock(state.seconds)}</span>
@@ -221,6 +266,7 @@ export function RecorderOverlay() {
           <span className="hidden min-w-0 max-w-[34rem] truncate text-ink-muted sm:block" title={state.title}>
             Recording {state.mode === "audio" ? "audio" : "the screen"} · {state.title}
           </span>
+          <LevelDots levels={levels} />
           <span className="hidden w-[4.5rem] shrink-0 text-right tabular-nums text-ink-subtle md:inline">{fmtBytes(state.recordedBytes)}</span>
           <button type="button" onClick={stop} className="ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] font-medium text-ink hover:bg-rose-50 hover:text-rose-700">
             <span className="block h-2 w-2 rounded-[2px] bg-rose-500" aria-hidden /> Stop

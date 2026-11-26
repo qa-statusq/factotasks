@@ -84,6 +84,8 @@ function initialFrom(task: TaskDetail): TaskFormValues {
     estimate_hours: task.estimate_hours,
     series_id: task.series?.id ?? null,
     series_name: task.series?.name ?? null,
+    origin_meeting_id: task.origin_meeting?.id ?? null,
+    origin_meeting_title: task.origin_meeting?.title ?? null,
   };
 }
 

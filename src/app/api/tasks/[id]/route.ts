@@ -12,7 +12,7 @@ import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/t
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
-import { memberSeriesIds, memberMeetingIds, canAccessSeries } from "@/lib/series-access";
+import { memberSeriesIds, memberMeetingIds, canAccessSeries, canUseOriginMeeting } from "@/lib/series-access";
 import { rateLimited } from "@/lib/rate-limit";
 import type { TaskCard, TaskDetail } from "@/lib/types";
 
@@ -46,7 +46,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const meetingsVisible = isAdmin || (seriesIds?.length ?? 0) > 0 || (oneTimeIds?.length ?? 0) > 0;
   // A meeting this person may see: one of their series', or a one-time meeting they were added to.
   const inSeries = (sid: unknown, mid?: unknown) => isAdmin || (typeof sid === "string" ? !!seriesIds?.includes(sid) : typeof mid === "string" && !!oneTimeIds?.includes(mid));
-  const [main, log, comments, attachments, notes, pins, visible] = await Promise.all([
+  const [main, log, comments, attachments, notes, pins, visible, origin] = await Promise.all([
     sb.from("tasks").select(`task_card, description, created_by, status, approver:users!tasks_approved_by_fkey(${USER_BRIEF_COLS})`).eq("id", id).maybeSingle(),
     sb.from("task_status_log").select(`id, kind, from_status, to_status, note, created_at, actor:users(${USER_BRIEF_COLS})`).eq("task_id", id).order("created_at", { ascending: false }).limit(200),
     sb.from("task_comments").select(`id, body, created_at, edited_at, author:users(${USER_BRIEF_COLS})`).eq("task_id", id).order("created_at", { ascending: true }).limit(500),
@@ -54,6 +54,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     meetingsVisible ? sb.from("meeting_notes").select(NOTE_COLS).eq("task_id", id).order("created_at", { ascending: false }).limit(100) : none,
     meetingsVisible ? sb.from("meeting_tasks").select("created_at, meeting:meetings(id, title, held_at, status, series_id, series:meeting_series(name, color))").eq("task_id", id).order("created_at", { ascending: false }).limit(50) : none,
     canSeeTask(u, id),
+    // (041) Read on its own and allowed to fail: the panel keeps working before migration 041 runs.
+    meetingsVisible ? sb.from("tasks").select("origin:meetings!tasks_origin_meeting_id_fkey(id, title, held_at, series_id)").eq("id", id).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
   if (main.error) return serverError(main.error);
   if (!main.data || !visible) return fail("Task not found", 404);
@@ -106,6 +108,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       .filter((m): m is NonNullable<typeof m> => !!m && inSeries(m.series_id, m.id))
       .map((m) => ({ id: m.id, title: m.title, held_at: m.held_at, status: m.status, series: embedded<{ name: string; color: string }>(m.series) }))
       .sort((a, b) => b.held_at.localeCompare(a.held_at)),
+    origin_meeting: (() => {
+      const om = origin.error ? null : embedded<{ id: string; title: string; held_at: string; series_id?: string | null }>((origin.data as { origin?: unknown } | null)?.origin);
+      return om && inSeries(om.series_id, om.id) ? { id: om.id, title: om.title, held_at: om.held_at } : null;
+    })(),
     can: {
       edit: canEditTask(u, ownership),
       delete: canDeleteTask(u, ownership),
@@ -140,6 +146,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (Object.keys(v.patch).length === 0 && !v.assignees) return fail("Nothing to update");
   if (!(await canSeeTask(u, id))) return fail("Task not found", 404);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
+  if ("origin_meeting_id" in v.patch) {
+    // The form always sends the field. Unchanged → nothing to write; a link to a meeting this person
+    // can't open (so their form showed none) is not theirs to clear.
+    const { data: cur, error: curErr } = await getSupabase().from("tasks").select("origin_meeting_id").eq("id", id).maybeSingle();
+    const was = curErr ? null : ((cur as { origin_meeting_id?: string | null } | null)?.origin_meeting_id ?? null);
+    if (curErr || was === (v.patch.origin_meeting_id ?? null) || (was && !(await canUseOriginMeeting(u, was)))) delete v.patch.origin_meeting_id;
+    else if (v.patch.origin_meeting_id && !(await canUseOriginMeeting(u, v.patch.origin_meeting_id))) return fail("You can only link a task to a meeting you take part in");
+  }
   const refErr = await validateTaskRefs(v.patch, v.assignees, { id }, await visibleAppIds(u));
   if (refErr) return fail(refErr);
 

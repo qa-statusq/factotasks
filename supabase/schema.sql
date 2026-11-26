@@ -575,6 +575,38 @@ create index if not exists meeting_members_user_idx on meeting_members (user_id)
 drop trigger if exists meeting_members_rev on meeting_members;
 create trigger meeting_members_rev after insert or update or delete on meeting_members for each statement execute function bump_rev();
 
+-- (041) The meeting a task was GIVEN in (a label for the admin's "did everyone add their tasks?"
+-- check — no visibility or window effect), the admin's "checked" mark, and the last MOM mail.
+alter table tasks add column if not exists origin_meeting_id uuid references meetings(id) on delete set null;
+create index if not exists tasks_origin_meeting_idx on tasks (origin_meeting_id) where origin_meeting_id is not null;
+alter table meetings add column if not exists tasks_checked_at timestamptz;
+alter table meetings add column if not exists tasks_checked_by uuid references users(id) on delete set null;
+alter table meetings add column if not exists mom jsonb;
+-- Who besides admins may edit and finalize a meeting's MOM draft (making it and unfinalizing stay
+-- with admins): per series, and per one-time meeting (series_id null). Must be people of the meeting.
+alter table meeting_series add column if not exists mom_editor_ids uuid[] not null default '{}';
+alter table meetings add column if not exists mom_editor_ids uuid[] not null default '{}';
+
+-- (041) A recording's transcript, made piece by piece, then a summary and the action items.
+create table if not exists recording_transcripts (
+  recording_id uuid primary key references meeting_recordings(id) on delete cascade,
+  status       text not null default 'running' check (status in ('running','done','failed')),
+  piece_sec    int not null default 1200,
+  piece_count  int not null default 0,
+  pieces       jsonb not null default '[]'::jsonb,   -- [{ i, text }] in order
+  summary      text,
+  action_items jsonb not null default '[]'::jsonb,   -- [{ text, owner, due }]
+  error        text,
+  model        text,
+  created_by   uuid references users(id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+drop trigger if exists recording_transcripts_touch on recording_transcripts;
+create trigger recording_transcripts_touch before update on recording_transcripts for each row execute function touch_updated_at();
+drop trigger if exists recording_transcripts_rev on recording_transcripts;
+create trigger recording_transcripts_rev after insert or update or delete on recording_transcripts for each statement execute function bump_rev();
+
 -- Tasks pinned to a meeting by hand, regardless of app or date. A task can
 -- sit in any number of meetings.
 create table if not exists meeting_tasks (
@@ -1779,6 +1811,7 @@ alter table meeting_recordings enable row level security;
 alter table recording_shares   enable row level security;
 alter table meeting_series_members enable row level security;
 alter table meeting_members enable row level security;
+alter table recording_transcripts enable row level security;
 alter table user_sessions      enable row level security;
 
 revoke all on all tables    in schema public from anon, authenticated;

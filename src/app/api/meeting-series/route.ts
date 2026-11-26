@@ -34,8 +34,13 @@ export async function GET() {
   if (meetings.error) return serverError(meetings.error);
   const out: MeetingSeries[] = (series.data || []).map((r) => ({ ...shapeSeries(r as Record<string, unknown>), member_ids: [], meeting_count: 0, last_held_at: null, open_meeting_id: null }));
   const byId = new Map(out.map((s) => [s.id, s]));
-  const { data: members } = await sb.from("meeting_series_members").select("series_id, user_id");
+  const [{ data: members }, editors] = await Promise.all([
+    sb.from("meeting_series_members").select("series_id, user_id"),
+    // (041) Read on its own and allowed to fail: the list keeps working before migration 041 runs.
+    sb.from("meeting_series").select("id, mom_editor_ids"),
+  ]);
   for (const row of members || []) byId.get(row.series_id as string)?.member_ids?.push(row.user_id as string);
+  if (!editors.error) for (const row of editors.data || []) { const s = byId.get(row.id as string); if (s) s.mom_editor_ids = (row.mom_editor_ids as string[] | null) ?? []; }
   for (const m of meetings.data || []) {
     const s = m.series_id ? byId.get(m.series_id as string) : undefined;
     if (!s) continue;

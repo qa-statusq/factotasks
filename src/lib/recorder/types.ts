@@ -1,6 +1,7 @@
 import type { Recording } from "@/lib/types";
 
-export type RecorderPhase = "idle" | "starting" | "recording" | "finishing" | "done" | "error";
+/** "checking": the pre-record check dialog is open (nothing captured for the recording yet). */
+export type RecorderPhase = "idle" | "checking" | "starting" | "recording" | "finishing" | "done" | "error";
 export type RecordMode = "screen" | "audio";
 
 export interface RecorderState {
@@ -22,6 +23,8 @@ export interface RecorderState {
   note: string | null;
   /** When Stop was pressed (ms since page load) — the saving bar paces itself from it. */
   finishStartedAt: number;
+  /** A live problem with the sound while recording ("No sound from your microphone…"); soft = may be fine. */
+  warning: { text: string; soft: boolean } | null;
 }
 
-export const IDLE: RecorderState = { meetingId: null, title: "", mode: "screen", phase: "idle", seconds: 0, recordedBytes: 0, finishProgress: 0, error: null, saved: null, blob: null, note: null, finishStartedAt: 0 };
+export const IDLE: RecorderState = { meetingId: null, title: "", mode: "screen", phase: "idle", seconds: 0, recordedBytes: 0, finishProgress: 0, error: null, saved: null, blob: null, note: null, finishStartedAt: 0, warning: null };

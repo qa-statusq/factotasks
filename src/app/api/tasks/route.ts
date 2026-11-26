@@ -8,7 +8,7 @@ import { isUuid, oneOf } from "@/lib/validate";
 import { OPEN_STATUSES, PRIORITIES, TASK_STATUSES, TASK_TYPES, taskRef } from "@/lib/domain";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { istToday } from "@/lib/ist";
-import { canAccessMeeting, canAccessSeries } from "@/lib/series-access";
+import { canAccessMeeting, canAccessSeries, canUseOriginMeeting } from "@/lib/series-access";
 import { rateLimited } from "@/lib/rate-limit";
 import { taskPatch, validateTaskRefs, syncTargets, linkTargetToRelease, loadCard, syncGeneralApps } from "@/lib/tasks";
 import { notifyUsers } from "@/lib/notify";
@@ -187,6 +187,7 @@ export async function POST(req: NextRequest) {
   const v = taskPatch(b, false);
   if ("error" in v) return fail(v.error);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
+  if (v.patch.origin_meeting_id && !(await canUseOriginMeeting(u, v.patch.origin_meeting_id))) return fail("You can only link a task to a meeting you take part in");
   const refErr = await validateTaskRefs(v.patch, v.assignees, undefined, await visibleAppIds(u));
   if (refErr) return fail(refErr);
 

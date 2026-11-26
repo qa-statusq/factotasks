@@ -61,6 +61,10 @@ firebase apphosting:secrets:set FACTOTASKS_VAPID_PRIVATE_KEY --project pf-balanc
 # Meeting recordings: the Google service-account key as ONE line of JSON (the value of
 # GOOGLE_SERVICE_ACCOUNT_JSON in .env.local, without the surrounding quotes).
 firebase apphosting:secrets:set FACTOTASKS_GOOGLE_SERVICE_ACCOUNT_JSON --project pf-balance-vspl
+# Meeting transcripts + MOM mail: a free Google AI Studio key (https://aistudio.google.com/apikey).
+# After setting it, grant access (below, add FACTOTASKS_GEMINI_API_KEY to the list) and UNCOMMENT the
+# GEMINI_API_KEY block in apphosting.yaml — a secret named there that does not exist fails the rollout.
+firebase apphosting:secrets:set FACTOTASKS_GEMINI_API_KEY --project pf-balance-vspl
 ```
 Then grant BOTH App Hosting service accounts access in one shot (the account running this
 needs `roles/secretmanager.admin`):

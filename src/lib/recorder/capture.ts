@@ -3,7 +3,11 @@ import type { RecordMode } from "./types";
 /**
  * What gets recorded: the whole screen (every tab and window) with any sound it
  * makes plus the microphone, or the microphone alone. Pure browser plumbing —
- * no React, no upload — so the provider only deals with state.
+ * no React, no upload — so the provider and the pre-record check only deal with state.
+ *
+ * Three steps: the check dialog ACQUIRES the screen and the microphone (acquireScreen /
+ * acquireMic) and verifies them live; Start hands both streams to buildCapture(), which mixes
+ * them into one recordable stream — so the browser never asks twice.
  */
 const VIDEO_MIMES = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
 const AUDIO_MIMES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
@@ -15,6 +19,48 @@ export function audioRecordingSupported(): boolean {
   return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
 }
 
+/**
+ * The screen share, ALWAYS asking for the computer's sound. Browsers never let a page switch the
+ * "Also share system audio" toggle on by itself, so the check dialog verifies the audio track
+ * arrived instead. Options a browser doesn't know are ignored by it.
+ */
+export function acquireScreen(): Promise<MediaStream> {
+  return navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: { ideal: 20, max: 30 }, ...({ displaySurface: "monitor" } as object) },
+    audio: { ...({ suppressLocalAudioPlayback: false } as object), echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    ...({ selfBrowserSurface: "include", surfaceSwitching: "include", systemAudio: "include", windowAudio: "system", monitorTypeSurfaces: "include" } as object),
+  });
+}
+
+/** The microphone (a chosen one when `deviceId` is given). */
+export function acquireMic(deviceId?: string): Promise<MediaStream> {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
+  });
+}
+
+/** A live audio track of the stream, or null. */
+export function liveAudio(s: MediaStream | null): MediaStreamTrack | null {
+  return s?.getAudioTracks().find((t) => t.readyState === "live") ?? null;
+}
+
+/** Root-mean-square level (0..1) of what an analyser hears right now. */
+export function levelOf(a: AnalyserNode, buf: Float32Array<ArrayBuffer>): number {
+  a.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+  return Math.sqrt(sum / buf.length);
+}
+
+/** An analyser listening to one track (never connected to the speakers). */
+export function tapTrack(ctx: AudioContext, track: MediaStreamTrack): AnalyserNode {
+  const a = ctx.createAnalyser();
+  a.fftSize = 1024;
+  a.smoothingTimeConstant = 0.3;
+  ctx.createMediaStreamSource(new MediaStream([track])).connect(a);
+  return a;
+}
+
 export interface Capture {
   /** One video track (screen mode) and one audio track (sound and mic mixed). */
   stream: MediaStream;
@@ -22,57 +68,54 @@ export interface Capture {
   mime: string;
   /** The screen share itself, to notice "Stop sharing" in the browser's own bar. */
   display: MediaStream | null;
-  /** Stops every device and the mixer. Safe to call twice. */
+  /** The sources as captured, for the health monitor. */
+  micTrack: MediaStreamTrack | null;
+  systemTrack: MediaStreamTrack | null;
+  /** Level taps on each source (same AudioContext as the mixer). */
+  micMeter: AnalyserNode | null;
+  systemMeter: AnalyserNode | null;
+  /** Stops every device and the audio graph. Safe to call twice. */
   release: () => void;
 }
 
 /**
- * Asks for the screen and/or microphone and returns one recordable stream.
- * Throws the browser's own error (NotAllowedError, NotFoundError…) after
- * releasing anything it had already opened.
+ * The streams the check dialog acquired → one recordable stream. Takes ownership: release()
+ * stops them. Call from the Start click (the AudioContext is resumed under that gesture).
  */
-export async function openCapture(mode: RecordMode): Promise<Capture> {
-  const opened: MediaStream[] = [];
-  let mixer: AudioContext | null = null;
+export function buildCapture(mode: RecordMode, display: MediaStream | null, mic: MediaStream | null): Capture {
+  const opened = [display, mic].filter((s): s is MediaStream => !!s);
+  let ctx: AudioContext | null = null;
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     for (const s of opened) s.getTracks().forEach((t) => t.stop());
-    void mixer?.close().catch(() => undefined);
+    void ctx?.close().catch(() => undefined);
   };
   try {
     const tracks: MediaStreamTrack[] = [];
-    let display: MediaStream | null = null;
-    if (mode === "screen") {
-      // The WHOLE screen by default — every browser tab and every other window — with any sound it makes.
-      display = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 20, max: 30 }, ...({ displaySurface: "monitor" } as object) },
-        audio: true,
-        ...({ selfBrowserSurface: "include", surfaceSwitching: "include", systemAudio: "include", monitorTypeSurfaces: "include" } as object),
-      });
-      opened.push(display);
-      tracks.push(...display.getVideoTracks());
-    }
-    let mic: MediaStream | null = null;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      opened.push(mic);
-    } catch (e) {
-      if (mode === "audio") throw e;
-      mic = null; // a screen recording without a microphone is still a recording
-    }
-    const audioSources = [display, mic].filter((s): s is MediaStream => !!s && s.getAudioTracks().length > 0);
-    if (audioSources.length === 1) tracks.push(...audioSources[0].getAudioTracks());
-    else if (audioSources.length > 1) {
-      // Mix the screen's sound and the mic into one track so the file has a single audio stream.
-      mixer = new AudioContext();
-      const dest = mixer.createMediaStreamDestination();
-      for (const s of audioSources) mixer.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(dest);
-      tracks.push(...dest.stream.getAudioTracks());
+    if (mode === "screen" && display) tracks.push(...display.getVideoTracks().filter((t) => t.readyState === "live"));
+    const micTrack = liveAudio(mic);
+    const systemTrack = mode === "screen" ? liveAudio(display) : null;
+    const sources = [systemTrack, micTrack].filter((t): t is MediaStreamTrack => !!t);
+    let micMeter: AnalyserNode | null = null;
+    let systemMeter: AnalyserNode | null = null;
+    if (sources.length) {
+      // One graph serves both the mix and the level taps of the health monitor.
+      ctx = new AudioContext();
+      void ctx.resume().catch(() => undefined);
+      if (micTrack) micMeter = tapTrack(ctx, micTrack);
+      if (systemTrack) systemMeter = tapTrack(ctx, systemTrack);
+      if (sources.length === 1) tracks.push(sources[0]);
+      else {
+        // Mix the screen's sound and the mic into one track so the file has a single audio stream.
+        const dest = ctx.createMediaStreamDestination();
+        for (const t of sources) ctx.createMediaStreamSource(new MediaStream([t])).connect(dest);
+        tracks.push(...dest.stream.getAudioTracks());
+      }
     }
     const mime = (mode === "audio" ? AUDIO_MIMES : VIDEO_MIMES).find((m) => MediaRecorder.isTypeSupported(m)) ?? (mode === "audio" ? "audio/webm" : "video/webm");
-    return { stream: new MediaStream(tracks), mime, display, release };
+    return { stream: new MediaStream(tracks), mime, display, micTrack, systemTrack, micMeter, systemMeter, release };
   } catch (e) {
     release();
     throw e;
@@ -82,4 +125,19 @@ export async function openCapture(mode: RecordMode): Promise<Capture> {
 /** Recorder settings: slides are mostly still, so 1.5 Mbit/s keeps a two-hour meeting near 1.3 GB and still crisp. */
 export function recorderOptions(mode: RecordMode, mime: string): MediaRecorderOptions {
   return mode === "audio" ? { mimeType: mime, audioBitsPerSecond: 96_000 } : { mimeType: mime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 };
+}
+
+/** Which advice to give about sharing the computer's sound. */
+export type AudioPlatform = "windows-chromium" | "mac-chromium" | "safari" | "firefox" | "other-chromium" | "other";
+export function audioPlatform(): AudioPlatform {
+  if (typeof navigator === "undefined") return "other";
+  const ua = navigator.userAgent;
+  const firefox = /Firefox\//.test(ua);
+  const chromium = !firefox && /(Chrome|Chromium|Edg)\//.test(ua);
+  const safari = !chromium && !firefox && /Safari\//.test(ua);
+  if (firefox) return "firefox";
+  if (safari) return "safari";
+  if (chromium && /Windows/.test(ua)) return "windows-chromium";
+  if (chromium && /Macintosh|Mac OS X/.test(ua)) return "mac-chromium";
+  return chromium ? "other-chromium" : "other";
 }

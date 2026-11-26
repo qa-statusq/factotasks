@@ -38,6 +38,12 @@ export async function canAccessMeeting(u: Pick<SessionUser, "uid" | "role">, m: 
   return !!data;
 }
 
+/** (041) A task may say it was given in a meeting only if that meeting exists and the person can open it. */
+export async function canUseOriginMeeting(u: Pick<SessionUser, "uid" | "role">, meetingId: string): Promise<boolean> {
+  const { data } = await getSupabase().from("meetings").select("id, series_id").eq("id", meetingId).maybeSingle();
+  return !!data && canAccessMeeting(u, data as { id: string; series_id: string | null });
+}
+
 /** A recording follows its meeting. */
 export function canAccessRecording(u: Pick<SessionUser, "uid" | "role">, meeting: { id: string; series?: { id: string } | null } | null | undefined): Promise<boolean> {
   if (!meeting) return Promise.resolve(u.role === "admin");

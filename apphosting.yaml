@@ -16,7 +16,7 @@
 runConfig:
   cpu: 1
   memoryMiB: 1024
-  minInstances: 0   # scale to zero when idle = no idle cost (cold start on first hit)
+  minInstances: 0 # scale to zero when idle = no idle cost (cold start on first hit)
   maxInstances: 2
   concurrency: 80
 
@@ -37,7 +37,7 @@ env:
       - BUILD
       - RUNTIME
   - variable: GOOGLE_DRIVE_ID
-    value: 0AJZOlkRbLtxmUk9PVA   # Shared Drive "FactoTasks recordings"
+    value: 0AJZOlkRbLtxmUk9PVA # Shared Drive "FactoTasks recordings"
     availability:
       - RUNTIME
   - variable: VAPID_SUBJECT
@@ -68,7 +68,17 @@ env:
     secret: FACTOTASKS_GOOGLE_SERVICE_ACCOUNT_JSON
     availability:
       - RUNTIME
+  - variable: FACTOTASKS_GEMINI_API_KEY
+    secret: FACTOTASKS_GEMINI_API_KEY
+  # Meeting transcripts + MOM mail (free Google AI Studio key, set with
+  #   firebase apphosting:secrets:set FACTOTASKS_GEMINI_API_KEY --project pf-balance-vspl
+  #   firebase apphosting:secrets:grantaccess FACTOTASKS_GEMINI_API_KEY --backend factotasks --project pf-balance-vspl).
+  # Optional plain values: GEMINI_MODEL, GEMINI_FALLBACK_MODELS.
+  - variable: GEMINI_API_KEY
+    secret: FACTOTASKS_GEMINI_API_KEY
+    availability:
+      - RUNTIME
 
-# APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
-# the admin account is created once (locally via `npm run create-admin`, or the
-# first sign-in bootstrap), after which they are not needed anywhere.
+  # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
+  # the admin account is created once (locally via `npm run create-admin`, or the
+  # first sign-in bootstrap), after which they are not needed anywhere.

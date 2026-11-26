@@ -149,6 +149,8 @@ export interface TaskDetail extends TaskCard {
   meeting_notes: TaskMeetingNote[];
   /** Meetings this task is pinned to, newest first. */
   meetings: TaskMeetingLink[];
+  /** (041) The meeting the task was given in, when the caller can open it. */
+  origin_meeting?: { id: string; title: string; held_at: string } | null;
   /** What THIS caller may do (computed server-side from the real rules). */
   can: { edit: boolean; delete: boolean; status: boolean; approve: boolean };
 }
@@ -281,6 +283,8 @@ export interface MeetingSeries {
   recur_time?: string | null;
   /** (021) Team members who take part (admins only see this). */
   member_ids?: string[];
+  /** (041) Members who may edit and finalize the MOM draft (admins only see this). */
+  mom_editor_ids?: string[];
   created_at?: string;
   /** Rollups from the list endpoint. */
   meeting_count?: number;
@@ -308,6 +312,8 @@ export interface Meeting {
   scoped?: boolean;
   /** (038, admins) A one-time meeting's people (series_id null). */
   member_ids?: string[];
+  /** (041, admins) A one-time meeting's MOM editors. */
+  mom_editor_ids?: string[];
 }
 
 export interface MeetingNote {
@@ -353,7 +359,7 @@ export interface RecordingShare {
 
 export interface MeetingPack {
   /** Exactly the meeting fields meeting_pack sends (no created_at / series / note_count). */
-  meeting: Pick<Meeting, "id" | "title" | "held_at" | "notes" | "status" | "finalized_at" | "series_id" | "auto_close" | "app_ids" | "scoped" | "member_ids">;
+  meeting: Pick<Meeting, "id" | "title" | "held_at" | "notes" | "status" | "finalized_at" | "series_id" | "auto_close" | "app_ids" | "scoped" | "member_ids" | "mom_editor_ids">;
   series: { id: string; name: string; color: string; app_order?: string[] } | null;
   /** Ids of tasks pinned to this meeting. */
   pinned: string[];
@@ -402,4 +408,28 @@ export interface Me {
   meeting_ids?: string[];
   /** (037) A member who only takes part in meetings: the panel shows Meetings + Recordings only. */
   meetings_only?: boolean;
+}
+
+/** (041) An AI action item heard in a recording. */
+export interface TranscriptActionItem {
+  text: string;
+  owner: string | null;
+  due: string | null;
+}
+
+/** (041) A recording's transcript as the panel shows it. */
+export interface RecordingTranscript {
+  recording_id: string;
+  status: "running" | "done" | "failed";
+  piece_sec: number;
+  /** Pieces the recording is cut into. */
+  total: number;
+  /** Pieces transcribed so far. */
+  done: number;
+  /** The transcript so far, pieces joined in order. */
+  text: string;
+  summary: string | null;
+  action_items: TranscriptActionItem[];
+  error: string | null;
+  updated_at: string;
 }

@@ -32,8 +32,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (u.role !== "admin" && isNoApps(cur.app_ids as string[] | null)) (pack.meeting as Record<string, unknown>).app_ids = [NO_APPS_ID];
   // (038) A one-time meeting's own people (admins edit them on the meeting page).
   if (!cur.series_id && u.role === "admin") {
-    const { data: mem } = await getSupabase().from("meeting_members").select("user_id").eq("meeting_id", id);
+    const [{ data: mem }, eds] = await Promise.all([
+      getSupabase().from("meeting_members").select("user_id").eq("meeting_id", id),
+      getSupabase().from("meetings").select("mom_editor_ids").eq("id", id).maybeSingle(),
+    ]);
     (pack.meeting as Record<string, unknown>).member_ids = (mem ?? []).map((r) => r.user_id as string);
+    // (041) Allowed to fail: before migration 041 there is no such column.
+    (pack.meeting as Record<string, unknown>).mom_editor_ids = eds.error ? [] : (((eds.data as { mom_editor_ids?: string[] } | null)?.mom_editor_ids) ?? []);
   }
   return memberJson(u, { ...pack, workspace_name: settings.workspace_name });
 }
@@ -86,6 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   // (038) The people of a one-time meeting: { member_ids } replaces the list (members only; admins see every meeting).
   let memberChange: { add: string[]; drop: string[] } | null = null;
+  let finalPeople: Set<string> | null = null;
   if ("member_ids" in b) {
     if (cur.series_id) return fail("People of a series meeting are set on the series");
     const wanted = parseUuidList(b.member_ids, 100);
@@ -99,6 +105,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const was = new Set((now ?? []).map((r) => r.user_id as string));
     memberChange = { add: [...next].filter((x) => !was.has(x)), drop: [...was].filter((x) => !next.has(x)) };
     if (memberChange.add.length || memberChange.drop.length) changes.push("people");
+    finalPeople = next;
+  }
+  // (041) Who may edit and finalize a one-time meeting's MOM draft — its own people only.
+  if ("mom_editor_ids" in b) {
+    if (cur.series_id) return fail("Who edits the MOM of a series meeting is set on the series");
+    const eds = parseUuidList(b.mom_editor_ids, 100);
+    if (eds === null) return fail("Invalid MOM editor list");
+    if (!finalPeople) {
+      const { data: now } = await getSupabase().from("meeting_members").select("user_id").eq("meeting_id", id);
+      finalPeople = new Set((now ?? []).map((r) => r.user_id as string));
+    }
+    const people = finalPeople;
+    patch.mom_editor_ids = eds.filter((x) => people.has(x));
+    changes.push("MOM editors");
   }
   if ("auto_close" in b) {
     patch.auto_close = b.auto_close === null ? null : b.auto_close === true;

@@ -18,6 +18,8 @@ interface TaskPatch {
   estimate_hours?: number | null;
   /** Meeting series the task is attached to (null = none). */
   series_id?: string | null;
+  /** (041) The meeting the task was given in (null = none) — a label for the admin's task check. */
+  origin_meeting_id?: string | null;
   /** Where it ships. "both" expands to the platforms the app has (validateTaskRefs). */
   targets?: { app_id: string; platform: "android" | "ios" | "both" }[];
   /** (036) A general task's apps — no platform, never released. Exclusive with `targets`. */
@@ -63,6 +65,10 @@ export function taskPatch(
   if (has("series_id") && (partial || b.series_id !== undefined)) {
     if (b.series_id != null && b.series_id !== "" && !isUuid(b.series_id)) return { error: "Invalid meeting series" };
     patch.series_id = b.series_id ? String(b.series_id).toLowerCase() : null;
+  }
+  if (has("origin_meeting_id") && (partial || b.origin_meeting_id !== undefined)) {
+    if (b.origin_meeting_id != null && b.origin_meeting_id !== "" && !isUuid(b.origin_meeting_id)) return { error: "Invalid meeting" };
+    patch.origin_meeting_id = b.origin_meeting_id ? String(b.origin_meeting_id).toLowerCase() : null;
   }
   let assignees: string[] | undefined;
   if (has("assignee_ids")) {

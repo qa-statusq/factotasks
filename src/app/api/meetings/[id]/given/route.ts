@@ -1,0 +1,116 @@
+import { NextRequest, NextResponse, after } from "next/server";
+import { requireAccessUser } from "@/lib/guard";
+import { getSupabase } from "@/lib/supabase";
+import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { logActivity } from "@/lib/activity";
+import { isUuid } from "@/lib/validate";
+import { loadMeeting } from "@/lib/meetings";
+import { canAccessMeeting } from "@/lib/series-access";
+import { USER_BRIEF_COLS, brief, embeddedUser } from "@/lib/users";
+import type { TaskCard, UserBrief } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export interface GivenActionItem {
+  text: string;
+  owner: string | null;
+  due: string | null;
+}
+export interface GivenPack {
+  /** The admin's "every task is in" mark; null until then. */
+  checked: { at: string; by: UserBrief | null } | null;
+  /** Tasks given in this meeting — every one for admins, a member's own for a member. */
+  tasks: TaskCard[];
+  /** Admins: the meeting's people and how many of the given tasks are theirs (0 = maybe missing). */
+  people: (UserBrief & { count: number })[];
+  /** Admins: action items heard in the meeting's transcripts (empty until one is made). */
+  action_items: GivenActionItem[];
+}
+
+async function guard(params: Promise<{ id: string }>) {
+  const u = await requireAccessUser();
+  if (u instanceof NextResponse) return { res: u };
+  const { id } = await params;
+  if (!isUuid(id)) return { res: fail("Meeting not found", 404) };
+  const m = await loadMeeting(id);
+  if (!m) return { res: fail("Meeting not found", 404) };
+  if (!(await canAccessMeeting(u, m))) return { res: NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 }) };
+  return { u, m };
+}
+
+/** (041) The tasks given in a meeting, for the "did everyone add their tasks?" check. */
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = await guard(params);
+  if ("res" in g) return g.res;
+  const { u, m } = g;
+  const sb = getSupabase();
+  const admin = u.role === "admin";
+  const [tasks, meta, people, transcripts] = await Promise.all([
+    sb.from("tasks").select("task_card, created_by").eq("origin_meeting_id", m.id).order("created_at", { ascending: true }).limit(500),
+    sb.from("meetings").select(`tasks_checked_at, checker:users!meetings_tasks_checked_by_fkey(${USER_BRIEF_COLS})`).eq("id", m.id).maybeSingle(),
+    admin
+      ? m.series_id
+        ? sb.from("meeting_series_members").select(`user:users(${USER_BRIEF_COLS})`).eq("series_id", m.series_id)
+        : sb.from("meeting_members").select(`user:users(${USER_BRIEF_COLS})`).eq("meeting_id", m.id)
+      : Promise.resolve({ data: [] as { user: unknown }[], error: null }),
+    admin
+      ? sb.from("recording_transcripts").select("action_items, recording:meeting_recordings!inner(meeting_id)").eq("status", "done").eq("recording.meeting_id", m.id)
+      : Promise.resolve({ data: [] as { action_items: unknown }[], error: null }),
+  ]);
+  if (tasks.error) return serverError(tasks.error);
+  const cards = ((tasks.data ?? []) as { task_card: TaskCard; created_by: string | null }[]).map((r) => ({ card: r.task_card, by: r.created_by }));
+  // A member sees the tasks they added or were given; the full list (and who's missing) is the admins' check.
+  const mine = admin ? cards : cards.filter((c) => c.by === u.uid || c.card.assignees.some((a) => a.id === u.uid));
+
+  const owners = (c: { card: TaskCard; by: string | null }) => (c.card.assignees.length ? c.card.assignees.map((a) => a.id) : c.by ? [c.by] : []);
+  const roster = new Map<string, UserBrief>();
+  for (const r of (people.data ?? []) as { user: unknown }[]) {
+    const p = embeddedUser(r.user);
+    if (p && p.is_active) roster.set(p.id, p);
+  }
+  // Anyone who got a task here is on the list too (an admin, or someone outside the series).
+  if (admin) for (const c of cards) for (const a of c.card.assignees) if (!roster.has(a.id)) roster.set(a.id, a);
+  const counts = new Map<string, number>();
+  for (const c of cards) for (const o of owners(c)) counts.set(o, (counts.get(o) ?? 0) + 1);
+  const peopleOut = [...roster.values()].map((p) => ({ ...p, count: counts.get(p.id) ?? 0 })).sort((a, b) => a.count - b.count || a.name.localeCompare(b.name));
+
+  const items: GivenActionItem[] = [];
+  if (!transcripts.error) {
+    for (const r of (transcripts.data ?? []) as { action_items: unknown }[]) {
+      for (const a of Array.isArray(r.action_items) ? r.action_items : []) {
+        const x = a as Partial<GivenActionItem>;
+        if (typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), owner: x.owner ?? null, due: x.due ?? null });
+      }
+    }
+  }
+  const checkedAt = meta.error ? null : ((meta.data as { tasks_checked_at?: string | null } | null)?.tasks_checked_at ?? null);
+  const out: GivenPack = {
+    checked: checkedAt ? { at: checkedAt, by: embeddedUser((meta.data as { checker?: unknown }).checker) } : null,
+    tasks: mine.map((c) => c.card),
+    people: admin ? peopleOut : [],
+    action_items: items,
+  };
+  return memberJson(u, out);
+}
+
+/** Admin: mark the list checked (every task is in) or open it again. Body: { checked: boolean }. */
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = await guard(params);
+  if ("res" in g) return g.res;
+  const { u, m } = g;
+  if (u.role !== "admin") return NextResponse.json({ error: "Only an admin can mark the tasks checked" }, { status: 403 });
+  const b = await readJsonObject(req);
+  if (typeof b.checked !== "boolean") return fail("Say whether the tasks are checked");
+  if (!b.checked) {
+    // The finalized MOM was made from this list: take the MOM back to a draft first.
+    const { data: cur } = await getSupabase().from("meetings").select("mom").eq("id", m.id).maybeSingle();
+    if ((cur?.mom as { status?: string } | null)?.status === "final") return fail("Unfinalize the MOM first", 409);
+  }
+  const { error } = await getSupabase()
+    .from("meetings")
+    .update(b.checked ? { tasks_checked_at: new Date().toISOString(), tasks_checked_by: u.uid } : { tasks_checked_at: null, tasks_checked_by: null })
+    .eq("id", m.id);
+  if (error) return serverError(error);
+  after(() => logActivity({ action: b.checked ? "meeting.tasks_checked" : "meeting.tasks_unchecked", entityType: "meeting", entityId: m.id, summary: `${b.checked ? "Checked" : "Re-opened"} the tasks given in “${m.title}”` }));
+  return NextResponse.json({ ok: true, checked: b.checked ? { at: new Date().toISOString(), by: brief({ id: u.uid, email: u.email, first_name: u.firstName, last_name: u.lastName }) } : null });
+}

@@ -4,13 +4,26 @@ import { createContext, createElement, useCallback, useContext, useEffect, useMe
 import { postJson, deleteJson } from "@/lib/http";
 import { mutate, mutatePrefix } from "@/lib/client-cache";
 import { tabMemGet, tabMemRemove, tabMemSet } from "@/lib/compat";
+import { useLatest } from "@/lib/use-latest";
 import type { Recording } from "@/lib/types";
 import { IDLE, type RecordMode, type RecorderState } from "@/lib/recorder/types";
-import { openCapture, recorderOptions, screenRecordingSupported, audioRecordingSupported, type Capture } from "@/lib/recorder/capture";
+import { buildCapture, levelOf, recorderOptions, screenRecordingSupported, audioRecordingSupported, type Capture } from "@/lib/recorder/capture";
 import { CHUNK, FLUSH_MS, GRAIN, sendChunk, type ChunkOutcome } from "@/lib/recorder/upload";
 
 export type { RecorderPhase, RecordMode, RecorderState } from "@/lib/recorder/types";
 export { screenRecordingSupported, audioRecordingSupported } from "@/lib/recorder/capture";
+
+/** Live input levels while recording (0..1), null for a source that isn't recorded. */
+export interface RecLevels {
+  mic: number | null;
+  system: number | null;
+}
+
+/* Health monitor thresholds: a level below QUIET is silence (room hiss sits well under it). */
+const QUIET = 0.004;
+const MIC_SILENT_MS = 60_000;
+const SYSTEM_SILENT_MS = 3 * 60_000;
+const MONITOR_MS = 500;
 
 /**
  * One recorder for the whole panel. It lives above the pages, so a recording
@@ -30,14 +43,22 @@ const KEEP_COPY_UP_TO = 1024 * 1024 * 1024; // keep a local copy for the fallbac
 
 interface RecorderApi {
   state: RecorderState;
+  /** Opens the pre-record check for the meeting (phase "checking"); recording begins from it. */
   start: (meetingId: string, title: string, mode?: RecordMode) => Promise<void>;
+  /** From the check dialog: record with the streams it acquired (ownership passes to the recorder). */
+  begin: (display: MediaStream | null, mic: MediaStream | null) => void;
+  /** Close the check dialog without recording. */
+  cancelCheck: () => void;
+  /** Current input levels — read by the dock on its own timer, so samples never re-render the app. */
+  levels: () => RecLevels;
   stop: () => void;
   retry: () => void;
   /** Clear a finished or failed card. Does nothing while recording or saving. */
   dismiss: () => void;
 }
 
-const Ctx = createContext<RecorderApi>({ state: IDLE, start: async () => undefined, stop: () => undefined, retry: () => undefined, dismiss: () => undefined });
+const NO_LEVELS: RecLevels = { mic: null, system: null };
+const Ctx = createContext<RecorderApi>({ state: IDLE, start: async () => undefined, begin: () => undefined, cancelCheck: () => undefined, levels: () => NO_LEVELS, stop: () => undefined, retry: () => undefined, dismiss: () => undefined });
 
 export function useRecorder(): RecorderApi {
   return useContext(Ctx);
@@ -46,6 +67,7 @@ export function useRecorder(): RecorderApi {
 export function RecorderProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<RecorderState>(IDLE);
   const patch = useCallback((p: Partial<RecorderState>) => setState((s) => ({ ...s, ...p })), []);
+  const live = useLatest(state);
   const meeting = useRef<{ id: string; title: string } | null>(null);
   const starting = useRef(false);
 
@@ -81,8 +103,10 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     mutatePrefix("/api/recordings");
   }, []);
 
+  const monitor = useRef(0);
   const releaseMedia = useCallback(() => {
     window.clearInterval(timer.current);
+    window.clearInterval(monitor.current);
     capture.current?.release();
     capture.current = null;
     rec.current = null;
@@ -296,10 +320,91 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
         setState({ ...IDLE, meetingId, title, mode, phase: "error", error: mode === "audio" ? "This browser can't record audio" : "This browser can't record the screen — use Chrome or Edge on a laptop" });
         return;
       }
-      if (rec.current || starting.current) return;
-      starting.current = true;
+      // One recording at a time: not while one is being checked, started, recorded or saved.
+      const p = live.current.phase;
+      if (rec.current || starting.current || p === "checking" || p === "starting" || p === "recording" || p === "finishing") return;
       meeting.current = { id: meetingId, title };
-      setState({ ...IDLE, meetingId, title, mode, phase: "starting" });
+      setState({ ...IDLE, meetingId, title, mode, phase: "checking" });
+    },
+    [live]
+  );
+
+  const cancelCheck = useCallback(() => {
+    setState((s) => (s.phase === "checking" ? IDLE : s));
+  }, []);
+
+  /** Levels for the dock's meters: read on demand, never stored in state. */
+  const levelBuf = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const levels = useCallback((): RecLevels => {
+    const c = capture.current;
+    if (!c) return NO_LEVELS;
+    const buf = (levelBuf.current ??= new Float32Array(1024));
+    return {
+      mic: c.micMeter && c.micTrack?.readyState === "live" ? levelOf(c.micMeter, buf) : null,
+      system: c.systemMeter && c.systemTrack?.readyState === "live" ? levelOf(c.systemMeter, buf) : null,
+    };
+  }, []);
+
+  /**
+   * Watches the sound while recording, so nobody learns AFTER the meeting that it has none:
+   * a source that ended or was muted, a microphone silent for a minute, the computer's sound
+   * silent for three (soft — a call can be quiet). State changes only when the message does.
+   */
+  const startMonitor = useCallback(
+    (cap: Capture) => {
+      window.clearInterval(monitor.current);
+      const buf = new Float32Array(1024);
+      const t0 = performance.now();
+      let micHeard = t0;
+      let sysHeard = t0;
+      let mutedSince = 0;
+      let last = "";
+      monitor.current = window.setInterval(() => {
+        const now = performance.now();
+        let w: { text: string; soft: boolean } | null = null;
+        const mic = cap.micTrack;
+        const sys = cap.systemTrack;
+        if (mic) {
+          if (mic.readyState === "ended") w = { text: "Your microphone stopped — the recording continues without it", soft: false };
+          else {
+            if (mic.muted) mutedSince ||= now;
+            else mutedSince = 0;
+            if (cap.micMeter && levelOf(cap.micMeter, buf) > QUIET) micHeard = now;
+            if (mutedSince && now - mutedSince > 5000) w = { text: "Your microphone is muted by the computer — unmute it", soft: false };
+            else if (now - micHeard > MIC_SILENT_MS) w = { text: `No sound from your microphone for ${Math.floor((now - micHeard) / 60_000)} min — check it isn't muted`, soft: false };
+          }
+        }
+        if (!w && sys) {
+          if (sys.readyState === "ended") w = { text: "The computer's sound stopped being shared — only the microphone is recorded now", soft: false };
+          else {
+            if (cap.systemMeter && levelOf(cap.systemMeter, buf) > QUIET) sysHeard = now;
+            if (now - sysHeard > SYSTEM_SILENT_MS) w = { text: `No computer sound for ${Math.floor((now - sysHeard) / 60_000)} min — fine if nobody on the call is talking`, soft: true };
+          }
+        }
+        const key = w ? `${w.soft}|${w.text}` : "";
+        if (key !== last) {
+          last = key;
+          patch({ warning: w });
+        }
+      }, MONITOR_MS);
+    },
+    [patch]
+  );
+
+  const begin = useCallback(
+    (display: MediaStream | null, mic: MediaStream | null) => {
+      const m = meeting.current;
+      const s0 = live.current;
+      const drop = () => [display, mic].forEach((st) => st?.getTracks().forEach((t) => t.stop()));
+      if (!m || rec.current || starting.current || s0.phase !== "checking") {
+        drop();
+        return;
+      }
+      const mode = s0.mode;
+      const meetingId = m.id;
+      const title = m.title;
+      starting.current = true;
+      patch({ phase: "starting" });
       all.current = [];
       allBytes.current = 0;
       queue.current = [];
@@ -312,8 +417,10 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       creating.current = null;
       finishBase.current = 0;
       try {
-        const cap = await openCapture(mode);
+        if (mode === "screen" && !display?.getVideoTracks().some((t) => t.readyState === "live")) throw Object.assign(new Error("screen gone"), { name: "NotFoundError" });
+        const cap = buildCapture(mode, display, mic);
         capture.current = cap;
+        if (!cap.stream.getTracks().length) throw Object.assign(new Error("nothing to record"), { name: "NotFoundError" });
         mime.current = cap.mime;
         const r = new MediaRecorder(cap.stream, recorderOptions(mode, cap.mime));
         r.ondataavailable = (e) => {
@@ -340,7 +447,8 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
           patch({ seconds: Math.floor((performance.now() - startedAt.current) / 1000) });
           void pump();
         }, 1000);
-        patch({ phase: "recording", seconds: 0 });
+        startMonitor(cap);
+        patch({ phase: "recording", seconds: 0, warning: null });
         creating.current = postJson<{ recording?: Recording; error?: string }>(`/api/meetings/${meetingId}/recordings`, { mime: mime.current }).then((started) => {
           if (!started.ok || !started.data?.recording) {
             failed.current = true;
@@ -354,15 +462,15 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
           return recordingId.current;
         });
       } catch (e) {
-        releaseMedia();
+        if (capture.current) releaseMedia();
+        else drop();
         const name = (e as { name?: string } | null)?.name;
-        if (name === "NotAllowedError") setState(IDLE);
-        else setState({ ...IDLE, meetingId, title, mode, phase: "error", error: name === "NotFoundError" ? (mode === "audio" ? "No microphone was found" : "No screen to capture was found") : "Couldn't start recording" });
+        setState({ ...IDLE, meetingId, title, mode, phase: "error", error: name === "NotFoundError" ? (mode === "audio" ? "No microphone was found" : "The screen share ended before recording started — try again") : "Couldn't start recording" });
       } finally {
         starting.current = false;
       }
     },
-    [patch, pump, releaseMedia, finish, keepCopy, fallbackBlob, refreshLists, abortCapture]
+    [live, patch, pump, releaseMedia, finish, keepCopy, fallbackBlob, refreshLists, abortCapture, startMonitor]
   );
 
   /** After a failure: upload the kept file from scratch as a new recording. */
@@ -417,11 +525,11 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
   const dismiss = useCallback(() => {
     // Belt and braces: a dismissed error never leaves a capture running.
     if (failed.current && rec.current) abortCapture();
-    setState((s) => (s.phase === "recording" || s.phase === "finishing" || s.phase === "starting" ? s : IDLE));
+    setState((s) => (s.phase === "recording" || s.phase === "finishing" || s.phase === "starting" || s.phase === "checking" ? s : IDLE));
   }, [abortCapture]);
 
   // One value per state change: consumers re-render when the recording moves, never because the provider's parent did.
-  const api = useMemo<RecorderApi>(() => ({ state, start, stop, retry, dismiss }), [state, start, stop, retry, dismiss]);
+  const api = useMemo<RecorderApi>(() => ({ state, start, begin, cancelCheck, levels, stop, retry, dismiss }), [state, start, begin, cancelCheck, levels, stop, retry, dismiss]);
   // The handlers read refs when CALLED (events), never during render; the compiler lint cannot see that through the context value.
   // eslint-disable-next-line react-hooks/refs
   return createElement(Ctx.Provider, { value: api }, children);

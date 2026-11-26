@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-040
+supabase/migrations/     numbered incremental migrations 001-041
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -63,7 +63,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 
 ## Environment variables (names only)
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
-- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key: transcripts + MOM; optional `GEMINI_MODEL`)
   (stored as `FACTOTASKS_<NAME>`)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
@@ -84,6 +84,13 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   (`series_id` null) its `meeting_members`. Member lists come from `member_meetings` / `member_recordings` (040).
   App scope "no apps" = sentinel `NO_APPS_ID` in `app_ids` (`lib/meeting-agenda.ts`); empty `app_ids` = every app.
 - `users.meetings_only` (037): member sees only Meetings/Recordings/Inbox; server blocks dashboard/team/releases/analytics.
+- After a meeting (041): tasks carry `origin_meeting_id` ("Add to meeting"); the meeting page lists them, an admin
+  marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
+  draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
+- Recording transcripts (041, `lib/transcript/*`): Opus pulled from the WebM by byte range (seek index), muxed to Ogg,
+  sent to Gemini in 20-min pieces, client-driven and resumable; summary + action items at the end (`recording_transcripts`).
+- Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
+  verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.

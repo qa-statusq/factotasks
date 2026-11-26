@@ -41,7 +41,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     memberIds = parseUuidList(b.member_ids, 100);
     if (memberIds === null) return fail("Invalid people list");
   }
-  if (!Object.keys(patch).length && memberIds === null) return fail("Nothing to update");
+  // (041) Who may edit and finalize the MOM draft: people of this series only (checked below).
+  let editorIds: string[] | null = null;
+  if ("mom_editor_ids" in b) {
+    editorIds = parseUuidList(b.mom_editor_ids, 100);
+    if (editorIds === null) return fail("Invalid MOM editor list");
+  }
+  if (!Object.keys(patch).length && memberIds === null && editorIds === null) return fail("Nothing to update");
   if (memberIds !== null) {
     // Only real teammates can take part; admins run every series already.
     const sb = getSupabase();
@@ -61,10 +67,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { error: e } = await sb.from("meeting_series_members").delete().eq("series_id", id).in("user_id", drop);
       if (e) return serverError(e);
     }
-    if (!Object.keys(patch).length) {
+    if (!Object.keys(patch).length && editorIds === null) {
       after(() => logActivity({ action: "meeting.series.update", entityType: "meeting_series", entityId: id, summary: `Updated the people of a meeting series` }));
       return ok();
     }
+  }
+  if (editorIds !== null) {
+    const { data: people } = await getSupabase().from("meeting_series_members").select("user_id").eq("series_id", id);
+    const inSeries = new Set((people ?? []).map((x) => x.user_id as string));
+    patch.mom_editor_ids = editorIds.filter((x) => inSeries.has(x));
   }
   const { data, error } = await getSupabase().from("meeting_series").update(patch).eq("id", id).select("id, name").maybeSingle();
   if (error) return isUniqueViolation(error) ? fail("A series with that name already exists", 409) : serverError(error);
