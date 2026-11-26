@@ -65,8 +65,15 @@ export async function POST(req: NextRequest) {
   // A new token version ends every older token at once (also those that name no session);
   // this browser is re-issued a token on the new version and keeps working.
   const nextVersion = u.tv + 1;
-  const { error } = await sb.from("users").update({ token_version: nextVersion }).eq("id", u.uid).eq("token_version", u.tv);
+  // Compare-and-swap, CHECKED: when the stored version already moved on (a password change or
+  // reset elsewhere, seen through a stale auth cache), nothing must be re-issued — minting a token
+  // on tv+1 would revive exactly the session that change ended.
+  const { data: bumped, error } = await sb.from("users").update({ token_version: nextVersion }).eq("id", u.uid).eq("token_version", u.tv).select("id");
   if (error) return serverError(error);
+  if (!bumped?.length) {
+    invalidateAuthCache(u.uid);
+    return fail("Your sign-in changed a moment ago — reload the page and try again", 409);
+  }
   invalidateAuthCache(u.uid);
   let sid = u.sid;
   try {

@@ -26,7 +26,7 @@ const config = [
     // .next/types entry matters: those files are GENERATED from the route tree,
     // so a stale one (a route deleted since the last build) would report errors
     // about source that no longer exists.
-    ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts"],
+    ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "public/pdfjs/**"], // pdfjs = copied third-party runtime
   },
   ...nextCoreWebVitals,
   ...nextTypeScript,

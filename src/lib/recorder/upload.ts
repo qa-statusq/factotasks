@@ -1,4 +1,5 @@
 import type { Recording } from "@/lib/types";
+import { timeoutSignal } from "@/lib/compat";
 
 /**
  * The upload half of the recorder: one chunk at a time to the panel, which
@@ -76,7 +77,7 @@ export async function sendChunk(recordingId: string, body: Blob, at: number, tot
     }
     if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return { ok: false, error: r.error || "The upload was refused" };
     await new Promise((res) => setTimeout(res, 1500 * attempt));
-    const st = await fetch(`/api/recordings/${recordingId}/chunk`, { credentials: "same-origin" })
+    const st = await fetch(`/api/recordings/${recordingId}/chunk`, { credentials: "same-origin", signal: timeoutSignal(15_000) })
       .then((x) => (x.ok ? (x.json() as Promise<{ done?: boolean; received?: number; recording?: Recording | null }>) : null))
       .catch(() => null);
     if (st?.done) return { ok: true, done: true, recording: st.recording ?? undefined };

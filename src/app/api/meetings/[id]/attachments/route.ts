@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail } from "@/lib/api";
+import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -26,7 +26,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!m) return fail("Meeting not found", 404);
   // Before migration 034 there is no table yet: an empty list, not an error.
   if (rows.error) return NextResponse.json({ attachments: [], enabled: false });
-  return NextResponse.json({ attachments: (rows.data || []).map((r) => shapeMeetingFile(r as Record<string, unknown>)), enabled: driveConfigured() });
+  return memberJson(u, { attachments: (rows.data || []).map((r) => shapeMeetingFile(r as Record<string, unknown>)), enabled: driveConfigured() });
 }
 
 /**
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return serverError(error);
   }
   after(() => logActivity({ action: "meeting.attach", entityType: "meeting", entityId: id, summary: `Added “${name}” to ${m.title}`, metadata: { bytes: bytes.length } }));
-  return NextResponse.json({ attachment: shapeMeetingFile(data as Record<string, unknown>) });
+  return memberJson(u, { attachment: shapeMeetingFile(data as Record<string, unknown>) });
 }
 
 /**

@@ -10,6 +10,7 @@ import { syncRevAfterOwnWrite } from "@/lib/use-live-updates";
  *   if (ok) toast("Saved"); else toast(data?.error || "Failed", "error");
  */
 import { timeoutSignal } from "@/lib/compat";
+import { reportAuthFailure } from "@/lib/client-cache";
 
 // Pause before retrying an idempotent write whose request got no response.
 const WRITE_RETRY_PAUSE_MS = 600;
@@ -105,5 +106,8 @@ async function sendJson<T>(
   // moment ago) reached its goal: report success, not an error toast.
   if (method === "DELETE" && res.status === 404) return { ok: true, status: 404, data: { gone: true } as T };
   if (res.ok) syncRevAfterOwnWrite();
+  // A save answering 401 = the session ended: sign the tab out. /api/auth/* is exempt —
+  // there a 401 means "wrong password", not "session gone".
+  if (res.status === 401 && !url.startsWith("/api/auth/")) reportAuthFailure({ status: 401 });
   return { ok: res.ok, status: res.status, data };
 }

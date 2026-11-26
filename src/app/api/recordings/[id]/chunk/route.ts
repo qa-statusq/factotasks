@@ -28,7 +28,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!rec || !canUpload(u, rec)) return fail("Recording not found", 404);
   if (rec.status !== "uploading" || !rec.upload_uri) return fail("This recording is not being uploaded", 409);
   const offset = Number(req.headers.get("x-chunk-offset") ?? "NaN");
-  const totalRaw = req.headers.get("x-chunk-total") ?? (rec.size_bytes ? String(rec.size_bytes) : "*");
+  // The total comes from the browser only: size_bytes is overwritten with progress while a live
+  // recording uploads, so it is never a safe "final size" to declare to the storage.
+  const totalRaw = req.headers.get("x-chunk-total") ?? "*";
   const total = totalRaw === "*" ? null : Number(totalRaw);
   if (!Number.isInteger(offset) || offset < 0) return fail("Bad chunk offset");
   if (total === 0 && offset === 0) {
@@ -93,7 +95,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!rec || !canUpload(u, rec)) return fail("Recording not found", 404);
   if (rec.status !== "uploading" || !rec.upload_uri) return NextResponse.json({ done: rec.status === "ready", received: rec.status === "ready" ? rec.size_bytes : 0, recording: rec.status === "ready" ? publicRecording(rec) : null });
   try {
-    const s = await uploadStatus(rec.upload_uri, rec.size_bytes || null);
+    // Ask with an open total ("bytes */*"): declaring size_bytes (progress so far) as the final
+    // size would make the storage reject the query, or finish the file mid-recording.
+    const s = await uploadStatus(rec.upload_uri, null);
     return NextResponse.json({ done: s.done, received: s.received });
   } catch (e) {
     return storageFail(e, "Couldn't check the upload");

@@ -9,6 +9,7 @@ import { Dropdown } from "@/components/ui/dropdown";
 import { Sheet } from "@/components/ui/sheet";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import { DateInput } from "@/components/ui/date-input";
+import { prettyDate } from "@/components/release-ui";
 import { LabelChip, AppTile } from "@/components/ui/task-chips";
 import { Spinner, LoadError } from "@/components/ui/misc";
 import { useSession } from "@/components/providers/session-provider";
@@ -292,6 +293,8 @@ export function TaskFormSheet({
     prune(targets.length ? targets : ids.map((app_id) => ({ app_id, platform: "android" as const })));
   };
   const [due, setDue] = useState(initial?.due_date ?? "");
+  // A due date, once set, is the admins' to move (the server enforces it too): members may add one, not change it.
+  const dueLocked = mode === "edit" && !!initial?.due_date && me?.role !== "admin";
   const [labels, setLabels] = useState<string[]>(initial?.labels ?? []);
   const [labelDraft, setLabelDraft] = useState("");
   const [estimate, setEstimate] = useState(initial?.estimate_hours != null ? String(initial.estimate_hours) : "");
@@ -489,8 +492,8 @@ export function TaskFormSheet({
         </Field>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Due date">
-            <DateInput value={due} onChange={setDue} />
+          <Field label="Due date" hint={dueLocked ? "Set — only an admin can change it." : undefined}>
+            {dueLocked ? <Input value={prettyDate(due)} readOnly disabled aria-readonly title="Only an admin can change the due date once it is set" /> : <DateInput value={due} onChange={setDue} />}
           </Field>
           <Field label="Estimate (hours)">
             <Input type="number" inputMode="decimal" min={0} max={9999} step={0.5} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="optional" />

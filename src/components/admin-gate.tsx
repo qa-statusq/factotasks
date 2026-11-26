@@ -23,7 +23,7 @@ export function AdminGate({ children, to = "/" }: { children: React.ReactNode; t
 export function MeetingsGate({ children }: { children: React.ReactNode }) {
   const { me, isAdmin, loading, error, refresh } = useSession();
   const router = useRouter();
-  const allowed = isAdmin || (me?.series_ids?.length ?? 0) > 0;
+  const allowed = isAdmin || (me?.series_ids?.length ?? 0) > 0 || (me?.meeting_ids?.length ?? 0) > 0 || !!me?.meetings_only;
   useEffect(() => {
     if (!loading && me && !allowed) router.replace("/");
   }, [loading, me, allowed, router]);

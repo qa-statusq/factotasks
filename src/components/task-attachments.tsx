@@ -21,6 +21,8 @@ import type { MeetingFile, TaskAttachment, TaskDetail } from "@/lib/types";
 import { AttachmentViewer, kindOf, fileLabel } from "@/components/attachment-viewer";
 
 interface UploadRow {
+  /** Stable per row: dismissing one must not shift the others' progress onto the wrong line. */
+  id: number;
   name: string;
   size: number;
   /** 0..1 sent to the panel; then "saving" while the panel stores it. */
@@ -123,6 +125,8 @@ async function uploadLarge<T extends TaskAttachment>(base: string, file: File, e
  * picked order sent once at the end. `extra` goes with every file (a meeting
  * file's note and upload group).
  */
+let uploadSeq = 0;
+
 function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cacheKey, onLanded, limitText }: { base: string; max: number; count: number; cacheKey: string; onLanded: (mine: T[]) => void; limitText: string }) {
   const { toast } = useToast();
   const [uploading, setUploading] = useState<UploadRow[]>([]);
@@ -143,8 +147,9 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
     }
     // A picture shows at once from the device (no waiting for the upload to see what is going up).
     const thumbs = list.map((f) => (/^image\/(png|jpeg|webp|gif)$/.test(f.type) ? URL.createObjectURL(f) : undefined));
-    setUploading(list.map((f, i) => ({ name: f.name, size: f.size, progress: 0, phase: "waiting", thumb: thumbs[i] })));
-    const set = (i: number, p: Partial<UploadRow>) => setUploading((cur) => cur.map((x, j) => (j === i ? { ...x, ...p } : x)));
+    const ids = list.map(() => ++uploadSeq);
+    setUploading(list.map((f, i) => ({ id: ids[i], name: f.name, size: f.size, progress: 0, phase: "waiting", thumb: thumbs[i] })));
+    const set = (i: number, p: Partial<UploadRow>) => setUploading((cur) => cur.map((x) => (x.id === ids[i] ? { ...x, ...p } : x)));
     let added = 0;
     // Files upload several at a time and so FINISH in any order; the task still lists
     // them in the order they were picked — placed locally as each one lands, then
@@ -196,17 +201,17 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
   }
 
   const busy = uploading.some((u) => u.phase === "waiting" || u.phase === "sending" || u.phase === "saving");
-  const dismiss = (i: number) => setUploading((cur) => cur.filter((_, j) => j !== i));
+  const dismiss = (id: number) => setUploading((cur) => cur.filter((x) => x.id !== id));
   return { uploading, upload, busy, dismiss };
 }
 
 /** The progress rows under a files card while a batch goes up. A failure says why on its own line (it wraps inside the card) and can be dismissed. */
-function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismiss: (i: number) => void }) {
+function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismiss: (id: number) => void }) {
   if (!uploading.length) return null;
   return (
     <ul className="border-t border-line/80 px-4 py-2 sm:px-5">
-      {uploading.map((u, i) => (
-        <li key={i} className="py-1.5 text-xs">
+      {uploading.map((u) => (
+        <li key={u.id} className="py-1.5 text-xs">
           <div className={cn("flex items-center gap-2", u.phase === "error" ? "text-red-600" : "text-ink-muted")}>
             {u.thumb ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -215,7 +220,7 @@ function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismis
             {u.phase === "done" ? <span className="text-emerald-600">✓</span> : u.phase === "error" ? <IconX size={12} /> : <Spinner className="h-3 w-3" />}
             <span className="min-w-0 flex-1 truncate">{u.name}</span>
             {u.phase === "error" ? (
-              <button type="button" onClick={() => onDismiss(i)} className="tap -mr-1 shrink-0 rounded p-0.5 text-red-600/70 hover:text-red-700" aria-label={`Dismiss ${u.name}`} title="Dismiss">
+              <button type="button" onClick={() => onDismiss(u.id)} className="tap -mr-1 shrink-0 rounded p-0.5 text-red-600/70 hover:text-red-700" aria-label={`Dismiss ${u.name}`} title="Dismiss">
                 <IconX size={13} />
               </button>
             ) : (

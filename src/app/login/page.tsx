@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/misc";
@@ -37,6 +37,15 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
+  // ?signedout / ?expired did their job on the way in (the proxy expired the cookie). Drop them
+  // from the address bar so reloading this tab later can't sign out a session made since.
+  useEffect(() => {
+    const u = new URL(window.location.href);
+    if (!u.searchParams.has("signedout") && !u.searchParams.has("expired")) return;
+    u.searchParams.delete("signedout");
+    u.searchParams.delete("expired");
+    window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+  }, []);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   async function submit(e: React.FormEvent) {

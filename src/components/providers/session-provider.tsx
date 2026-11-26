@@ -2,33 +2,25 @@
 
 import { createContext, useContext, useEffect, useMemo } from "react";
 import { useCachedFetch, clearAllCache, onAuthFailure } from "@/lib/client-cache";
-import { tabMemGet, tabMemSet, TAB_MEM_KEEP_PREFIX } from "@/lib/compat";
-import { signOut } from "@/lib/signout";
+import { endDeadSession } from "@/lib/signout";
 import type { Me } from "@/lib/types";
 
 /**
- * The one way a dead session leaves the tab. Clears every cache, clears the
- * cookie server-side, then HARD-replaces to /login (not router.replace: the
- * SPA that just 401'd still holds the dead session's screens in Next's client
- * router cache — Back must not be able to repaint them).
+ * The one way a dead session leaves the tab: every cache cleared, then a HARD
+ * replace to /login?expired=1 (not router.replace: the SPA that just 401'd
+ * still holds the dead session's screens in Next's client router cache — Back
+ * must not be able to repaint them).
  *
- * Clearing the cookie first is LOAD-BEARING: a REVOKED token (password/role
- * changed elsewhere, account deactivated) still decodes fine in the proxy,
- * which bounces authed users off /login — landing there with the dead cookie
- * still set would ping-pong /login → / → 401 → /login forever.
- *
- * Loop guard: if the sign-out route itself keeps FAILING while pages still
- * load, a tab-memory stamp stops the cycle — within 30s of the previous pass,
- * stay put on the dead SPA instead of navigating again.
+ * A REVOKED token (ended from Signed-in devices, password/role changed,
+ * deactivated) still decodes fine in the proxy, which bounces signed-in users
+ * off a plain /login. The ?expired flag makes the proxy render the login screen
+ * and expire the cookie on that same response, so there is no /login → / → 401
+ * ping-pong and no stranded "error on the dashboard" — whatever the browser did
+ * with earlier Set-Cookie headers.
  */
-const DIED_KEY = `${TAB_MEM_KEEP_PREFIX}session-died`;
 function sessionDied() {
   clearAllCache();
-  const now = Date.now();
-  const recent = now - Number(tabMemGet(DIED_KEY) || 0) < 30_000;
-  tabMemSet(DIED_KEY, String(now));
-  if (recent) return;
-  void signOut();
+  void endDeadSession();
 }
 
 interface SessionValue {

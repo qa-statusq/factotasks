@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, storageFail } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { loadRecording } from "@/lib/recordings";
-import { canAccessSeries } from "@/lib/series-access";
+import { canAccessRecording } from "@/lib/series-access";
 import { buildSeekIndex, readSeekIndex } from "@/lib/recording-index";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +26,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
   if (!rec || rec.status !== "ready" || !rec.drive_file_id) return fail("Recording not found", 404);
-  if (!(await canAccessSeries(u, rec.meeting?.series?.id))) return fail("Recording not found", 404);
+  if (!(await canAccessRecording(u, rec.meeting))) return fail("Recording not found", 404);
   const { index, available } = await readSeekIndex(id);
   if (!available) return NextResponse.json({ ready: false, built: false });
   if (index) return NextResponse.json({ ready: true, built: false });

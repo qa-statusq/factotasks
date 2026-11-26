@@ -69,3 +69,13 @@ export async function requireAccessUser(): Promise<SessionUser | NextResponse> {
   if (u.mc) return passwordChangeRequired();
   return u;
 }
+
+/**
+ * (037) A meetings-only member reaches Meetings, Recordings, Inbox, their profile and the tasks
+ * a meeting shows — not the dashboard, the people directory, releases or analytics. 403, never
+ * 401 (a 401 signs the tab out).
+ */
+export function meetingsOnlyBlocked(u: Pick<SessionUser, "role" | "meetingsOnly">): NextResponse | null {
+  if (u.role === "admin" || !u.meetingsOnly) return null;
+  return NextResponse.json({ error: "Not available with meetings-only access" }, { status: 403 });
+}

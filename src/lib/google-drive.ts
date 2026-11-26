@@ -189,7 +189,16 @@ export async function uploadStatus(sessionUri: string, total: number | null): Pr
     const range = r.headers.get("range");
     return { done: false, received: range ? Number(range.split("-")[1]) + 1 : 0 };
   }
-  if (r.ok) return { done: true, received: total ?? 0, file: (await r.json()) as ChunkResult["file"] };
+  if (r.ok) {
+    const file = (await r.json()) as ChunkResult["file"];
+    // The session's default answer carries no size: ask for it, so a recovered recording is never
+    // saved as 0 bytes (served as empty — unplayable).
+    if (file?.id && !file.size) {
+      const size = await fileSize(file.id).catch(() => 0);
+      if (size > 0) file.size = String(size);
+    }
+    return { done: true, received: total ?? (file?.size ? Number(file.size) : 0), file };
+  }
   throw await driveErr(r, "Checking the upload");
 }
 

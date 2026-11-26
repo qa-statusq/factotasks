@@ -1,6 +1,7 @@
 "use client";
 
 import { postJson } from "@/lib/http";
+import { timeoutSignal } from "@/lib/compat";
 
 /**
  * Browser-side half of push: permission, subscription, and the server sync.
@@ -33,6 +34,32 @@ function urlB64ToUint8Array(b64: string): Uint8Array {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
+const TIMED_OUT = Symbol("timed out");
+/** A browser call that can stay pending forever (quiet permission UI, an unreachable
+ * push service, a blocked worker), bounded so no button spins for ever. */
+function bounded<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  return Promise.race([p, new Promise<typeof TIMED_OUT>((r) => setTimeout(() => r(TIMED_OUT), ms))]);
+}
+
+/**
+ * Notification.requestPermission, made safe everywhere:
+ *  - old Safari takes a callback and returns undefined (no promise);
+ *  - phone Chrome often shows a QUIET prompt (a bell in the address bar) and the
+ *    promise stays pending until that bell is tapped — possibly never.
+ * Returns the decision, or TIMED_OUT; a decision that arrives later still
+ * registers this device in the background (see enablePush).
+ */
+function askPermission(): Promise<NotificationPermission> {
+  return new Promise<NotificationPermission>((resolve) => {
+    try {
+      const p = Notification.requestPermission((v) => resolve(v));
+      if (p && typeof p.then === "function") p.then(resolve, () => resolve(Notification.permission));
+    } catch {
+      resolve(Notification.permission);
+    }
+  });
+}
+
 /** serviceWorker.ready never settles where the worker is blocked (private
  * windows, some corporate policies): bound it so the UI can say so. */
 async function readyWorker(ms = 6000): Promise<ServiceWorkerRegistration | null> {
@@ -42,7 +69,9 @@ async function readyWorker(ms = 6000): Promise<ServiceWorkerRegistration | null>
 export async function currentSubscription(): Promise<PushSubscription | null> {
   if (!pushSupported()) return null;
   const reg = await readyWorker();
-  return reg ? reg.pushManager.getSubscription() : null;
+  if (!reg) return null;
+  const sub = await bounded(reg.pushManager.getSubscription(), 6000).catch(() => null);
+  return sub === TIMED_OUT ? null : sub;
 }
 
 /* ---- per-device, per-account choices (localStorage can throw: always guarded) ---- */
@@ -93,17 +122,23 @@ function madeWithKey(sub: PushSubscription, key: string): boolean {
 async function subscribeAndRegister(reg: ServiceWorkerRegistration, uid?: string, fresh = false): Promise<string | null> {
   const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   if (!key) return "Notifications aren't configured on the server yet.";
-  let sub = await reg.pushManager.getSubscription();
+  const existing = await bounded(reg.pushManager.getSubscription(), 8000);
+  if (existing === TIMED_OUT) return "The browser didn't answer — check the connection and try again.";
+  let sub = existing;
   // A subscription the push service refused for good (or one made with an old key) is
   // never re-sent as it is: drop it and make a new one.
   if (sub && (fresh || !madeWithKey(sub, key))) {
-    await sub.unsubscribe().catch(() => false);
+    await bounded(sub.unsubscribe().catch(() => false), 5000);
     sub = null;
   }
   try {
     if (!sub) {
       // Cast: lib.dom types ArrayBuffer-backed views, which Uint8Array satisfies at runtime.
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) as unknown as ArrayBuffer });
+      // Bounded: on phones that can't reach the push service (no Google services, a
+      // blocking network) subscribe() never settles.
+      const made = await bounded(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) as unknown as ArrayBuffer }), 15000);
+      if (made === TIMED_OUT) return "This device couldn't reach its notification service — check the connection (or the browser's background data) and try again.";
+      sub = made;
     }
   } catch (e) {
     return `This browser refused the subscription${e instanceof Error && e.message ? ` (${e.message})` : ""}.`;
@@ -119,13 +154,29 @@ async function subscribeAndRegister(reg: ServiceWorkerRegistration, uid?: string
 export async function enablePush(uid?: string): Promise<string | null> {
   if (!pushSupported()) return "This browser doesn't support notifications.";
   if (!pushConfigured()) return "Notifications aren't configured on the server yet.";
-  const perm = await Notification.requestPermission();
-  if (perm !== "granted") return "Notifications were blocked — allow them in the browser's site settings.";
-  const reg = await readyWorker();
-  if (!reg) return "The browser's background worker isn't available here (private window?).";
-  const err = await subscribeAndRegister(reg, uid);
-  if (!err && uid) lsSet(OFF_KEY(uid), null);
-  return err;
+  try {
+    const asking = Notification.permission === "granted" ? Promise.resolve<NotificationPermission>("granted") : askPermission();
+    const perm = await bounded(asking, 20000);
+    if (perm === TIMED_OUT) {
+      // Quiet prompt nobody saw (or answered yet): say where it is, and finish the job by
+      // ourselves if it is allowed later.
+      void asking.then(async (p) => {
+        if (p !== "granted") return;
+        const reg = await readyWorker();
+        if (reg && !(await subscribeAndRegister(reg, uid)) && uid) lsSet(OFF_KEY(uid), null);
+      });
+      return "Allow notifications from the bell or lock icon next to the address, then they turn on by themselves.";
+    }
+    if (perm !== "granted") return "Notifications were blocked — allow them in the browser's site settings.";
+    const reg = await readyWorker();
+    if (!reg) return "The browser's background worker isn't available here (private window?).";
+    const err = await subscribeAndRegister(reg, uid);
+    if (!err && uid) lsSet(OFF_KEY(uid), null);
+    return err;
+  } catch (e) {
+    // Never leave a caller's button spinning on an unexpected browser error.
+    return `Couldn't turn notifications on${e instanceof Error && e.message ? ` (${e.message})` : ""}.`;
+  }
 }
 
 export async function disablePush(uid?: string): Promise<void> {
@@ -133,10 +184,14 @@ export async function disablePush(uid?: string): Promise<void> {
     lsSet(OFF_KEY(uid), "1");
     lsSet(OK_KEY(uid), null);
   }
-  const sub = await currentSubscription();
-  if (!sub) return;
-  await postJson("/api/push", { endpoint: sub.endpoint }, "DELETE");
-  await sub.unsubscribe().catch(() => {});
+  try {
+    const sub = await currentSubscription();
+    if (!sub) return;
+    await postJson("/api/push", { endpoint: sub.endpoint }, "DELETE");
+    await bounded(sub.unsubscribe().catch(() => false), 5000);
+  } catch {
+    /* best effort: the server drops a dead subscription on its next send */
+  }
 }
 
 const syncing = new Map<string, Promise<void>>();
@@ -166,7 +221,7 @@ async function doSync(uid: string): Promise<void> {
       // Confirmed for this account in the last day, on this very subscription: nothing to ask the server.
       const [endpoint, at] = (lsGet(OK_KEY(uid)) ?? "").split("|");
       if (endpoint === sub.endpoint && Date.now() - Number(at) < RECHECK_MS) return;
-      const r = await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`, { credentials: "same-origin" });
+      const r = await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`, { credentials: "same-origin", signal: timeoutSignal(10_000) });
       const data = r.ok ? ((await r.json()) as { subscribed?: boolean }) : null;
       if (data?.subscribed) {
         lsSet(OK_KEY(uid), `${sub.endpoint}|${Date.now()}`);

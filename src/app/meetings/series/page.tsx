@@ -169,11 +169,12 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
 
   async function save() {
     if (busy || !name.trim()) return;
-    setBusy(true);
+    // Validate BEFORE going busy: an early return after setBusy(true) froze the Save button.
     if (recurDay !== null && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(recurTime)) {
       toast("Pick the meeting time", "error");
       return;
     }
+    setBusy(true);
     const body = { name: name.trim(), app_ids: scope.app_ids, app_order: order, member_ids: picked.map((u) => u.id), auto_close: autoClose, recur_weekday: recurDay, recur_time: recurDay === null ? null : recurTime };
     const r = series ? await postJson<{ series?: { id: string }; error?: string }>(`/api/meeting-series/${series.id}`, body, "PATCH") : await postJson<{ series?: { id: string }; error?: string }>("/api/meeting-series", body);
     setBusy(false);
@@ -185,7 +186,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
   }
   async function remove() {
     if (!series) return;
-    if (!(await confirm({ title: `Delete “${series.name}”?`, message: "Its meetings are kept; they just lose the series. Carry-forward for them restarts, and its people lose access to them.", confirmLabel: "Delete", tone: "danger" }))) return;
+    if (!(await confirm({ title: `Delete “${series.name}”?`, message: "Its meetings are kept as one-time meetings, and the series' people keep access to them. Carry-forward for them restarts and they no longer repeat.", confirmLabel: "Delete", tone: "danger" }))) return;
     // Goes at once; comes back only if the server refuses.
     dropEverywhere(series.id, ["/api/meeting-series"]);
     toast("Series deleted");

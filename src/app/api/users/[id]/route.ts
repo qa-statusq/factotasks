@@ -1,6 +1,6 @@
-import { NextRequest, after } from "next/server";
-import { requireAdmin } from "@/lib/guard";
-import { getAuthenticatedUser, invalidateAuthCache } from "@/lib/auth";
+import { NextRequest, NextResponse, after } from "next/server";
+import { requireAccessUser } from "@/lib/guard";
+import { invalidateAuthCache } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
 import { ok, fail, serverError, readJsonObject } from "@/lib/api";
@@ -16,25 +16,27 @@ async function adminCount(sb: ReturnType<typeof getSupabase>): Promise<number> {
   return count ?? 0;
 }
 
-/** Admin edits a teammate: role, department, title, name, colour, active flag,
+/** Admin edits a teammate: role, department, title, name, colour, active flag, meetings-only access,
  * or a password reset (which revokes their sessions and forces a new password). */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await requireAdmin();
-  if (denied) return denied;
+  // The verified caller itself (never a second, unguarded lookup that could come back null and
+  // quietly skip the "not yourself" checks below).
+  const me = await requireAccessUser();
+  if (me instanceof NextResponse) return me;
+  if (me.role !== "admin") return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   const { id } = await params;
   if (!isUuid(id)) return fail("User not found", 404);
-  const me = await getAuthenticatedUser();
   const b = await readJsonObject(req);
   const sb = getSupabase();
 
-  const { data: target } = await sb.from("users").select("role, token_version, is_active, first_name, last_name, email, department, title").eq("id", id).maybeSingle();
+  const { data: target } = await sb.from("users").select("role, token_version, is_active, first_name, last_name, email, department, title, meetings_only").eq("id", id).maybeSingle();
   if (!target) return fail("User not found", 404);
 
   const update: Record<string, unknown> = {};
   const changes: string[] = [];
 
   if (b.role === "admin" || b.role === "member") {
-    if (b.role !== target.role && id === me?.uid) return fail("You can't change your own role");
+    if (b.role !== target.role && id === me.uid) return fail("You can't change your own role");
     if (b.role !== target.role) {
       // Never let the last active admin demote themselves/anyone out of admin.
       if (target.role === "admin" && b.role === "member" && target.is_active && (await adminCount(sb)) <= 1) {
@@ -45,7 +47,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
   }
   if (typeof b.is_active === "boolean" && b.is_active !== target.is_active) {
-    if (id === me?.uid) return fail("You can't deactivate your own account");
+    if (id === me.uid) return fail("You can't deactivate your own account");
     if (!b.is_active && target.role === "admin" && (await adminCount(sb)) <= 1) return fail("At least one active admin is required");
     update.is_active = b.is_active;
     // Deactivation kills every session immediately (token_version bump below)
@@ -84,9 +86,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     update.color = String(b.color).toLowerCase();
     changes.push("colour");
   }
+  // (037) Meetings-only access: a member who joins meetings but works on no app.
+  if (typeof b.meetings_only === "boolean" && b.meetings_only !== !!(target as { meetings_only?: boolean }).meetings_only) {
+    update.meetings_only = b.meetings_only;
+    changes.push(b.meetings_only ? "access → meetings only" : "access → full panel");
+  }
   if (Object.keys(update).length === 0) {
     // The state asked for already holds (a retried request, two admins): not an error.
-    const asked = (b.role === "admin" || b.role === "member") && b.role === target.role ? true : typeof b.is_active === "boolean" && b.is_active === target.is_active;
+    const asked = (b.role === "admin" || b.role === "member") && b.role === target.role ? true : (typeof b.is_active === "boolean" && b.is_active === target.is_active) || typeof b.meetings_only === "boolean";
     return asked ? ok({ unchanged: true }) : fail("Nothing to update");
   }
 
@@ -112,12 +119,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
  * denormalised activity email; task rows keep working (FKs set null). Prefer
  * deactivation — it keeps the person visible on old tasks. */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await requireAdmin();
-  if (denied) return denied;
+  // The verified caller itself (never a second, unguarded lookup that could come back null and
+  // quietly skip the "not yourself" checks below).
+  const me = await requireAccessUser();
+  if (me instanceof NextResponse) return me;
+  if (me.role !== "admin") return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   const { id } = await params;
   if (!isUuid(id)) return fail("User not found", 404);
-  const me = await getAuthenticatedUser();
-  if (me?.uid === id) return fail("You can't remove your own account");
+  if (me.uid === id) return fail("You can't remove your own account");
 
   const sb = getSupabase();
   const { data: target } = await sb.from("users").select("*").eq("id", id).maybeSingle();

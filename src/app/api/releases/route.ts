@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const sp = new URL(req.url).searchParams;
   let q = getSupabase().from("releases").select(SELECT).order("created_at", { ascending: false }).limit(300);
   const app = sp.get("app");

@@ -5,6 +5,7 @@ import { ok, fail, serverError, readJsonObject } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
+import { canSeeTask } from "@/lib/visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const c = await load(id);
   if (!c) return fail("Comment not found", 404);
   if (c.user_id !== u.uid && u.role !== "admin") return fail("You can only edit your own comments", 403);
+  // Taken off the task's app: its comments are out of reach too.
+  if (!(await canSeeTask(u, c.task_id as string))) return fail("Comment not found", 404);
   const b = await readJsonObject(req);
   const body = cleanText(b.body, LIMITS.comment);
   if (!body) return fail("A comment can't be empty");
@@ -39,6 +42,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const c = await load(id);
   if (!c) return fail("Comment not found", 404);
   if (c.user_id !== u.uid && u.role !== "admin") return fail("You can only delete your own comments", 403);
+  if (!(await canSeeTask(u, c.task_id as string))) return fail("Comment not found", 404);
   const { error } = await getSupabase().from("task_comments").delete().eq("id", id);
   if (error) return serverError(error);
   after(() => logActivity({ action: "task.comment_delete", entityType: "task", entityId: c.task_id as string, summary: "Deleted a comment" }));

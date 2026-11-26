@@ -84,23 +84,28 @@ export async function serveDriveFile(rangeHeader: string | null, o: ServeOptions
   const body =
     !headPart && up
       ? up.body
-      : new ReadableStream<Uint8Array>({
-          async start(controller) {
-            if (headPart?.length) controller.enqueue(headPart);
-            if (up?.body) {
-              const reader = up.body.getReader();
-              for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                controller.enqueue(value);
+      : (() => {
+          // Pull-based, and cancelled through the READER: once a reader holds the upstream body,
+          // body.cancel() is refused — a player that aborts (a seek) must also stop the storage download.
+          const reader = up?.body ? up.body.getReader() : null;
+          let sentHead = !headPart?.length;
+          return new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              if (!sentHead) {
+                sentHead = true;
+                controller.enqueue(headPart!);
+                return;
               }
-            }
-            controller.close();
-          },
-          cancel() {
-            void up?.body?.cancel().catch(() => undefined);
-          },
-        });
+              if (!reader) return controller.close();
+              const { done, value } = await reader.read();
+              if (done) controller.close();
+              else controller.enqueue(value);
+            },
+            cancel(reason) {
+              void reader?.cancel(reason).catch(() => undefined);
+            },
+          });
+        })();
   headers.set("content-length", String(b - a + 1));
   if (partial) headers.set("content-range", `bytes ${a}-${b}/${total}`);
   return new Response(body, { status: partial ? 206 : 200, headers });

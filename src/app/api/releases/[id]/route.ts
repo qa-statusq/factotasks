@@ -66,6 +66,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (p.status && !wantsReleased && cur.requested_status) Object.assign(p, { requested_status: null, requested_by: null, requested_at: null, request_note: null });
   const settings = await getSettings(true);
   const mustAsk = wantsReleased && u.role !== "admin" && needsApproval(settings.approval_policy, "done");
+  // A member adding tasks to a version that is ALREADY out: where the resulting status needs approval
+  // they go to an admin (see below). A task already waiting on a request can't carry a second one —
+  // it is left out of this save and named in the answer.
+  const memberShip = !!ids && cur.status === "released" && u.role !== "admin" && settings.approval_policy.mode !== "none";
+  let skipped: { id: string; number: number }[] = [];
+  if (memberShip && ids) {
+    const { data: linked, error: lErr } = await sb.from("task_targets").select("task_id").eq("release_id", id);
+    if (lErr) return serverError(lErr);
+    const have = new Set((linked ?? []).map((r) => r.task_id as string));
+    const fresh = ids.filter((t) => !have.has(t));
+    if (fresh.length) {
+      const { data: busy, error: bErr } = await sb.from("tasks").select("id, number").in("id", fresh).not("requested_status", "is", null);
+      if (bErr) return serverError(bErr);
+      skipped = (busy ?? []).map((r) => ({ id: r.id as string, number: r.number as number }));
+      const out = new Set(skipped.map((s) => s.id));
+      if (out.size) ids.splice(0, ids.length, ...ids.filter((t) => !out.has(t)));
+    }
+  }
   if (mustAsk) {
     // Keep the current status; record the request instead.
     delete p.status;
@@ -78,7 +96,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // Pulling a version back from Released un-ships its targets: they become
   // pending again (and show in the picker), tasks keep whatever status they have.
   const unreleasing = cur.status === "released" && !!p.status && p.status !== "released";
-  if (unreleasing) await sb.from("task_targets").update({ released_at: null }).eq("release_id", id);
 
   // What actually changed, field by field — the history view reads this.
   const changes: Record<string, { from: unknown; to: unknown }> = {};
@@ -87,7 +104,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   if (ids) changes.tasks = { from: null, to: ids.length };
   if (wantsReleased && !mustAsk) changes.status = { from: cur.status, to: "released" };
-  const added = ids ? await setReleaseTasks(id, cur.app_id as string, (p.platform ?? (cur.platform as "android" | "ios")), ids) : [];
   if (Object.keys(p).length) {
     // A status move is decided against the status the form saw: if an approval or another admin moved
     // the version meanwhile, this write must not land on top of it.
@@ -100,6 +116,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (p.status && !hit?.length) return fail("This version changed a moment ago — refresh and try again", 409);
   }
+  // Links and un-shipping only AFTER the guarded write succeeded: a refused edit (409) must not
+  // leave a released version whose tasks look unreleased, or half-relinked tasks.
+  if (unreleasing) await sb.from("task_targets").update({ released_at: null }).eq("release_id", id);
+  // A version moved to the other platform no longer ships the old platform's targets: unlink them,
+  // or releasing it later would stamp (and close) work it never contained.
+  if (p.platform && p.platform !== cur.platform && !ids) {
+    const { error: uErr } = await sb.from("task_targets").update({ release_id: null, released_at: null }).eq("release_id", id).neq("platform", p.platform);
+    if (uErr) return serverError(uErr);
+  }
+  const added = ids ? await setReleaseTasks(id, cur.app_id as string, (p.platform ?? (cur.platform as "android" | "ios")), ids) : [];
   // A shipped version's release date was corrected: everything shipped in it follows the new date.
   if (cur.status === "released" && !unreleasing && p.released_at && p.released_at !== cur.released_at) {
     await sb.from("task_targets").update({ released_at: p.released_at }).eq("release_id", id).not("released_at", "is", null);
@@ -110,9 +136,44 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // Tasks added to a version that is ALREADY out ship with it now, exactly as they would have
   // at release time: their targets were stamped on link (033), and each task moves to Done
   // (or Partly released) with its history line and notifications.
+  // A MEMBER's addition whose resulting status needs approval waits instead: the link stays, the
+  // shipped-stamp is taken back, and the task asks an admin (approve = it ships; reject = it leaves
+  // the version — see settlePendingShip).
+  const asked: { id: string; number: number; title: string; to: "done" | "partial" }[] = [];
   if (added.length && cur.status === "released" && !wantsReleased) {
     const already = `${app?.name ?? "App"} ${PLATFORM_META[(p.platform ?? cur.platform) as "android" | "ios"].label} v${(p.version_name as string | undefined) ?? (cur.version_name as string)}`;
-    closed = (await settleShippedTasks(added, u, already)).closed;
+    let direct = added;
+    if (memberShip) {
+      const ids2 = added.map((t) => t.id);
+      const [{ data: tg, error: tErr }, { data: st, error: sErr }] = await Promise.all([
+        sb.from("task_targets").select("task_id, released_at").in("task_id", ids2),
+        sb.from("tasks").select("id, status").in("id", ids2),
+      ]);
+      if (tErr || sErr) return serverError((tErr ?? sErr)!);
+      const statusOf = new Map((st ?? []).map((r) => [r.id as string, r.status as string]));
+      direct = [];
+      for (const t of added) {
+        const mine = (tg ?? []).filter((x) => x.task_id === t.id);
+        const to = mine.length > 0 && mine.every((x) => !!x.released_at) ? "done" : "partial";
+        const status = statusOf.get(t.id);
+        if (status === "done" || status === "cancelled" || status === to || !needsApproval(settings.approval_policy, to)) {
+          direct.push(t);
+          continue;
+        }
+        // Not shipped until an admin says so.
+        const { error: uErr } = await sb.from("task_targets").update({ released_at: null }).eq("task_id", t.id).eq("release_id", id);
+        if (uErr) return serverError(uErr);
+        const { error: rErr } = await sb.rpc("task_request_status", { p_task: t.id, p_to: to, p_actor: u.uid, p_note: `Added to ${already} (already released)` });
+        if (rErr) {
+          // Could not file the request: take the task back out of the version rather than leave it half-shipped.
+          await sb.from("task_targets").update({ release_id: null }).eq("task_id", t.id).eq("release_id", id);
+          skipped.push({ id: t.id, number: t.number });
+          continue;
+        }
+        asked.push({ ...t, to });
+      }
+    }
+    if (direct.length) closed = (await settleShippedTasks(direct, u, already)).closed;
   }
   const version = (p.version_name as string | undefined) ?? (cur.version_name as string);
   const platform = (p.platform ?? cur.platform) as "android" | "ios";
@@ -145,8 +206,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const { data: members } = await sb.from("app_members").select("user_id").eq("app_id", cur.app_id as string);
       await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, message: `${actor} marked ${label} as released${closed.length ? ` — ${closed.map((t) => taskRef(t.number)).join(", ")} marked done` : ""}` });
     }
+    // Tasks a member added to this already-released version: each waits in Approvals.
+    if (asked.length) {
+      const admins = await adminIds();
+      for (const t of asked) {
+        await logActivity({ action: "task.request", entityType: "task", entityId: t.id, summary: `Requested ${taskRef(t.number)} → ${t.to === "done" ? "Done" : "Partly released"} (added to ${label}, already released)`, metadata: { number: t.number, to: t.to } });
+        await notifyUsers({ userIds: admins, kind: "task.requested", taskId: t.id, actorId: u.uid, message: `${actor} added ${taskRef(t.number)} “${t.title}” to ${label} (already released) — marking it ${t.to === "done" ? "Done" : "Partly released"} needs your approval` });
+      }
+    }
   });
-  return memberJson(u, { release: rel, mode, closed: closed.length });
+  return memberJson(u, { release: rel, mode, closed: closed.length, asked: asked.length, skipped: skipped.map((s) => taskRef(s.number)) });
 }
 
 /** Delete (admin only). Linked tasks keep existing — their release link is cleared. */

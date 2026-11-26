@@ -237,7 +237,7 @@ let authFailFiredEpoch = -1;
 export function onAuthFailure(handler: (() => void) | null) {
   authFailHandler = handler;
 }
-function reportAuthFailure(e: unknown) {
+export function reportAuthFailure(e: unknown) {
   if ((e as { status?: number } | null)?.status !== 401) return;
   if (authFailFiredEpoch === epoch) return;
   authFailFiredEpoch = epoch;
@@ -519,6 +519,9 @@ export function useCachedFetch<T = unknown>(
         .catch((e: Error) => {
           setErrorFor({ key, error: e });
           onErrorRef.current?.(e);
+          // A screen's own load answering 401 means the session is gone (ended from
+          // Signed-in devices, password changed, deactivated): leave, don't paint an error.
+          reportAuthFailure(e);
         });
     },
     [enabled, key, onErrorRef]

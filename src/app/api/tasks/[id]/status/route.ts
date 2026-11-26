@@ -12,6 +12,7 @@ import { getSettings, needsApproval } from "@/lib/settings";
 import { adminIds, notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import { rateLimited } from "@/lib/rate-limit";
+import { settlePendingShip } from "@/lib/releases";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (direct) {
     const { error } = await sb.rpc("task_apply_status", { p_task: id, p_to: to, p_actor: u.uid, p_kind: "change", p_note: note, p_completed_at: null });
     if (error) return isNoData(error) ? fail("Task not found", 404) : (error as { code?: string }).code === "P0004" ? fail(`Already ${STATUS_META[to].label.toLowerCase()}`) : serverError(error);
+    // A version link waiting on a request (added to an already-released version): marked Done or
+    // Partly released, it ships; any other status supersedes the request, so it leaves the version.
+    // Only an admin's move ships it (a member's direct move must not stand in for the approval).
+    if (own.requested_status) await settlePendingShip(id, isAdmin && (to === "done" || to === "partial")).catch((e) => console.error("[status] pending ship not settled:", e));
     const card = await loadCard(id);
     after(async () => {
       await logActivity({
@@ -70,6 +75,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // Member → approval request.
   const { error } = await sb.rpc("task_request_status", { p_task: id, p_to: to, p_actor: u.uid, p_note: note });
   if (error) return isNoData(error) ? fail("Task not found", 404) : (error as { code?: string }).code === "P0005" ? fail("That request is already waiting for an admin") : serverError(error);
+  // A different request replaced one that a version link was waiting on: the link leaves.
+  if (own.requested_status && own.requested_status !== to) await settlePendingShip(id, false).catch((e) => console.error("[status] pending ship not settled:", e));
   const card = await loadCard(id);
   after(async () => {
     await logActivity({

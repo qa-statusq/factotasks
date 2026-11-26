@@ -19,10 +19,29 @@ export async function memberSeriesIds(uid: string): Promise<string[]> {
   return (data ?? []).map((r) => r.series_id as string);
 }
 
-export async function canAccessMeeting(u: Pick<SessionUser, "uid" | "role">, m: { series_id?: string | null }): Promise<boolean> {
+/** (038) The one-time meetings (no series) this person was added to. */
+export async function memberMeetingIds(uid: string): Promise<string[]> {
+  const { data, error } = await getSupabase().from("meeting_members").select("meeting_id").eq("user_id", uid);
+  if (error) {
+    console.error("[meetings] members lookup failed:", error);
+    return [];
+  }
+  return (data ?? []).map((r) => r.meeting_id as string);
+}
+
+/** Admins; the people of the meeting's series; for a one-time meeting (no series), its own people. */
+export async function canAccessMeeting(u: Pick<SessionUser, "uid" | "role">, m: { id?: string | null; series_id?: string | null }): Promise<boolean> {
   if (u.role === "admin") return true;
-  if (!m.series_id) return false;
-  return (await memberSeriesIds(u.uid)).includes(m.series_id);
+  if (m.series_id) return (await memberSeriesIds(u.uid)).includes(m.series_id);
+  if (!m.id) return false;
+  const { data } = await getSupabase().from("meeting_members").select("user_id").eq("meeting_id", m.id).eq("user_id", u.uid).maybeSingle();
+  return !!data;
+}
+
+/** A recording follows its meeting. */
+export function canAccessRecording(u: Pick<SessionUser, "uid" | "role">, meeting: { id: string; series?: { id: string } | null } | null | undefined): Promise<boolean> {
+  if (!meeting) return Promise.resolve(u.role === "admin");
+  return canAccessMeeting(u, { id: meeting.id, series_id: meeting.series?.id ?? null });
 }
 
 export async function canAccessSeries(u: Pick<SessionUser, "uid" | "role">, seriesId: string | null | undefined): Promise<boolean> {

@@ -87,7 +87,9 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const { data: cur } = await sb.from("apps").select("name").eq("id", id).maybeSingle();
   if (!cur) return fail("App not found", 404);
   const [{ count: tasks }, { count: releases }] = await Promise.all([
-    sb.from("tasks").select("id", { count: "exact", head: true }).eq("app_id", id),
+    // Every task ON this app (any target, or a general task about it), not just those whose
+    // first target it is — the delete would otherwise cascade their links away silently.
+    sb.from("tasks").select("id", { count: "exact", head: true }).contains("app_ids", [id]),
     sb.from("releases").select("id", { count: "exact", head: true }).eq("app_id", id),
   ]);
   if ((tasks ?? 0) > 0 || (releases ?? 0) > 0) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, cleanUrl, isUuid, oneOf } from "@/lib/validate";
 import { LIMITS, NOTE_KINDS, taskRef } from "@/lib/domain";
@@ -10,6 +10,8 @@ import { loadOwnership, involved } from "@/lib/tasks";
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import { rateLimited } from "@/lib/rate-limit";
+import { canAccessMeeting } from "@/lib/series-access";
+import { canSeeTask } from "@/lib/visibility";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
@@ -26,17 +28,18 @@ export function parseLink(b: Record<string, unknown>): { url: string | null; lab
   return { url, label };
 }
 
-/** Add a minute line: { body, kind?, task_id?, user_id?, link_url?, link_label? } — admins. */
+/** Add a minute line: { body, kind?, task_id?, user_id?, link_url?, link_label? } — admins and the people of the meeting's series. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
-  if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
   const { id } = await params;
   if (!isUuid(id)) return fail("Meeting not found", 404);
   const limited = await rateLimited(u.uid, "mom", 60, 60);
   if (limited) return limited;
   const m = await loadMeeting(id);
   if (!m) return fail("Meeting not found", 404);
+  if (!(await canAccessMeeting(u, m))) return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
+  if (u.role !== "admin" && m.status === "finalized") return fail("This meeting is closed", 403);
 
   const b = await readJsonObject(req);
   const body = cleanText(b.body, LIMITS.note);
@@ -45,8 +48,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (b.task_id && !taskId) return fail("Invalid task");
   const aboutId = b.user_id ? (isUuid(b.user_id) ? String(b.user_id).toLowerCase() : null) : null;
   if (b.user_id && !aboutId) return fail("Invalid person");
+  if (aboutId) {
+    // A real, active teammate only: an unknown id would hit the foreign key (500), and a note
+    // "about" someone notifies them.
+    const { data: who } = await getSupabase().from("users").select("id").eq("id", aboutId).eq("is_active", true).maybeSingle();
+    if (!who) return fail("Invalid person");
+  }
   const own = taskId ? await loadOwnership(taskId) : null;
   if (taskId && !own) return fail("Task not found", 404);
+  // A member notes only on tasks they can see.
+  if (taskId && u.role !== "admin" && !(await canSeeTask(u, taskId))) return fail("Task not found", 404);
   const link = parseLink(b);
   if ("error" in link) return fail(link.error);
   if (!body && !link.url) return fail("Write the note or add a link");
@@ -69,7 +80,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       await notifyUsers({ userIds: [aboutId], kind: "meeting.note", actorId: u.uid, message: `${actor} added a meeting ${kind} about you: ${gist.slice(0, 100)}` });
     }
   });
-  return NextResponse.json({
+  return memberJson(u, {
     note: {
       id: data.id,
       task_id: data.task_id ?? null,

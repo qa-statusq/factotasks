@@ -44,7 +44,8 @@ export async function GET(req: NextRequest) {
   }
   const url = req.nextUrl.clone();
   url.pathname = "/login";
-  url.search = "";
+  // Flagged: the proxy renders the login screen and expires the cookie again there.
+  url.search = "?signedout=1";
   const res = NextResponse.redirect(url, 303);
   res.headers.set("Cache-Control", "no-store");
   return endSession(res);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, storageFail } from "@/lib/api";
+import { fail, serverError, readJsonObject, storageFail, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -82,7 +82,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!file) return fail("The file didn't finish uploading — add it again", 409);
   const sb = getSupabase();
   const { data: existing } = await sb.from("meeting_attachments").select(MEETING_FILE_SELECT).eq("meeting_id", id).eq("drive_file_id", file.id).maybeSingle();
-  if (existing) return NextResponse.json({ attachment: shapeMeetingFile(existing as Record<string, unknown>) });
+  if (existing) return memberJson(u, { attachment: shapeMeetingFile(existing as Record<string, unknown>) });
   const reject = async (msg: string, status = 400) => {
     await deleteFile(file.id).catch(() => undefined);
     return fail(msg, status);
@@ -109,5 +109,5 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return serverError(error);
   }
   after(() => logActivity({ action: "meeting.attach", entityType: "meeting", entityId: id, summary: `Added “${ticket.f}” to ${m.title}`, metadata: { bytes: file.size } }));
-  return NextResponse.json({ attachment: shapeMeetingFile(data as Record<string, unknown>) });
+  return memberJson(u, { attachment: shapeMeetingFile(data as Record<string, unknown>) });
 }

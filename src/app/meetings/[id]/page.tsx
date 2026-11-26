@@ -38,6 +38,8 @@ import { useOnChange } from "@/lib/use-on-change";
 import { IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink } from "@/components/ui/icons";
 import type { AppOverview, DeckPack, Meeting, MeetingNote, MeetingPack, MeetingSeries, TaskCard } from "@/lib/types";
 import { useTaskComposer } from "@/components/task-composer";
+import { PeoplePicker } from "@/components/ui/people-picker";
+import type { UserBrief } from "@/lib/types";
 
 /** Separator glued to the word before it, so a wrapped line never opens with "·". */
 const SEP = "\u00a0· ";
@@ -77,8 +79,10 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
   const closesItself = row?.auto_close ?? seriesClose;
   const finalized = m.status === "finalized";
   // Closed = locked for everyone (an admin reopens to change anything), so the copy stays true.
-  // Members of the series read the minutes, present, print, record and add tasks; everything else is the admins'.
-  const readOnly = finalized || !isAdmin;
+  // Members of the series write minutes and the agenda & remarks, present, print, record and add
+  // tasks while the meeting is open (each edits their own minute lines); the rest is the admins'.
+  const readOnly = finalized;
+  const canUnpin = isAdmin && !finalized;
   const canAdd = !finalized;
   const [noteTask, setNoteTask] = useState<TaskCard | null>(null);
   const [adding, setAdding] = useState(false);
@@ -215,7 +219,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           {agenda.length === 0 ? (
             <EmptyState icon={<IconPresentation size={20} />} title="Nothing to discuss yet" description="Tasks created or completed and releases since the last meeting show up here, app by app." />
           ) : (
-            agenda.map((g) => <AppSection key={g.key} group={g} notes={notes} labels={labels} cacheKey={cacheKey} readOnly={readOnly} onNote={setNoteTask} meetingId={m.id} />)
+            agenda.map((g) => <AppSection key={g.key} group={g} notes={notes} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={setNoteTask} meetingId={m.id} />)
           )}
 
         </div>
@@ -231,11 +235,11 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             ) : !readOnly ? (
               <p className="mt-2 text-[12px] text-ink-subtle">Decisions, action items and blockers. Use <b>Note</b> on a task to pin one to it.</p>
             ) : (
-              <p className="text-[12px] text-ink-subtle">{finalized ? "No minutes were written." : "No minutes yet — admins write them as the meeting goes."}</p>
+              <p className="text-[12px] text-ink-subtle">No minutes were written.</p>
             )}
           </section>
 
-          <GeneralMinutes pack={pack} cacheKey={cacheKey} canEdit={isAdmin} />
+          <GeneralMinutes pack={pack} cacheKey={cacheKey} canEdit={isAdmin || !finalized} />
 
           <MeetingFilesCard meetingId={m.id} />
 
@@ -279,6 +283,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           autoClose={row?.auto_close ?? null}
           seriesName={pack.series?.name ?? null}
           seriesAutoClose={seriesClose}
+          memberIds={m.series_id ? null : (m.member_ids ?? [])}
           busy={busy === "edit"}
           onClose={() => setEditing(false)}
           onSave={async (body) => {
@@ -300,7 +305,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "su
   );
 }
 
-function AppSection({ group: g, notes, labels, cacheKey, readOnly, onNote, meetingId }: { group: AgendaGroup; notes: Map<string, MeetingNote[]>; labels: Map<string, string>; cacheKey: string; readOnly: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
+function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onNote, meetingId }: { group: AgendaGroup; notes: Map<string, MeetingNote[]>; labels: Map<string, string>; cacheKey: string; readOnly: boolean; canUnpin: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
   const [showDone, setShowDone] = useState(g.done.length <= 5);
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-surface">
@@ -325,7 +330,7 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, onNote, meeti
       {g.pending.length > 0 && (
         <ul className="divide-y divide-line/70">
           {g.pending.map((t) => (
-            <AgendaRow key={t.id} task={t} notes={notes.get(t.id) || []} labels={labels} cacheKey={cacheKey} readOnly={readOnly} onNote={onNote} meetingId={meetingId} />
+            <AgendaRow key={t.id} task={t} notes={notes.get(t.id) || []} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={onNote} meetingId={meetingId} />
           ))}
         </ul>
       )}
@@ -337,7 +342,7 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, onNote, meeti
           {showDone && (
             <ul className="divide-y divide-line/70 border-t border-line/70">
               {g.done.map((t) => (
-                <AgendaRow key={t.id} task={t} notes={notes.get(t.id) || []} labels={labels} cacheKey={cacheKey} readOnly={readOnly} onNote={onNote} meetingId={meetingId} />
+                <AgendaRow key={t.id} task={t} notes={notes.get(t.id) || []} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={onNote} meetingId={meetingId} />
               ))}
             </ul>
           )}
@@ -404,23 +409,30 @@ function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }
 }
 
 /** Title and closing rule of one meeting. The closing rule follows the series unless set here. */
-function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClose, busy, onClose, onSave }: { title: string; heldAt: string; autoClose: boolean | null; seriesName: string | null; seriesAutoClose: boolean; busy: boolean; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
+function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClose, memberIds, busy, onClose, onSave }: { title: string; heldAt: string; autoClose: boolean | null; seriesName: string | null; seriesAutoClose: boolean; /** (038) A one-time meeting's people; null for a series meeting. */ memberIds: string[] | null; busy: boolean; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
+  const oneTime = memberIds !== null;
+  const { data: ud } = useCachedFetch<{ users: (UserBrief & { role?: string })[] }>(oneTime ? "/api/users" : null);
+  const people = (ud?.users ?? []).filter((x) => x.is_active !== false && x.role !== "admin");
+  const [members, setMembers] = useState<string[]>(memberIds ?? []);
+  const peopleChanged = oneTime && [...members].sort().join() !== [...(memberIds ?? [])].sort().join();
   const [name, setName] = useState(title);
   // When it is held, as the India wall clock the date picker shows (YYYY-MM-DDTHH:MM).
   const startWhen = isoToIstLocal(heldAt);
   const [when, setWhen] = useState(startWhen);
   // A title that is the automatic "<series> · <date>" follows the new date, unless typed over.
-  const autoTitle = (iso: string) => `${seriesName || "Weekly sync"} · ${istDate(iso)}`;
+  const autoTitle = (iso: string) => `${seriesName || (oneTime ? "Meeting" : "Weekly sync")} · ${istDate(iso)}`;
   const followsDate = title === autoTitle(heldAt);
   const changeWhen = (v: string) => {
     setWhen(v);
     if (v && followsDate && name === title) setName(autoTitle(istLocalToIso(v)));
     else if (v && followsDate && name === autoTitle(istLocalToIso(when))) setName(autoTitle(istLocalToIso(v)));
   };
-  const [rule, setRule] = useState<"series" | "auto" | "manual">(autoClose == null ? "series" : autoClose ? "auto" : "manual");
+  // A one-time meeting has no series to follow: unset means "closes by itself".
+  const startClose = oneTime ? (autoClose ?? true) : autoClose;
+  const [rule, setRule] = useState<"series" | "auto" | "manual">(startClose == null ? "series" : startClose ? "auto" : "manual");
   const next = rule === "series" ? null : rule === "auto";
   const timeChanged = !!when && when !== startWhen;
-  const dirty = name.trim() !== title || next !== autoClose || timeChanged;
+  const dirty = name.trim() !== title || next !== startClose || timeChanged || peopleChanged;
   const options: { id: "series" | "auto" | "manual"; label: string; hint: string }[] = [
     { id: "series", label: `Follow the series — now: ${seriesAutoClose ? "closes by itself" : "stays open until closed"}`, hint: `Uses ${seriesName ? `the ${seriesName} setting` : "the series' setting"} (Meetings → Series → Closing). If that setting changes later, this meeting changes with it.` },
     { id: "auto", label: "Always close by itself at the end of its day", hint: "This meeting closes on its own the night after its day — even if the series is later set to stay open." },
@@ -435,7 +447,7 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void onSave({ ...(name.trim() !== title ? { title: name.trim() } : {}), ...(timeChanged ? { held_at: istLocalToIso(when) } : {}), ...(next !== autoClose ? { auto_close: next } : {}) })} disabled={busy || !dirty || !name.trim() || !when}>
+          <Button onClick={() => void onSave({ ...(name.trim() !== title ? { title: name.trim() } : {}), ...(timeChanged ? { held_at: istLocalToIso(when) } : {}), ...(next !== startClose ? { auto_close: next } : {}), ...(peopleChanged ? { member_ids: members } : {}) })} disabled={busy || !dirty || !name.trim() || !when}>
             {busy ? <Spinner /> : <IconCheck size={14} />} Save
           </Button>
         </div>
@@ -454,7 +466,7 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
         <fieldset className="flex flex-col gap-1.5">
           <legend className="text-sm font-medium text-ink">Closing</legend>
           <p className="mb-1 text-xs text-ink-subtle">How this meeting ends. Closing locks the minutes; open tasks carry into the next meeting either way. The last two options fix it for this meeting alone.</p>
-          {options.map((o) => (
+          {options.filter((o) => !oneTime || o.id !== "series").map((o) => (
             <label key={o.id} className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors", rule === o.id ? "border-ink/30 bg-canvas" : "border-line hover:bg-canvas/60")}>
               <input type="radio" name="closing" value={o.id} checked={rule === o.id} onChange={() => setRule(o.id)} className="mt-1 accent-ink" />
               <span className="flex flex-col gap-0.5">
@@ -464,12 +476,19 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
             </label>
           ))}
         </fieldset>
+        {oneTime && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-ink">People</span>
+            <PeoplePicker users={people} value={members} onChange={setMembers} placeholder="Add team members…" max={100} />
+            <span className="text-xs text-ink-subtle">They see this meeting and its recordings, write minutes and the agenda & remarks, present and record. Admins always take part.</span>
+          </div>
+        )}
       </div>
     </Sheet>
   );
 }
 
-function AgendaRow({ task: t, notes, labels, cacheKey, readOnly, onNote, meetingId }: { task: TaskCard; notes: MeetingNote[]; labels: Map<string, string>; cacheKey: string; readOnly: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
+function AgendaRow({ task: t, notes, labels, cacheKey, readOnly, canUnpin, onNote, meetingId }: { task: TaskCard; notes: MeetingNote[]; labels: Map<string, string>; cacheKey: string; readOnly: boolean; canUnpin: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
   const { me, isAdmin } = useSession();
   const { toast } = useToast();
   const [gone, setGone] = useState(false);
@@ -506,7 +525,7 @@ function AgendaRow({ task: t, notes, labels, cacheKey, readOnly, onNote, meeting
             {t.pinned && (
               <Badge tone="neutral" title="Added to this meeting by hand" className="gap-1">
                 Pinned
-                {!readOnly && (
+                {canUnpin && (
                   <button type="button" onClick={unpin} className="tap -mr-0.5 rounded p-px [--tap:32px] hover:text-red-600" aria-label="Remove from meeting">
                     <IconX size={11} />
                   </button>

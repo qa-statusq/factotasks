@@ -45,8 +45,14 @@ export function PushPrompt() {
   async function turnOn() {
     if (!uid || busy) return;
     setBusy(true);
-    const err = await enablePush(uid);
-    setBusy(false);
+    let err: string | null;
+    try {
+      err = await enablePush(uid);
+    } catch {
+      err = "Couldn't turn notifications on — try again from Profile.";
+    } finally {
+      setBusy(false);
+    }
     if (err) {
       toast(err, "error");
       snoozePushPrompt(uid);

@@ -88,8 +88,10 @@ export function scrollIntoViewNearest(el: HTMLElement): void {
 export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
+      // Bounded: some mobile browsers leave the promise pending (no focus / a pending
+      // permission) — the legacy path below then copies instead of the caller hanging.
+      const done = await Promise.race([navigator.clipboard.writeText(text).then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 2500))]);
+      if (done) return true;
     }
   } catch {
     /* permission denied / flaky driver — fall through to the legacy path */

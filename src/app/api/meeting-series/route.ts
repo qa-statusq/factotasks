@@ -5,7 +5,7 @@ import { fail, serverError, readJsonObject } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUniqueViolation, parseUuidList } from "@/lib/validate";
 import { pickDistinctColor, SERIES_COLORS } from "@/lib/colors";
-import { SERIES_SELECT, shapeSeries, SERIES_NAME_MAX, scopeForMember, parseRecur } from "@/lib/meetings";
+import { SERIES_SELECT, shapeSeries, SERIES_NAME_MAX, scopeForMember, parseRecur, normalizeScope } from "@/lib/meetings";
 import { memberSeriesIds } from "@/lib/series-access";
 import type { MeetingSeries } from "@/lib/types";
 import { visibleAppIds } from "@/lib/visibility";
@@ -54,8 +54,9 @@ export async function POST(req: NextRequest) {
   const b = await readJsonObject(req);
   const name = cleanLine(b.name, SERIES_NAME_MAX);
   if (!name) return fail("Give the series a name");
-  const app_ids = b.app_ids === undefined ? [] : parseUuidList(b.app_ids, 50);
-  if (app_ids === null) return fail("Invalid app list");
+  const parsedApps = b.app_ids === undefined ? [] : parseUuidList(b.app_ids, 50);
+  if (parsedApps === null) return fail("Invalid app list");
+  const app_ids = normalizeScope(parsedApps);
   const app_order = b.app_order === undefined ? [] : parseUuidList(b.app_order, 60);
   if (app_order === null) return fail("Invalid app order");
   const wanted = b.member_ids === undefined ? [] : parseUuidList(b.member_ids, 100);
@@ -74,7 +75,10 @@ export async function POST(req: NextRequest) {
   const s = shapeSeries(data as Record<string, unknown>);
   if (member_ids.length) {
     const { error: mErr } = await sb.from("meeting_series_members").upsert(member_ids.map((user_id) => ({ series_id: s.id, user_id, added_by: u.uid })), { onConflict: "series_id,user_id", ignoreDuplicates: true });
-    if (mErr) console.error("[series] members not saved:", mErr);
+    if (mErr) {
+      console.error("[series] members not saved:", mErr);
+      return NextResponse.json({ error: "The series was created, but its people couldn't be saved — add them again on the series page.", series: { ...s, member_ids: [] } }, { status: 500 });
+    }
   }
   after(() => logActivity({ action: "meeting.series.create", entityType: "meeting_series", entityId: s.id, summary: `Created meeting series “${s.name}”` }));
   return NextResponse.json({ series: { ...s, member_ids } });

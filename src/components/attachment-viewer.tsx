@@ -15,6 +15,7 @@ import { useLatest } from "@/lib/use-latest";
 import { cn } from "@/lib/cn";
 import { IconFile, IconImage, IconMic, IconChevronLeft, IconChevronRight, IconX, IconZoomIn, IconZoomOut, IconMaximize, IconMinimize } from "@/components/ui/icons";
 import type { TaskAttachment } from "@/lib/types";
+import { timeoutSignal } from "@/lib/compat";
 
 export type Kind = "image" | "pdf" | "office" | "sheet" | "video" | "audio" | "text" | "other";
 /** Spreadsheets shown as a grid in the browser (lib/spreadsheet): Excel 2007+ and CSV / TSV. */
@@ -388,7 +389,7 @@ function TextView({ src, a }: { src: string; a: TaskAttachment }) {
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(src, { credentials: "same-origin", headers: { Range: "bytes=0-1999999" } })
+    fetch(src, { credentials: "same-origin", headers: { Range: "bytes=0-1999999" }, signal: timeoutSignal(30_000) })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
       .then((t) => {
         if (alive) setText(t.length > 200_000 || a.size_bytes > 2_000_000 ? `${t.slice(0, 200_000)}\n… (only the start is shown — download for the full file)` : t);

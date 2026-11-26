@@ -9,6 +9,12 @@ import { loadOwnership, loadCard, involved } from "@/lib/tasks";
 import { canApprove } from "@/lib/task-access";
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
+import { settlePendingShip } from "@/lib/releases";
+
+/** A version link waiting on this decision (a member added the task to an already-released version). */
+async function settleShip(taskId: string, shipped: boolean) {
+  await settlePendingShip(taskId, shipped).catch((e) => console.error("[review] pending ship not settled:", e));
+}
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (own.requested_by !== u.uid && !canApprove(u)) return fail("Only the requester can withdraw this request", 403);
     const { error } = await sb.rpc("task_clear_request", { p_task: id, p_actor: u.uid, p_kind: "withdraw", p_note: note });
     if (error) return isNoData(error) ? fail("Task not found", 404) : (error as { code?: string }).code === "P0003" ? fail("This request was already decided — refresh to see the task", 409) : serverError(error);
+    await settleShip(id, false);
     after(() => logActivity({ action: "task.withdraw", entityType: "task", entityId: id, summary: `Withdrew request on ${taskRef(own.number)}`, metadata: { number: own.number } }));
     return memberJson(u, { task: await loadCard(id), mode: "withdrawn" });
   }
@@ -60,6 +67,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if ((error as { code?: string }).code === "P0003") return fail("This request was already decided — refresh to see the task", 409);
       return serverError(error);
     }
+    // Approved Done / Partly released: a version link that waited on it ships now.
+    if (to === "done" || to === "partial") await settleShip(id, true);
     const card = await loadCard(id);
     after(async () => {
       await logActivity({
@@ -83,6 +92,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // reject
   const { error } = await sb.rpc("task_clear_request", { p_task: id, p_actor: u.uid, p_kind: "reject", p_note: note });
   if (error) return isNoData(error) ? fail("Task not found", 404) : (error as { code?: string }).code === "P0003" ? fail("This request was already decided — refresh to see the task", 409) : serverError(error);
+  // Rejected: the task leaves the already-released version it was added to.
+  await settleShip(id, false);
   const card = await loadCard(id);
   after(async () => {
     await logActivity({

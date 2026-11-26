@@ -20,6 +20,7 @@ import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo } from "@/components/ui/icons";
 import type { Recording, RecordingShare } from "@/lib/types";
+import { timeoutSignal } from "@/lib/compat";
 
 /** The recordings of one meeting (sidebar card) or of every meeting (the Recordings screen). */
 export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: { recordings: Recording[]; cacheKey: string; showMeeting?: boolean; emptyText?: string }) {
@@ -157,7 +158,7 @@ export function recordingFileName(r: Pick<Recording, "name" | "mime">): string {
  */
 export async function prepareRecording(id: string): Promise<boolean> {
   try {
-    const r = await fetch(`/api/recordings/${id}/index`, { method: "POST", credentials: "same-origin", keepalive: false });
+    const r = await fetch(`/api/recordings/${id}/index`, { method: "POST", credentials: "same-origin", keepalive: false, signal: timeoutSignal(75_000) });
     const j = (await r.json().catch(() => null)) as { built?: boolean } | null;
     return !!j?.built;
   } catch {

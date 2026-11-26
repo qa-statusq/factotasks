@@ -25,6 +25,8 @@ export interface SessionUser {
   title?: string | null;
   color?: string;
   prefs?: Record<string, string | number | boolean>;
+  /** (037) A member who only takes part in meetings (never set for admins). */
+  meetingsOnly?: boolean;
 }
 
 function secret(): Uint8Array {
@@ -207,6 +209,7 @@ export async function getAuthenticatedUser(): Promise<SessionUser | null> {
         title: (data.title as string | undefined) ?? null,
         color: (data.color as string | undefined) ?? "#4f46e5",
         prefs: (data.prefs as Record<string, string | number | boolean> | null | undefined) ?? {},
+        meetingsOnly: data.role !== "admin" && data.meetings_only === true,
       };
       if (authCache.size >= AUTH_CACHE_MAX) authCache.clear();
       authCache.set(cacheKey(decoded.uid, decoded.sid), { at: Date.now(), user });

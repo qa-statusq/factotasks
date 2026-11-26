@@ -95,8 +95,8 @@ export async function GET(req: NextRequest) {
   const meeting = sp.get("meeting");
   if (isUuid(meeting)) {
     // Admins, and the members of the meeting's series (their list is already cut to what they may see).
-    const { data: mt } = await sb.from("meetings").select("series_id").eq("id", meeting).maybeSingle();
-    const allowed = !!mt && (await canAccessMeeting(u, mt as { series_id?: string | null }));
+    const { data: mt } = await sb.from("meetings").select("id, series_id").eq("id", meeting).maybeSingle();
+    const allowed = !!mt && (await canAccessMeeting(u, mt as { id: string; series_id?: string | null }));
     const { data: rows } = allowed ? await sb.rpc("meeting_task_ids", { p_meeting: meeting }) : { data: null };
     const ids = ((rows as (string | { meeting_task_ids: string })[] | null) ?? []).map((r) => (typeof r === "string" ? r : r.meeting_task_ids));
     q = q.in("id", ids.length ? ids : [NONE_ID]);
@@ -203,12 +203,21 @@ export async function POST(req: NextRequest) {
     .single();
   if (error) return serverError(error);
   const assignees = v.assignees ?? [];
-  const [, , aRes] = await Promise.all([
-    syncTargets(row.id, targets ?? [], true),
-    general_app_ids?.length && !targets?.length ? syncGeneralApps(row.id, general_app_ids, true) : Promise.resolve(),
-    assignees.length ? sb.from("task_assignees").upsert(assignees.map((id) => ({ task_id: row.id, user_id: id, assigned_by: u.uid })), { onConflict: "task_id,user_id", ignoreDuplicates: true }) : Promise.resolve({ error: null }),
-  ]);
-  if (aRes.error) return serverError(aRes.error);
+  let aRes: { error: unknown };
+  try {
+    [, , aRes] = await Promise.all([
+      syncTargets(row.id, targets ?? [], true),
+      general_app_ids?.length && !targets?.length ? syncGeneralApps(row.id, general_app_ids, true) : Promise.resolve(),
+      assignees.length ? sb.from("task_assignees").upsert(assignees.map((id) => ({ task_id: row.id, user_id: id, assigned_by: u.uid })), { onConflict: "task_id,user_id", ignoreDuplicates: true }) : Promise.resolve({ error: null }),
+    ]);
+  } catch (e) {
+    aRes = { error: e };
+  }
+  if (aRes.error) {
+    // Undo the half-made task: an error answer followed by a retry must not leave a duplicate.
+    await sb.from("tasks").delete().eq("id", row.id);
+    return serverError(aRes.error);
+  }
   // Created from a release sheet: put the matching target in that version.
   if (isUuid(b.release_id)) await linkTargetToRelease(row.id, String(b.release_id));
   const card = await loadCard(row.id);

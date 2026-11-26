@@ -56,6 +56,8 @@ create table if not exists users (
   last_login_at        timestamptz
 );
 alter table users add column if not exists prefs jsonb not null default '{}';
+-- (037) Members who only take part in meetings see Meetings + Recordings (+ Inbox, profile) only.
+alter table users add column if not exists meetings_only boolean not null default false;
 
 -- DB-backed login throttle + fixed-window rate limiter (serverless-safe).
 -- key = "email:<addr>" | "ip:<addr>" | "rl:<action>:<identity>:<bucket>"
@@ -313,8 +315,14 @@ set search_path = public
 as $$
 begin
   -- (036) The apps a task is on: where it ships (targets) and the apps a general task is about.
-  update tasks t set app_ids = coalesce((select array_agg(distinct x.app_id order by x.app_id) from (select app_id from task_targets where task_id = t.id union select app_id from task_general_apps where task_id = t.id) x), '{}'::uuid[])
-  where t.id in (select task_id from changed_rows);
+  -- (039) Only where the list really changes: a release link or shipped-stamp on a target must
+  -- not rewrite the task (it touched updated_at and reshuffled "recently updated" lists).
+  update tasks t set app_ids = s.ids
+  from (
+    select c.task_id, coalesce((select array_agg(distinct x.app_id order by x.app_id) from (select app_id from task_targets where task_id = c.task_id union select app_id from task_general_apps where task_id = c.task_id) x), '{}'::uuid[]) as ids
+    from (select distinct task_id from changed_rows) c
+  ) s
+  where t.id = s.task_id and t.app_ids is distinct from s.ids;
   return null;
 end;
 $$;
@@ -453,7 +461,8 @@ alter table meeting_series drop column if exists include_general;
 create unique index if not exists meetings_one_open_per_series on meetings (series_id) where status = 'open'; -- (023)
 create index if not exists meetings_series_idx on meetings (series_id, held_at desc);
 insert into meeting_series (name) select 'Weekly sync' where not exists (select 1 from meeting_series);
-update meetings set series_id = (select id from meeting_series order by created_at limit 1) where series_id is null;
+-- (038) A meeting with no series is a ONE-TIME meeting (its people in meeting_members),
+-- so meetings without a series are no longer folded into the oldest one on re-run.
 drop trigger if exists meetings_touch on meetings;
 create trigger meetings_touch before update on meetings for each row execute function touch_updated_at();
 
@@ -548,6 +557,19 @@ create table if not exists meeting_series_members (
 create index if not exists meeting_series_members_user_idx on meeting_series_members (user_id);
 drop trigger if exists meeting_series_members_rev on meeting_series_members;
 create trigger meeting_series_members_rev after insert or update or delete on meeting_series_members for each statement execute function bump_rev();
+
+-- (038) The people of a ONE-TIME meeting (series_id is null): they get that meeting
+-- and its recordings the way series members get their series' meetings.
+create table if not exists meeting_members (
+  meeting_id uuid not null references meetings(id) on delete cascade,
+  user_id    uuid not null references users(id) on delete cascade,
+  added_by   uuid references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (meeting_id, user_id)
+);
+create index if not exists meeting_members_user_idx on meeting_members (user_id);
+drop trigger if exists meeting_members_rev on meeting_members;
+create trigger meeting_members_rev after insert or update or delete on meeting_members for each statement execute function bump_rev();
 
 -- Tasks pinned to a meeting by hand, regardless of app or date. A task can
 -- sit in any number of meetings.
@@ -655,7 +677,7 @@ create trigger apps_rev after insert or update or delete on apps for each statem
 -- (sign-ins and personal preferences would make every tab refetch for nothing);
 -- notifications / activity_log: inserts only; app_settings: every row but the counter itself.
 drop trigger if exists users_rev on users;
-create trigger users_rev after insert or delete or update of role, first_name, last_name, department, title, color, is_active on users for each statement execute function bump_rev();
+create trigger users_rev after insert or delete or update of role, first_name, last_name, department, title, color, is_active, meetings_only on users for each statement execute function bump_rev();
 drop trigger if exists app_members_rev on app_members;
 create trigger app_members_rev after insert or update or delete on app_members for each statement execute function bump_rev();
 drop trigger if exists recording_shares_rev on recording_shares;
@@ -1316,7 +1338,7 @@ as $$
   -- (now, while it is open), so work done during the meeting stays in it.
   prev as (
     select coalesce(mm.finalized_at, mm.held_at) as held_at from meetings mm, m
-    where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id is not distinct from m.series_id
+    where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id = m.series_id
     order by mm.held_at desc limit 1
   ),
   win as (
@@ -1341,7 +1363,7 @@ as $$
   carried as (
     select t.id,
       (select count(*) from meetings mm, m
-         where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id is not distinct from m.series_id
+         where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id = m.series_id
            and mm.held_at >= t.created_at
            and (t.completed_at is null or t.completed_at > mm.held_at)) as carry
     from tasks t
@@ -1446,10 +1468,11 @@ as $$
         'carried', (select count(*) from pending p where u.id = any(p.assignee_ids) and p.carry > 0),
         'overdue', (select count(*) from pending p, asof where u.id = any(p.assignee_ids) and p.due_date < asof.today)
       ) order by u.department, u.first_name, u.email)
-      -- (031) The meeting's people, not the whole team: its series' members, plus
-      -- anyone with a task on this agenda (so no one with work here is hidden).
+      -- (031) The meeting's people, not the whole team: its series' members (038: or a
+      -- one-time meeting's own people), plus anyone with a task on this agenda.
       from users u where u.is_active and (
         u.id in (select sm.user_id from meeting_series_members sm, m where sm.series_id = m.series_id)
+        or u.id in (select mb.user_id from meeting_members mb, m where mb.meeting_id = p_meeting and m.series_id is null)
         or exists (select 1 from done d where u.id = any(d.assignee_ids))
         or exists (select 1 from pending p where u.id = any(p.assignee_ids))
       )
@@ -1486,7 +1509,7 @@ as $$
   with m as (select * from meetings where id = p_meeting),
   prev as (
     select coalesce(mm.finalized_at, mm.held_at) as held_at from meetings mm, m
-    where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id is not distinct from m.series_id
+    where mm.id <> m.id and mm.held_at < m.held_at and mm.series_id = m.series_id
     order by mm.held_at desc limit 1
   ),
   win as (
@@ -1565,7 +1588,8 @@ as $$
   -- (027) A member counts only the meetings of the series they take part in.
   held as (
     select m.* from meetings m, bounds b where m.held_at >= b.from_at and m.held_at < b.to_at
-      and (p_user is null or m.series_id in (select sm.series_id from meeting_series_members sm where sm.user_id = p_user))
+      and (p_user is null or m.series_id in (select sm.series_id from meeting_series_members sm where sm.user_id = p_user)
+           or m.id in (select mb.meeting_id from meeting_members mb where mb.user_id = p_user and m.series_id is null))
   )
   select jsonb_build_object(
     'range', jsonb_build_object('from', p_from, 'to', p_to, 'bucket', (select bucket from bounds)),
@@ -1724,6 +1748,7 @@ alter table push_subscriptions enable row level security;
 alter table meeting_recordings enable row level security;
 alter table recording_shares   enable row level security;
 alter table meeting_series_members enable row level security;
+alter table meeting_members enable row level security;
 alter table user_sessions      enable row level security;
 
 revoke all on all tables    in schema public from anon, authenticated;

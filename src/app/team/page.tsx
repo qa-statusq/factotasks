@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, controlClass } from "@/components/ui/field";
 import { Dropdown } from "@/components/ui/dropdown";
+import { Switch } from "@/components/ui/switch";
 import { Sheet } from "@/components/ui/sheet";
 import { PageHeader, LoadError, EmptyState, Spinner } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
@@ -91,6 +92,7 @@ export default function TeamPage() {
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="text-[14px] font-semibold text-ink">{m.name}</span>
                           {m.role === "admin" && <Badge tone="brand">Admin</Badge>}
+                          {isAdmin && m.role !== "admin" && m.meetings_only && <Badge tone="neutral">Meetings only</Badge>}
                           {!m.is_active && <Badge tone="neutral">Deactivated</Badge>}
                           {m.id === me?.id && <span className="text-xs text-ink-subtle">(you)</span>}
                         </div>
@@ -165,6 +167,7 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
   const [show, setShow] = useState(false);
   const { confirm } = useDialog();
   const [role, setRole] = useState("member");
+  const [meetingsOnly, setMeetingsOnly] = useState(false);
   const [department, setDepartment] = useState<string>("android");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -185,7 +188,7 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
     if (busy) return;
     setBusy(true);
     setError("");
-    const { ok, data } = await postJson("/api/users", { first_name: first, last_name: last, email, password, role, department, title });
+    const { ok, data } = await postJson("/api/users", { first_name: first, last_name: last, email, password, role, department, title, meetings_only: role === "member" && meetingsOnly });
     setBusy(false);
     if (ok) {
       reloadTeam();
@@ -253,6 +256,9 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
         <Field label="Designation" hint="Optional — e.g. Senior Android Developer">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={LIMITS.userTitle} />
         </Field>
+        {role === "member" && (
+          <Switch checked={meetingsOnly} onChange={setMeetingsOnly} label="Meetings only" description="For someone who joins meetings but works on no app: they see Meetings, Recordings and Inbox — no dashboard, tasks, apps, releases, analytics or people. Add them to a meeting series to give them its meetings." />
+        )}
         <button type="submit" className="hidden" aria-hidden tabIndex={-1} />
       </form>
     </Sheet>
@@ -265,6 +271,7 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
   const [first, setFirst] = useState(m.first_name ?? "");
   const [last, setLast] = useState(m.last_name ?? "");
   const [role, setRole] = useState(m.role);
+  const [meetingsOnly, setMeetingsOnly] = useState(!!m.meetings_only);
   const [department, setDepartment] = useState<string>(m.department);
   const [title, setTitle] = useState(m.title ?? "");
   const [busy, setBusy] = useState<string | null>(null);
@@ -285,7 +292,7 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
   }
 
   async function save() {
-    if (await patch({ first_name: first, last_name: last, role, department, title }, "Teammate updated")) onClose();
+    if (await patch({ first_name: first, last_name: last, role, department, title, ...(role === "member" ? { meetings_only: meetingsOnly } : {}) }, "Teammate updated")) onClose();
   }
   async function reset() {
     const pw = await prompt({ title: `Reset ${m.name}'s password`, message: "Set a temporary password; they'll be asked to change it on next sign-in. All their sessions are signed out.", placeholder: "Temporary password (min 8)", type: "text", minLength: 8, confirmLabel: "Reset" });
@@ -352,6 +359,9 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
         <Field label="Designation">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={LIMITS.userTitle} placeholder="e.g. QA Engineer" />
         </Field>
+        {role === "member" && (
+          <Switch checked={meetingsOnly} onChange={setMeetingsOnly} label="Meetings only" description="For someone who joins meetings but works on no app: they see Meetings, Recordings and Inbox — no dashboard, tasks, apps, releases, analytics or people. Add them to a meeting series to give them its meetings." />
+        )}
                 <div className="rounded-xl border border-line p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div>

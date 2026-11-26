@@ -31,13 +31,16 @@ interface Entry {
 const LIMIT_BYTES = 200 * 1024 * 1024;
 const cache = new Map<string, Entry>();
 
-function evict() {
+/** Drop least-recently-used files above the budget — never `keep`, the one being handed out
+ * right now (evicting it left an object URL nobody could revoke: a whole-file leak per open). */
+function evict(keep?: string) {
   let total = 0;
   for (const e of cache.values()) if (e.blob) total += e.blob.size;
   if (total <= LIMIT_BYTES) return;
   const done = [...cache.entries()].filter(([, e]) => e.blob).sort((a, b) => a[1].used - b[1].used);
   for (const [k, e] of done) {
     if (total <= LIMIT_BYTES * 0.8) break;
+    if (k === keep) continue;
     total -= e.blob!.size;
     if (e.url) URL.revokeObjectURL(e.url);
     cache.delete(k);
@@ -102,7 +105,7 @@ export function loadFile(src: string, size: number, onProgress?: Progress): Prom
         entry.blob = blob;
         entry.loading = undefined;
         entry.used = Date.now();
-        evict();
+        evict(src);
         return blob;
       })
       .catch((err) => {

@@ -27,7 +27,9 @@ export async function POST(req: NextRequest) {
   if (String(next).length > 200) return fail("Password is too long");
 
   const sb = getSupabase();
-  const { data: user } = await sb.from("users").select("password_hash, token_version").eq("id", u.uid).maybeSingle();
+  const { data: user, error: readErr } = await sb.from("users").select("password_hash, token_version").eq("id", u.uid).maybeSingle();
+  // A failed read is not a wrong password.
+  if (readErr) return serverError(readErr);
   if (!user || !(await verifyPassword(String(current), user.password_hash))) {
     return fail("Current password is incorrect");
   }

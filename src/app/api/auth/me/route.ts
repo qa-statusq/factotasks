@@ -1,4 +1,4 @@
-import { memberSeriesIds } from "@/lib/series-access";
+import { memberSeriesIds, memberMeetingIds } from "@/lib/series-access";
 import { NextRequest, NextResponse, after } from "next/server";
 import { invalidateAuthCache, type SessionUser } from "@/lib/auth";
 import { passwordChangeRequired, resolveUser } from "@/lib/guard";
@@ -26,6 +26,7 @@ const publicMe = (u: SessionUser) => ({
   title: u.title ?? null,
   color: u.color ?? USER_COLORS[0],
   prefs: u.prefs ?? {},
+  meetings_only: !!u.meetingsOnly,
 });
 
 export async function GET() {
@@ -61,8 +62,8 @@ export async function GET() {
     }
   });
 
-  const series_ids = u.role === "admin" ? [] : await memberSeriesIds(u.uid);
-  return NextResponse.json({ user: { ...publicMe(u), series_ids } });
+  const [series_ids, meeting_ids] = u.role === "admin" ? [[], []] : await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+  return NextResponse.json({ user: { ...publicMe(u), series_ids, meeting_ids } });
 }
 
 /**

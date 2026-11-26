@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   let q = getSupabase()
     .from("task_targets")
     .select("app_id, platform, task:tasks!inner(id, number, status)")

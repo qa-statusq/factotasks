@@ -4,7 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUniqueViolation, isUuid, parseUuidList } from "@/lib/validate";
-import { SERIES_NAME_MAX, parseRecur } from "@/lib/meetings";
+import { SERIES_NAME_MAX, parseRecur, normalizeScope } from "@/lib/meetings";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if ("app_ids" in b) {
     const ids = parseUuidList(b.app_ids, 50);
     if (ids === null) return fail("Invalid app list");
-    patch.app_ids = ids;
+    patch.app_ids = normalizeScope(ids);
   }
   if ("app_order" in b) {
     const ids = parseUuidList(b.app_order, 60);
@@ -52,8 +52,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const have = new Set((cur ?? []).map((x) => x.user_id as string));
     const add = keep.filter((x) => !have.has(x));
     const drop = [...have].filter((x) => !keep.includes(x));
-    if (add.length) await sb.from("meeting_series_members").upsert(add.map((user_id) => ({ series_id: id, user_id, added_by: u.uid })), { onConflict: "series_id,user_id", ignoreDuplicates: true });
-    if (drop.length) await sb.from("meeting_series_members").delete().eq("series_id", id).in("user_id", drop);
+    // A failed write must not read as saved: a removed person would keep every meeting and recording.
+    if (add.length) {
+      const { error: e } = await sb.from("meeting_series_members").upsert(add.map((user_id) => ({ series_id: id, user_id, added_by: u.uid })), { onConflict: "series_id,user_id", ignoreDuplicates: true });
+      if (e) return serverError(e);
+    }
+    if (drop.length) {
+      const { error: e } = await sb.from("meeting_series_members").delete().eq("series_id", id).in("user_id", drop);
+      if (e) return serverError(e);
+    }
     if (!Object.keys(patch).length) {
       after(() => logActivity({ action: "meeting.series.update", entityType: "meeting_series", entityId: id, summary: `Updated the people of a meeting series` }));
       return ok();
@@ -71,7 +78,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return ok();
 }
 
-/** Delete a series (admin). Its meetings are kept and simply lose the series. */
+/** Delete a series (admin). Its meetings are kept and become one-time meetings (038): the
+ * series' people are copied onto each of them first, so nobody loses a meeting they took part in. */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
@@ -81,6 +89,16 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const sb = getSupabase();
   const { count } = await sb.from("meeting_series").select("id", { count: "exact", head: true });
   if ((count ?? 0) <= 1) return fail("Keep at least one series");
+  const [{ data: ms, error: mErr }, { data: people, error: pErr }] = await Promise.all([
+    sb.from("meetings").select("id").eq("series_id", id),
+    sb.from("meeting_series_members").select("user_id").eq("series_id", id),
+  ]);
+  if (mErr || pErr) return serverError((mErr ?? pErr)!);
+  const rows = (ms ?? []).flatMap((m) => (people ?? []).map((p) => ({ meeting_id: m.id as string, user_id: p.user_id as string, added_by: u.uid })));
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error: e } = await sb.from("meeting_members").upsert(rows.slice(i, i + 500), { onConflict: "meeting_id,user_id", ignoreDuplicates: true });
+    if (e) return serverError(e);
+  }
   const { data, error } = await sb.from("meeting_series").delete().eq("id", id).select("id, name").maybeSingle();
   if (error) return serverError(error);
   if (!data) return fail("Series not found", 404);

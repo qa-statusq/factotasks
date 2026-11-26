@@ -1,6 +1,6 @@
 "use client";
 
-import { buildAgenda, notesByTask, deckRows, nameLabels, packPeople, ownerText, targetMatrix, SHARED_KEY, type AgendaGroup, meetingWindowText } from "@/lib/meeting-agenda";
+import { buildAgenda, notesByTask, deckRows, nameLabels, packPeople, ownerText, targetMatrix, SHARED_KEY, type AgendaGroup, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
 import { istDate, fmtYmd, fmtDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import { STATUS_META, NOTE_KIND_META, PLATFORM_META, RELEASE_STATUS_META, taskRef, type TaskStatus, type ReleaseStatus } from "@/lib/domain";
@@ -83,6 +83,12 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
   const appMeta = new Map(p.apps.map((a) => [a.id, a]));
   const windowText = meetingWindowText(p);
   const frame = (n: number, total: number) => ({ meeting: m, workspace: p.workspace_name, n, total });
+  /* Minutes: every note, in the order it was written, plus the general remarks. */
+  const minutes = [...p.notes].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  // A meeting with no apps (held for its recording, notes or files) and nothing task-side:
+  // the deck is its agenda & remarks, minutes and attachments — no task figures or empty task slides.
+  const notesOnly = isNoApps(m.app_ids) && agenda.length === 0 && p.pending.length === 0;
+  const sections = [m.notes ? "Agenda & remarks" : "", minutes.length ? `Minutes · ${minutes.length} note${minutes.length === 1 ? "" : "s"}` : "", files.length ? `Attachments · ${files.length} item${files.length === 1 ? "" : "s"}` : ""].filter(Boolean);
 
   /* Cover: minimal — the title block, four plain figures, and the agenda as
      a quiet list. No panels, nothing scrolls. */
@@ -102,16 +108,22 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
             ))}
           </h1>
           <p className="mt-[1cqw] text-[1.3cqw] text-ink-muted">
-            Held {fmtDateTime(m.held_at)} IST · covering {windowText} · {(m.scoped ?? !!m.app_ids?.length) ? `${p.apps.length} app${p.apps.length === 1 ? "" : "s"}` : "every app"}{p.people.length > 0 && ` · ${p.people.length} ${p.people.length === 1 ? "person" : "people"}`}
+            Held {fmtDateTime(m.held_at)} IST · covering {windowText} · {isNoApps(m.app_ids) ? "no apps" : (m.scoped ?? !!m.app_ids?.length) ? `${p.apps.length} app${p.apps.length === 1 ? "" : "s"}` : "every app"}{p.people.length > 0 && ` · ${p.people.length} ${p.people.length === 1 ? "person" : "people"}`}
           </p>
           <dl className="mt-[2.2cqw] flex gap-[4cqw] border-y border-line py-[1.4cqw]">
-            {[
-              ["Done", p.done.length, "text-emerald-700"],
-              ["Open", p.pending.length, "text-ink"],
-              ["Carried", p.carried.length, p.carried.length ? "text-amber-700" : "text-ink"],
-              ["Overdue", p.overdue.length, p.overdue.length ? "text-red-600" : "text-ink"],
-              ["Releases", p.releases.length, "text-ink"],
-            ].map(([label, n, tone]) => (
+            {(notesOnly
+              ? [
+                  ["Notes", minutes.length, "text-ink"],
+                  ["Attachments", files.length, "text-ink"],
+                ]
+              : [
+                  ["Done", p.done.length, "text-emerald-700"],
+                  ["Open", p.pending.length, "text-ink"],
+                  ["Carried", p.carried.length, p.carried.length ? "text-amber-700" : "text-ink"],
+                  ["Overdue", p.overdue.length, p.overdue.length ? "text-red-600" : "text-ink"],
+                  ["Releases", p.releases.length, "text-ink"],
+                ]
+            ).map(([label, n, tone]) => (
               <div key={label as string}>
                 <dt className="text-[0.95cqw] font-semibold uppercase tracking-[0.16em] text-ink-subtle">{label}</dt>
                 <dd className={cn("mt-[0.3cqw] text-[3cqw] font-bold leading-none tabular-nums tracking-[-0.02em]", tone as string)}>{n as number}</dd>
@@ -119,7 +131,20 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
             ))}
           </dl>
           <p className="mt-[1.8cqw] text-[0.95cqw] font-semibold uppercase tracking-[0.16em] text-ink-subtle">Agenda</p>
-          {agenda.length === 0 ? (
+          {notesOnly ? (
+            sections.length ? (
+              <ol className="mt-[0.6cqw] grid min-h-0">
+                {sections.map((s, i) => (
+                  <li key={s} className="flex items-center gap-[0.8cqw] border-b border-line/60 py-[0.7cqw] text-[1.25cqw] text-ink">
+                    <span className="w-[1.4cqw] shrink-0 text-right text-[0.95cqw] tabular-nums text-ink-subtle">{i + 1}</span>
+                    <span className="min-w-0 flex-1 break-words font-semibold leading-tight">{s}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mt-[0.8cqw] text-[1.25cqw] text-ink-muted">Nothing recorded yet — add minutes, the agenda & remarks or files on the meeting page.</p>
+            )
+          ) : agenda.length === 0 ? (
             <p className="mt-[0.8cqw] text-[1.25cqw] text-ink-muted">Nothing changed since the last meeting.</p>
           ) : (
             <ol className="mt-[0.6cqw] grid min-h-0 gap-x-[4cqw]" style={{ gridTemplateColumns: `repeat(${agendaCols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${agendaRows}, auto)`, gridAutoFlow: "column" }}>
@@ -171,7 +196,7 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
     });
   }
 
-  if (agenda.length === 0) {
+  if (agenda.length === 0 && !notesOnly) {
     slides.push({
       key: "empty",
       render: (n, total) => (
@@ -209,8 +234,6 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
     });
   }
 
-  /* Minutes: every note, in the order it was written, plus the general remarks. */
-  const minutes = [...p.notes].sort((a, b) => a.created_at.localeCompare(b.created_at));
   if (minutes.length || m.notes) {
     slides.push({
       key: "minutes",
@@ -231,6 +254,7 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
 
   /* Next steps: everything still open, in the same table as the app slides. */
   const carried = deckRows({ key: "next", name: "Next steps", color: "", iconUrl: null, pending: p.pending, done: [], releases: [], carried: 0, overdue: 0 });
+  if (notesOnly) return slides; // nothing carries forward from a meeting without tasks
   slides.push({
     key: "end",
     jump: { label: "Next steps", short: "Next steps", kind: "next", sub: `${p.pending.length} open` },

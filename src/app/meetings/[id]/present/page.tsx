@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, memo } fro
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCachedFetch } from "@/lib/client-cache";
 import { useDocumentTitle } from "@/lib/use-document-title";
-import { tabMemGet, tabMemRemove } from "@/lib/compat";
+import { tabMemGet, tabMemRemove, timeoutSignal } from "@/lib/compat";
 import { cn } from "@/lib/cn";
 import { AppTile, EagerIconsContext } from "@/components/ui/task-chips";
 import { useRecorder, screenRecordingSupported } from "@/lib/use-recorder";
@@ -95,7 +95,7 @@ function Deck() {
     const key = `${kind}:${taskId}:${kind === "attachments" ? t.attachment_count : t.comment_count}`;
     let p = lists.current.get(key) as Promise<T[]> | undefined;
     if (!p) {
-      p = fetch(`/api/tasks/${taskId}/${kind}`, { credentials: "same-origin" })
+      p = fetch(`/api/tasks/${taskId}/${kind}`, { credentials: "same-origin", signal: timeoutSignal(20_000) })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
         .then((d: Record<string, T[]>) => d[kind] ?? [])
         .catch((e) => {

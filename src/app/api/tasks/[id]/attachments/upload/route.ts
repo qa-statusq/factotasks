@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, storageFail } from "@/lib/api";
+import { fail, serverError, readJsonObject, storageFail, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS, taskRef } from "@/lib/domain";
@@ -118,7 +118,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   });
   // Already recorded (a retried finish): answer with the same row.
   const { data: existing } = await sb.from("task_attachments").select(SELECT).eq("task_id", id).eq("drive_file_id", file.id).maybeSingle();
-  if (existing) return NextResponse.json({ attachment: shape(existing as Record<string, unknown>) });
+  if (existing) return memberJson(u, { attachment: shape(existing as Record<string, unknown>) });
 
   const reject = async (msg: string, status = 400) => {
     await deleteFile(file.id).catch(() => undefined);
@@ -153,5 +153,5 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     await logActivity({ action: "task.attach", entityType: "task", entityId: id, summary: `Attached “${ticket.f}” to ${taskRef(own.number)}`, metadata: { number: own.number, bytes: file.size } });
     await notifyUsers({ userIds: involved(own), kind: "task.attachment", taskId: id, actorId: u.uid, message: `${actor} attached “${ticket.f}” to ${taskRef(own.number)}` });
   });
-  return NextResponse.json({ attachment: shape(data as Record<string, unknown>) });
+  return memberJson(u, { attachment: shape(data as Record<string, unknown>) });
 }

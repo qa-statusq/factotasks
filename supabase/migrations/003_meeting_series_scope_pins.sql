@@ -37,7 +37,13 @@ create index if not exists meetings_series_idx on meetings (series_id, held_at d
 
 -- Existing meetings all join one "Weekly sync" series.
 insert into meeting_series (name) select 'Weekly sync' where not exists (select 1 from meeting_series);
-update meetings set series_id = (select id from meeting_series order by created_at limit 1) where series_id is null;
+-- Guarded (038): once one-time meetings exist (meeting_members), a meeting without a series is
+-- one on purpose, so a replay of this migration must not fold them into a series.
+do $$ begin
+  if to_regclass('public.meeting_members') is null then
+    update meetings set series_id = (select id from meeting_series order by created_at limit 1) where series_id is null;
+  end if;
+end $$;
 
 -- 3) Pinned tasks
 create table if not exists meeting_tasks (

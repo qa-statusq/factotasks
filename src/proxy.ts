@@ -124,6 +124,19 @@ export async function proxy(req: NextRequest) {
   // The login screen: signed-in users are redirected away, so Back can never
   // show the login form to an authenticated user.
   if (pathname === "/login") {
+    // Reached BY signing out or by a session ending (lib/signout.ts): always
+    // show the form and expire the cookie on this response. The logout call
+    // already cleared it — this is the guarantee for a browser that kept it
+    // (seen on one Mac: sign-out bounced back to the dashboard) and for a
+    // REVOKED token, which still decodes and would otherwise loop / → /login.
+    const sp = req.nextUrl.searchParams;
+    if (sp.has("signedout") || sp.has("expired")) {
+      const res = rendered();
+      if (req.cookies.has(COOKIE)) {
+        res.cookies.set(COOKIE, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: 0, expires: new Date(0) });
+      }
+      return res;
+    }
     if (payload) {
       const url = req.nextUrl.clone();
       url.pathname = payload.mc === true ? "/set-password" : "/";

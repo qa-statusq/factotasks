@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { revalidateAllMounted } from "@/lib/client-cache";
+import { revalidateAllMounted, reportAuthFailure } from "@/lib/client-cache";
 import { timeoutSignal } from "@/lib/compat";
 
 /**
@@ -60,6 +60,9 @@ export function useLiveUpdates(enabled = true) {
             lastTickAt = Date.now();
             if (last !== null && rev !== last) revalidateAllMounted(since);
             last = rev;
+          } else if (r.status === 401) {
+            // The session was ended (another device, an admin, a password change): sign out now.
+            reportAuthFailure({ status: 401 });
           }
         } catch {
           /* transient — try again next tick */

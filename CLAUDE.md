@@ -1,0 +1,98 @@
+# CLAUDE.md — FactoTasks
+
+Task tracker for the Version Systems Pvt Ltd **mobile app team** (~50 people): per-app and general
+tasks, member status changes with admin approval, office working-time tracking, per-platform
+release log (Android/iOS), attachments, and weekly-meeting MOM with a full-screen presentation deck.
+
+> See `AGENTS.md`: this is Next.js 16 with breaking changes — read `node_modules/next/dist/docs/`
+> before writing Next-specific code. `PLAN.md` has architecture/permissions; `DEPLOY.md` the deploy steps.
+
+## Tech stack
+- **Next.js 16** (App Router, `src/proxy.ts` instead of middleware), React 19, TypeScript 6, Tailwind CSS 4
+  (no UI library; hand-rolled `components/ui/*`; dark theme in `src/app/theme-dark.css`)
+- **Supabase Postgres** via `@supabase/supabase-js` (service role, server-only); aggregation in SQL RPCs
+- **Google Shared Drive** (service account) for task/meeting attachments and meeting recordings (`lib/google-drive.ts`)
+- `web-push` (VAPID push notifications), `jose` (JWT), `pdfjs-dist` (document previews; runtime copied to `public/pdfjs`),
+  `fflate` (office-file previews/zip), `@electric-sql/pglite` (dev: schema tests)
+- Node `>=22` (`engines`)
+
+## Directory structure
+```
+src/app/                 screens: (dashboard), tasks, tasks/[id], apps, apps/[id], releases, releases/history, approvals,
+                         meetings, meetings/[id], meetings/[id]/present (deck), meetings/[id]/print, meetings/series,
+                         recordings, analytics, reports, team, notifications, activity, settings, profile, guide, login
+src/app/api/             route handlers: tasks/*, apps/*, releases/*, meetings/*, meeting-series/*, recordings/* (chunked
+                         upload/finalize/stream), notifications, push, auth/* (incl. sessions), cron/daily, cron/store-check, icon
+src/components/          app-shell, task-form/composer/list, attachment-viewer, recordings, meeting-*, release-ui, ui/
+src/lib/                 auth, guard, task-access, series-access, validate, domain (vocab + LIMITS), work-time, client-cache,
+                         store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
+src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
+supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
+supabase/migrations/     numbered incremental migrations 001-036
+supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
+scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
+```
+
+## Commands
+```bash
+npm install
+npm run dev                  # http://localhost:3000
+npm run build / start
+npm run lint                 # eslint .
+npm run typecheck            # tsc -p tsconfig.typecheck.json
+npm run verify               # typecheck + lint + build — run before every deploy
+npm run test-schema          # loads schema.sql into PGlite, exercises RPCs + approval workflow (no Supabase)
+npm run check                # verifies live Supabase setup (.env.local)
+npm run e2e -- <admin-email> <password> [--cleanup]   # API flows against running dev server + live DB
+npm run create-admin -- you@company.com "password" First Last
+npm run favicon              # regenerate brand PNGs
+npm run clean
+```
+Deploy = `git push` to `main` (App Hosting automatic rollouts).
+
+## Deployment & infra
+- **Firebase App Hosting**, project **`pf-balance-vspl`** (shared with FactoReviews, ledger, pf-auto-notification),
+  backend **`factotasks`**, region **asia-southeast1**. URL: https://factotasks--pf-balance-vspl.asia-southeast1.hosted.app
+- `apphosting.yaml`: cpu 1, 1024 MiB, minInstances 0, maxInstances 2, concurrency 80.
+- Git remote: `https://github.com/qa-statusq/factotasks.git` (branch `main`).
+- **Cron (cron-job.org, not Cloud Scheduler)**, GET with `Authorization: Bearer <CRON_SECRET>`, TZ Asia/Kolkata:
+  - `/api/cron/daily` — daily 09:00: due-date reminders, close overdue meetings, create scheduled meetings, trim logs/inbox/sessions
+  - `/api/cron/store-check` — every 30 min: marks versions released when live on Google Play / App Store (`?dry=1` = test)
+- Secrets in Secret Manager are prefixed `FACTOTASKS_` (shared project); grant access for both App Hosting
+  service accounts with `firebase apphosting:secrets:grantaccess ... --backend factotasks --project pf-balance-vspl`.
+
+## Environment variables (names only)
+- Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`
+  (stored as `FACTOTASKS_<NAME>`)
+- Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_HOPS`
+- `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
+
+## Architecture & data model
+- Tables: `users`, `user_sessions`, `auth_throttle`, `apps`, `app_members`, `releases`, `tasks`, `task_assignees`,
+  `task_targets` (task<->release), `task_general_apps`, `task_status_log`, `task_comments`, `task_attachments`,
+  `meetings`, `meeting_series`, `meeting_series_members`, `meeting_tasks`, `meeting_notes`, `meeting_attachments`,
+  `meeting_recordings`, `recording_shares`, `notifications`, `push_subscriptions`, `activity_log`, `app_settings`.
+- Every screen = one aggregate RPC (`dashboard_pack`, `apps_overview`, `team_overview`, `meeting_pack`, `report_pack`);
+  lists use keyset pagination. Client SWR cache + sessionStorage snapshot + 45 s change-counter poll (live updates).
+- Status changes are atomic in `task_apply_status`; members' changes park in `requested_status` until admin
+  approves/rejects; policy `app_settings.approval_policy` = `done_only` (default) | `all` | `none`.
+- Durations are **office working time** (`work_seconds()`: Mon-Fri 09:00-13:00 + 13:45-18:45 IST; 1d = 9h).
+- MOM carry-forward count is computed, never stored.
+- Roles `admin` | `member`; members see only what visibility rules allow (migrations 007/008/027/028 tightened this).
+- Attachments: up to 500 MB; files > 24 MB go browser -> Shared Drive in pieces; served through the panel
+  (`lib/serve-file.ts`, range support); magic-byte sniffing, generated keys. UI must never name the storage service.
+  (README still describes Supabase Storage / 15 MB — outdated since migration 020.)
+- RLS on every table with no policies + revoked PostgREST grants; only the server's service role touches the DB.
+- **Schema changes ship twice**: new numbered file in `supabase/migrations/` AND folded into `schema.sql`; both idempotent.
+
+## Recent work (last ~40 commits, 2026-10-27 to 2026-11-23)
+- Working-time durations and one date-time format everywhere.
+- "Round 2/3" audit passes: DB functions synced with schema.sql, security caps, notifications, phone layouts, dead code.
+- Member visibility on meetings/analytics (migrations 027, 028, 031 meeting people), signed-in devices (032).
+- Attachments: faster parallel uploads, viewer with prev/next, caching, name-order, up to 500 MB, permanent deletes.
+- Store check (Play / App Store) marking versions released; cron moved to cron-job.org.
+- Dark mode (Light/Dark/System per user); Next.js 16.4.6 security bump.
+- Meetings: recordings play/seek/download at any length, meeting files + notes, weekly meetings auto-created,
+  meeting time edit, app-wise general tasks, document previews (PDF / spreadsheets as grids / presentations).
+- Latest: new-release dialog never offers cancelled or already-shipped tasks; long-text overflow fixes.

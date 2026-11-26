@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { serverError, memberJson } from "@/lib/api";
 
@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const { data, error } = await getSupabase().rpc("dashboard_pack", { p_user: u.uid, p_admin: u.role === "admin" });
   if (error) return serverError(error);
   // dashboard_pack scopes everything to the caller (admins: all; members:

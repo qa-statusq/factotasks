@@ -6,7 +6,8 @@ import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
 import { getSettings } from "@/lib/settings";
-import { loadMeeting } from "@/lib/meetings";
+import { loadMeeting, normalizeScope } from "@/lib/meetings";
+import { NO_APPS_ID, isNoApps } from "@/lib/meeting-agenda";
 import { deleteFile } from "@/lib/google-drive";
 import { canAccessMeeting, closeOverdueMeetings } from "@/lib/series-access";
 
@@ -27,19 +28,31 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (error) return serverError(error);
   const pack = data as (Record<string, unknown> & { meeting?: { id?: string } }) | null;
   if (!pack?.meeting?.id) return fail("Meeting not found", 404);
+  // A member's pack lists only apps they belong to; the "no apps" marker isn't one, so put it back.
+  if (u.role !== "admin" && isNoApps(cur.app_ids as string[] | null)) (pack.meeting as Record<string, unknown>).app_ids = [NO_APPS_ID];
+  // (038) A one-time meeting's own people (admins edit them on the meeting page).
+  if (!cur.series_id && u.role === "admin") {
+    const { data: mem } = await getSupabase().from("meeting_members").select("user_id").eq("meeting_id", id);
+    (pack.meeting as Record<string, unknown>).member_ids = (mem ?? []).map((r) => r.user_id as string);
+  }
   return memberJson(u, { ...pack, workspace_name: settings.workspace_name });
 }
 
-/** Edit title / time / general minutes, close or reopen (admin). */
+/** Edit title / time / general minutes, close or reopen (admin). The people of
+ * the meeting's series may edit the agenda & remarks text (`notes`) only. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
-  if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
   const { id } = await params;
   if (!isUuid(id)) return fail("Meeting not found", 404);
   const cur = await loadMeeting(id);
   if (!cur) return fail("Meeting not found", 404);
   const b = await readJsonObject(req);
+  if (u.role !== "admin") {
+    const onlyNotes = Object.keys(b).length > 0 && Object.keys(b).every((k) => k === "notes");
+    if (!onlyNotes || !(await canAccessMeeting(u, cur))) return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
+    if (cur.status === "finalized") return fail("This meeting is closed", 403);
+  }
   const patch: Record<string, unknown> = {};
   const changes: string[] = [];
   if ("title" in b) {
@@ -68,8 +81,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if ("app_ids" in b) {
     const ids = parseUuidList(b.app_ids, 50);
     if (ids === null) return fail("Invalid app list");
-    patch.app_ids = ids;
+    patch.app_ids = normalizeScope(ids);
     changes.push("scope");
+  }
+  // (038) The people of a one-time meeting: { member_ids } replaces the list (members only; admins see every meeting).
+  let memberChange: { add: string[]; drop: string[] } | null = null;
+  if ("member_ids" in b) {
+    if (cur.series_id) return fail("People of a series meeting are set on the series");
+    const wanted = parseUuidList(b.member_ids, 100);
+    if (wanted === null) return fail("Invalid people list");
+    const sb = getSupabase();
+    const [{ data: ok }, { data: now }] = await Promise.all([
+      wanted.length ? sb.from("users").select("id").in("id", wanted).eq("role", "member") : Promise.resolve({ data: [] as { id: string }[] }),
+      sb.from("meeting_members").select("user_id").eq("meeting_id", id),
+    ]);
+    const next = new Set((ok ?? []).map((r) => r.id as string));
+    const was = new Set((now ?? []).map((r) => r.user_id as string));
+    memberChange = { add: [...next].filter((x) => !was.has(x)), drop: [...was].filter((x) => !next.has(x)) };
+    if (memberChange.add.length || memberChange.drop.length) changes.push("people");
   }
   if ("auto_close" in b) {
     patch.auto_close = b.auto_close === null ? null : b.auto_close === true;
@@ -91,6 +120,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Reopened by hand = stays open until closed by hand; otherwise the sweep would close it again at once.
     if (!("auto_close" in patch)) patch.auto_close = false;
     changes.push("reopened");
+  }
+  if (memberChange) {
+    const sb = getSupabase();
+    if (memberChange.add.length) {
+      const { error: e } = await sb.from("meeting_members").upsert(memberChange.add.map((user_id) => ({ meeting_id: id, user_id, added_by: u.uid })), { onConflict: "meeting_id,user_id", ignoreDuplicates: true });
+      if (e) return serverError(e);
+    }
+    if (memberChange.drop.length) {
+      const { error: e } = await sb.from("meeting_members").delete().eq("meeting_id", id).in("user_id", memberChange.drop);
+      if (e) return serverError(e);
+    }
+    if (!Object.keys(patch).length) {
+      if (changes.length) after(() => logActivity({ action: "meeting.update", entityType: "meeting", entityId: id, summary: `Updated meeting “${cur.title}” (${changes.join(", ")})` }));
+      return ok();
+    }
   }
   // Asking for the state the meeting is already in is not an error (a retried request, two admins).
   if (!Object.keys(patch).length) return typeof b.status === "string" && b.status === cur.status ? ok({ unchanged: true }) : fail("Nothing to update");

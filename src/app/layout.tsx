@@ -67,13 +67,15 @@ export async function generateViewport(): Promise<Viewport> {
 export const dynamic = "force-dynamic";
 
 /** The sidebar for this person, known before any script runs: the role comes from
- * the verified session cookie (no database read), series membership from the
- * small `ft_nav` hint the shell keeps current — honoured only for the same person. */
+ * the verified session cookie (no database read), series membership and
+ * meetings-only access from the small `ft_nav` hint the shell keeps current
+ * ("<uid8>.<flags>", s = in a series, m = meetings only) — honoured only for the same person. */
 async function navHint(): Promise<NavHint> {
   const u = await getSessionUser();
-  if (!u) return { admin: false, series: false };
-  const hint = (await cookies()).get("ft_nav")?.value ?? "";
-  return { admin: u.role === "admin", series: hint === `${u.uid.slice(0, 8)}.s` };
+  if (!u) return { admin: false, series: false, meetingsOnly: false };
+  const [who, flags = ""] = ((await cookies()).get("ft_nav")?.value ?? "").split(".");
+  const same = who === u.uid.slice(0, 8);
+  return { admin: u.role === "admin", series: same && flags.includes("s"), meetingsOnly: same && u.role !== "admin" && flags.includes("m") };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

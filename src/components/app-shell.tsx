@@ -228,12 +228,25 @@ function ScrollManager() {
   return null;
 }
 
+/** (037) Screens a meetings-only member may open. A task opened from a meeting
+ * (/tasks/<id>) stays reachable; the task lists, apps, releases, analytics,
+ * people and the dashboard send them to Meetings. */
+const MEETINGS_ONLY_PATHS = /^\/(meetings|recordings|notifications|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
+
+function useMeetingsOnlyRedirect(on: boolean) {
+  const pathname = usePathname();
+  const router = useRouter();
+  useEffect(() => {
+    if (on && !MEETINGS_ONLY_PATHS.test(pathname)) router.replace("/meetings");
+  }, [on, pathname, router]);
+}
+
 /**
  * Panel-wide keyboard shortcuts (documented on /shortcuts): "g then letter"
  * jumps between screens, "c" opens the task composer, "?" opens the shortcuts
  * screen. Never fires while typing or while an overlay owns the keyboard.
  */
-function GlobalShortcuts({ isAdmin, meetings }: { isAdmin: boolean; meetings: boolean }) {
+function GlobalShortcuts({ isAdmin, meetings, meetingsOnly }: { isAdmin: boolean; meetings: boolean; meetingsOnly: boolean }) {
   const router = useRouter();
   const composer = useTaskComposer();
   const gAtRef = useRef(0);
@@ -249,7 +262,7 @@ function GlobalShortcuts({ isAdmin, meetings }: { isAdmin: boolean; meetings: bo
         return;
       }
       const k = e.key.toLowerCase();
-      if (k === "c" && !e.shiftKey && Date.now() - gAtRef.current > 1500) {
+      if (k === "c" && !meetingsOnly && !e.shiftKey && Date.now() - gAtRef.current > 1500) {
         e.preventDefault();
         composer.open();
         return;
@@ -259,7 +272,7 @@ function GlobalShortcuts({ isAdmin, meetings }: { isAdmin: boolean; meetings: bo
         return;
       }
       if (Date.now() - gAtRef.current < 1500) {
-        const dest: Record<string, string | undefined> = {
+        const dest: Record<string, string | undefined> = meetingsOnly ? { m: "/meetings", n: "/notifications", h: "/guide" } : {
           d: "/",
           t: "/tasks",
           a: "/apps",
@@ -283,7 +296,7 @@ function GlobalShortcuts({ isAdmin, meetings }: { isAdmin: boolean; meetings: bo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router, isAdmin, meetings, composer]);
+  }, [router, isAdmin, meetings, meetingsOnly, composer]);
   return null;
 }
 
@@ -526,6 +539,8 @@ export interface NavHint {
   admin: boolean;
   /** Takes part in at least one meeting series (Meetings + Recordings). */
   series: boolean;
+  /** (037) A member with meetings-only access: Meetings, Recordings, Inbox and profile only. */
+  meetingsOnly?: boolean;
 }
 
 export default function AppShell({ children, navHint }: { children: React.ReactNode; navHint?: NavHint }) {
@@ -563,11 +578,16 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   const { me, isAdmin } = useSession();
   // The menu: the live session once it is here, the server's hint until then (same answer, no shift).
   const navAdmin = me ? isAdmin : !!navHint?.admin;
-  const navMeetings = me ? isAdmin || (me.series_ids?.length ?? 0) > 0 : !!navHint?.admin || !!navHint?.series;
-  // Keep the hint current for the next page load (who it belongs to + series membership; nothing private).
+  // (037) Meetings-only members get Meetings + Recordings (always, so they land somewhere) and nothing of the task side.
+  const meetingsOnly = !navAdmin && (me ? !!me.meetings_only : !!navHint?.meetingsOnly);
+  const navMeetings = meetingsOnly || (me ? isAdmin || ((me.series_ids?.length ?? 0) > 0 || (me.meeting_ids?.length ?? 0) > 0) : !!navHint?.admin || !!navHint?.series);
+  const home = meetingsOnly ? "/meetings" : "/";
+  // Redirect only on the live session: the cookie hint can be a load stale (access just widened).
+  useMeetingsOnlyRedirect(meetingsOnly && !!me);
+  // Keep the hint current for the next page load (who it belongs to + series membership + meetings-only; nothing private).
   useEffect(() => {
     if (!me) return;
-    const value = `${me.id.slice(0, 8)}.${(me.series_ids?.length ?? 0) > 0 ? "s" : "-"}`;
+    const value = `${me.id.slice(0, 8)}.${((me.series_ids?.length ?? 0) > 0 || (me.meeting_ids?.length ?? 0) > 0) ? "s" : "-"}${me.meetings_only && me.role !== "admin" ? "m" : ""}`;
     document.cookie = `ft_nav=${value}; path=/; max-age=31536000; samesite=strict${location.protocol === "https:" ? "; secure" : ""}`;
   }, [me]);
   const { toast } = useToast();
@@ -679,9 +699,9 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 pb-2">
         <Link
-          href="/"
+          href={home}
           onClick={() => {
-            setPending("/");
+            setPending(home);
             setDrawerOpen(false);
           }}
           className="flex items-center gap-2.5 px-5 pb-3 pt-4 [@media(min-height:54rem)]:pb-4 [@media(min-height:54rem)]:pt-5"
@@ -689,6 +709,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           <Logo size={32} />
           <BrandName />
         </Link>
+        {!meetingsOnly && (
         <div className="px-3 pb-1">
           <button
             type="button"
@@ -705,24 +726,25 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
             <IconPlus size={16} /> New task
           </button>
         </div>
+        )}
       </div>
 
       <nav className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-0.5">
-        {groupLabel("Work")}
+        {groupLabel(meetingsOnly ? "Meetings" : "Work")}
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
-          {item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/", undefined, ["/api/dashboard"])}
-          {item("/tasks", "Tasks", <IconTasks size={18} />, pathname === "/tasks" || pathname.startsWith("/tasks/"), undefined, ["/api/tasks?scope=open", "/api/apps", "/api/users"])}
-          {item("/apps", "Apps", <IconApps size={18} />, pathname === "/apps" || pathname.startsWith("/apps/"), undefined, ["/api/apps"])}
-          {item("/releases", "Releases", <IconRocket size={18} />, pathname === "/releases", undefined, ["/api/releases", "/api/apps"])}
+          {!meetingsOnly && item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/", undefined, ["/api/dashboard"])}
+          {!meetingsOnly && item("/tasks", "Tasks", <IconTasks size={18} />, pathname === "/tasks" || pathname.startsWith("/tasks/"), undefined, ["/api/tasks?scope=open", "/api/apps", "/api/users"])}
+          {!meetingsOnly && item("/apps", "Apps", <IconApps size={18} />, pathname === "/apps" || pathname.startsWith("/apps/"), undefined, ["/api/apps"])}
+          {!meetingsOnly && item("/releases", "Releases", <IconRocket size={18} />, pathname === "/releases", undefined, ["/api/releases", "/api/apps"])}
           {navMeetings && item("/meetings", "Meetings", <IconPresentation size={18} />, pathname === "/meetings" || pathname.startsWith("/meetings/"), undefined, ["/api/meetings"])}
           {navMeetings && item("/recordings", "Recordings", <IconPlay size={18} />, pathname === "/recordings", undefined, ["/api/recordings"])}
           {navAdmin && item("/approvals", "Approvals", <IconUserCheck size={18} />, pathname === "/approvals", countBadge(approvals), ["/api/tasks?scope=approvals"])}
-          {item("/analytics", "Analytics", <IconAnalytics size={18} />, pathname === "/analytics", undefined, [])}
+          {!meetingsOnly && item("/analytics", "Analytics", <IconAnalytics size={18} />, pathname === "/analytics", undefined, [])}
         </div>
 
-        {groupLabel("Team")}
+        {groupLabel(meetingsOnly ? "You" : "Team")}
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
-          {item("/team", "People", <IconUsers size={18} />, pathname === "/team", undefined, ["/api/team"])}
+          {!meetingsOnly && item("/team", "People", <IconUsers size={18} />, pathname === "/team", undefined, ["/api/team"])}
           {item("/notifications", "Inbox", <IconBell size={18} />, pathname === "/notifications", countBadge(unread, "brand"), ["/api/notifications?limit=30"])}
           {navAdmin && item("/activity", "Activity", <IconActivity size={18} />, pathname === "/activity")}
           {navAdmin && item("/settings", "Settings", <IconSettings size={18} />, pathname === "/settings", undefined, ["/api/settings"])}
@@ -755,7 +777,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ScreenContextBar />
       <ScrollToTop />
       <ScrollManager />
-      <GlobalShortcuts isAdmin={!!isAdmin} meetings={!!isAdmin || (me?.series_ids?.length ?? 0) > 0} />
+      <GlobalShortcuts isAdmin={!!isAdmin} meetings={navMeetings} meetingsOnly={meetingsOnly} />
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
 
       {drawerOpen && <MobileDrawer onClose={() => setDrawerOpen(false)}>{Nav}</MobileDrawer>}
@@ -767,7 +789,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
               <path d="M3 6h18M3 12h18M3 18h18" />
             </svg>
           </button>
-          <Link href="/" className="flex items-center gap-2">
+          <Link href={home} className="flex items-center gap-2">
             <Logo size={28} />
             <BrandName />
           </Link>

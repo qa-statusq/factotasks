@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { cleanLine, isUuid } from "@/lib/validate";
 import { renameFile, deleteFile, unshareFile } from "@/lib/google-drive";
 import { loadRecording, loadShares, canManage, canUpload, publicRecording, recordingFileName } from "@/lib/recordings";
-import { canAccessSeries } from "@/lib/series-access";
+import { canAccessRecording } from "@/lib/series-access";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
-  if (!rec || !(await canAccessSeries(u, rec.meeting?.series?.id))) return fail("Recording not found", 404);
+  if (!rec || !(await canAccessRecording(u, rec.meeting))) return fail("Recording not found", 404);
   const shares = canManage(u) ? await loadShares(id) : [];
   return memberJson(u, { recording: { ...publicRecording(rec), shares }, can_manage: canManage(u) });
 }

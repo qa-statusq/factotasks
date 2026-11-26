@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { serverError, memberJson } from "@/lib/api";
 import { isUuid, oneOf, parseDate } from "@/lib/validate";
@@ -31,6 +31,8 @@ export interface ReleaseEvent {
 export async function GET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const sp = new URL(req.url).searchParams;
   const sb = getSupabase();
   let q = sb.from("releases").select(RELEASE_SELECT_FULL).order("created_at", { ascending: false }).limit(500);

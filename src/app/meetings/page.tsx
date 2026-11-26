@@ -20,6 +20,9 @@ import { IconPresentation, IconPlus, IconMaximize, IconSettings, IconSearch, Ico
 import type { AppOverview, Meeting, MeetingSeries } from "@/lib/types";
 import { istDayKey } from "@/lib/ist";
 
+/** Filter value for meetings outside every series (038). */
+const ONE_TIME = "one-time";
+
 export default function MeetingsPage() {
   const { isAdmin } = useSession();
   const { data, loading, error, refresh } = useCachedFetch<{ meetings: Meeting[] }>("/api/meetings");
@@ -33,14 +36,15 @@ export default function MeetingsPage() {
   const from = range?.from ?? "";
   const to = range?.to ?? "";
   const meetings = useMemo(() => data?.meetings ?? [], [data]);
+  const oneTimeCount = meetings.filter((m) => !m.series_id).length;
   // A remembered series that no longer exists falls back to "all".
-  const filter = filterPref === "all" || (sd?.series ?? []).some((s) => s.id === filterPref) ? filterPref : "all";
+  const filter = filterPref === "all" || filterPref === ONE_TIME || (sd?.series ?? []).some((s) => s.id === filterPref) ? filterPref : "all";
   const series = sd?.series ?? [];
   // Newest first; narrowed by series, title search and the held-on date range (IST days).
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return meetings
-      .filter((m) => filter === "all" || m.series_id === filter)
+      .filter((m) => filter === "all" || (filter === ONE_TIME ? !m.series_id : m.series_id === filter))
       .filter((m) => !needle || m.title.toLowerCase().includes(needle) || (m.series?.name ?? "").toLowerCase().includes(needle))
       .filter((m) => {
         const day = istDayKey(m.held_at);
@@ -88,12 +92,12 @@ export default function MeetingsPage() {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        {series.length > 0 && (
+        {(series.length > 0 || oneTimeCount > 0) && (
           <Dropdown
             fit
             value={filter}
             onChange={setFilter}
-            options={[{ value: "all", label: `All series · ${meetings.length}` }, ...series.map((s) => ({ value: s.id, label: `${s.name} · ${s.meeting_count ?? 0}` }))]}
+            options={[{ value: "all", label: `All meetings · ${meetings.length}` }, ...series.map((s) => ({ value: s.id, label: `${s.name} · ${s.meeting_count ?? 0}` })), ...(oneTimeCount ? [{ value: ONE_TIME, label: `One-time · ${oneTimeCount}` }] : [])]}
             className="[&>button]:h-9"
           />
         )}
@@ -164,12 +168,17 @@ function MeetingCard({ m, apps }: { m: Meeting; apps?: AppOverview[] }) {
         {recorder.state.phase === "recording" && recorder.state.meetingId === m.id && <RecordingBadge seconds={recorder.state.seconds} className="shrink-0" />}
       </div>
       <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 px-4 pb-3.5 pt-3 text-[12px]">
-        {m.series && (
+        {m.series ? (
           <>
             <dt className="text-ink-subtle">Series</dt>
             <dd className="min-w-0">
               <SeriesBadge series={m.series} />
             </dd>
+          </>
+        ) : (
+          <>
+            <dt className="text-ink-subtle">Series</dt>
+            <dd className="min-w-0 text-ink-muted">One-time meeting</dd>
           </>
         )}
         <dt className="text-ink-subtle">Covers</dt>

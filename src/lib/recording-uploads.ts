@@ -14,7 +14,9 @@ export async function closeUpload(rec: RecordingRow, durationSec?: number | null
   if (rec.status === "ready") return { done: true, recording: rec };
   if (rec.status !== "uploading" || !rec.upload_uri) return { done: false, recording: rec };
   try {
-    const st = await uploadStatus(rec.upload_uri, rec.size_bytes || null);
+    // Open total: size_bytes holds progress during a live upload, never a final size to declare.
+    // Closing below declares exactly what the storage reports it has.
+    const st = await uploadStatus(rec.upload_uri, null);
     let file = st.file;
     if (!st.done) {
       if (st.received <= 0) {
@@ -27,7 +29,7 @@ export async function closeUpload(rec: RecordingRow, durationSec?: number | null
     }
     const { data: hit, error } = await sb
       .from("meeting_recordings")
-      .update({ status: "ready", drive_file_id: file?.id ?? null, upload_uri: null, size_bytes: file?.size ? Number(file.size) : st.received, ...(durationSec != null ? { duration_sec: Math.round(durationSec) } : {}) })
+      .update({ status: "ready", drive_file_id: file?.id ?? null, upload_uri: null, size_bytes: file?.size ? Number(file.size) : st.received || rec.size_bytes, ...(durationSec != null ? { duration_sec: Math.round(durationSec) } : {}) })
       .eq("id", rec.id)
       .eq("status", "uploading")
       .select("id");

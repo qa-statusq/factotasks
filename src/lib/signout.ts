@@ -33,6 +33,13 @@ import { timeoutSignal, tabMemClear } from "./compat";
  * away, so callers must keep their pending UI on screen.
  */
 const SIGNOUT_PATH = "/api/auth/logout";
+/** The login screen reached BY signing out / a session ending. The proxy always
+ * renders it (never bounces to the dashboard) and expires the session cookie on
+ * that very response — so even a browser that kept the cookie after the logout
+ * call (seen on one Mac) lands signed out instead of back on the dashboard. */
+export const LOGIN_SIGNED_OUT = "/login?signedout=1";
+const LOGIN_EXPIRED = "/login?expired=1";
+const EXPIRED_STAMP = "ft_expired_at";
 
 /** Drop every byte of the previous account from this tab BEFORE the document
  * is torn down (in-memory caches, the persisted snapshot, scroll/dialog
@@ -73,7 +80,7 @@ export async function signOut(): Promise<boolean> {
     // keeps Next's client router cache alive, and Back from the login screen
     // replayed every visited authed screen from that cache. Replacing the
     // document tears all of it down.
-    window.location.replace("/login");
+    window.location.replace(LOGIN_SIGNED_OUT);
     return new Promise<boolean>(() => {}); // never resolves — we're leaving
   }
 
@@ -91,4 +98,33 @@ export async function signOut(): Promise<boolean> {
   wipeClientState();
   window.location.replace(SIGNOUT_PATH);
   return new Promise<boolean>(() => {});
+}
+
+let leaving = false;
+/**
+ * The session is ALREADY dead on the server (a 401: ended from Signed-in
+ * devices, password changed, deactivated). No logout call to wait on — it
+ * would only add a round trip that can fail: go straight to the login screen,
+ * whose proxy pass expires the cookie. Runs once per document however many
+ * requests 401 at the same moment.
+ */
+export async function endDeadSession(): Promise<void> {
+  if (leaving) return;
+  leaving = true;
+  wipeClientState();
+  // Loop guard: one expiry redirect per tab every few seconds. /login is outside the shell today,
+  // so nothing can bounce back — this keeps it that way if a page ever answers 401 for another reason.
+  try {
+    const last = Number(sessionStorage.getItem(EXPIRED_STAMP) || 0);
+    if (Date.now() - last < 5_000) return;
+    sessionStorage.setItem(EXPIRED_STAMP, String(Date.now()));
+  } catch {
+    /* storage blocked: go anyway */
+  }
+  try {
+    await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 1500))]);
+  } catch {
+    /* best effort */
+  }
+  window.location.replace(LOGIN_EXPIRED);
 }

@@ -179,7 +179,7 @@ function TasksScreen() {
     { value: "week", label: "Due this week" },
     { value: "none", label: "No due date" },
   ];
-  const canMeet = isAdmin || (me?.series_ids?.length ?? 0) > 0; // admins, and the members of a meeting series
+  const canMeet = isAdmin || (me?.series_ids?.length ?? 0) > 0 || (me?.meeting_ids?.length ?? 0) > 0; // admins, and the members of a meeting series
   const { data: meetingsData } = useCachedFetch<{ meetings: Meeting[] }>(canMeet ? "/api/meetings" : null);
   const meetingOptions = useMemo(
     () => [{ value: "", label: "Any meeting" }, ...(meetingsData?.meetings ?? []).slice(0, 40).map((m) => ({ value: m.id, label: `${m.title}${m.status === "open" ? " · open" : ""}` }))],

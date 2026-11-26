@@ -123,6 +123,13 @@ export async function validateTaskRefs(p: TaskPatch, assignees: string[] | undef
     const archived = (ga || []).find((a) => a.status === "archived" && !was.has(a.id as string));
     if (archived) return `${archived.name} is archived — un-archive it first`;
   }
+  if (p.general_app_ids?.length && allowedApps && current) {
+    // Becoming a general task clears every target — also those on apps this member is not on
+    // (and their release links). That part of the task is not theirs to change.
+    const { data: tg, error: tgErr } = await sb.from("task_targets").select("app_id").eq("task_id", current.id);
+    if (tgErr) return "Couldn't check the task's apps — try again";
+    if ((tg || []).some((t) => !allowedApps.includes(t.app_id as string))) return "This task also ships on apps you're not on — only an admin can make it a general task";
+  }
   if (p.targets && allowedApps && current) {
     // A member edits only their part of a multi-app task: targets on apps
     // they are not on stay exactly as they are.
@@ -192,15 +199,21 @@ export async function validateTaskRefs(p: TaskPatch, assignees: string[] | undef
 const NIL = "00000000-0000-0000-0000-000000000000";
 
 /** (036) Make a general task's apps exactly `ids` (the trigger keeps tasks.app_ids in step). */
+/** A write that failed must not read as saved: these helpers throw, and their routes answer 500. */
+function must<T extends { error: unknown }>(r: T): T {
+  if (r.error) throw r.error;
+  return r;
+}
+
 export async function syncGeneralApps(taskId: string, ids: string[], fresh = false): Promise<void> {
   const sb = getSupabase();
-  const { data: cur } = fresh ? { data: [] as { app_id: string }[] } : await sb.from("task_general_apps").select("app_id").eq("task_id", taskId);
+  const { data: cur } = fresh ? { data: [] as { app_id: string }[] } : must(await sb.from("task_general_apps").select("app_id").eq("task_id", taskId));
   const have = new Set((cur || []).map((r) => r.app_id as string));
   const want = new Set(ids);
   const gone = [...have].filter((x) => !want.has(x));
   const add = ids.filter((x) => !have.has(x));
-  if (gone.length) await sb.from("task_general_apps").delete().eq("task_id", taskId).in("app_id", gone);
-  if (add.length) await sb.from("task_general_apps").upsert(add.map((app_id) => ({ task_id: taskId, app_id })), { onConflict: "task_id,app_id", ignoreDuplicates: true });
+  if (gone.length) must(await sb.from("task_general_apps").delete().eq("task_id", taskId).in("app_id", gone));
+  if (add.length) must(await sb.from("task_general_apps").upsert(add.map((app_id) => ({ task_id: taskId, app_id })), { onConflict: "task_id,app_id", ignoreDuplicates: true }));
 }
 
 /**
@@ -212,14 +225,14 @@ export async function syncTargets(taskId: string, raw: { app_id: string; platfor
   // validateTaskRefs has expanded "both" already; anything left is dropped.
   const targets = raw.filter((t): t is { app_id: string; platform: "android" | "ios" } => t.platform !== "both");
   const sb = getSupabase();
-  const { data: cur } = fresh ? { data: [] as { app_id: string; platform: string }[] } : await sb.from("task_targets").select("app_id, platform").eq("task_id", taskId);
+  const { data: cur } = fresh ? { data: [] as { app_id: string; platform: string }[] } : must(await sb.from("task_targets").select("app_id, platform").eq("task_id", taskId));
   const key = (t: { app_id: string; platform: string }) => `${t.app_id}:${t.platform}`;
   const wanted = new Set(targets.map(key));
   const have = new Set((cur || []).map((r) => key(r as { app_id: string; platform: string })));
   const gone = (cur || []).filter((r) => !wanted.has(key(r as { app_id: string; platform: string })));
   const add = targets.filter((t) => !have.has(key(t)));
-  await Promise.all(gone.map((r) => sb.from("task_targets").delete().eq("task_id", taskId).eq("app_id", r.app_id as string).eq("platform", r.platform as string)));
-  if (add.length) await sb.from("task_targets").upsert(add.map((t) => ({ task_id: taskId, app_id: t.app_id, platform: t.platform })), { onConflict: "task_id,app_id,platform", ignoreDuplicates: true });
+  (await Promise.all(gone.map((r) => sb.from("task_targets").delete().eq("task_id", taskId).eq("app_id", r.app_id as string).eq("platform", r.platform as string)))).forEach(must);
+  if (add.length) must(await sb.from("task_targets").upsert(add.map((t) => ({ task_id: taskId, app_id: t.app_id, platform: t.platform })), { onConflict: "task_id,app_id,platform", ignoreDuplicates: true }));
   const plats = new Set(targets.map((t) => t.platform));
   await sb
     .from("tasks")
@@ -237,10 +250,10 @@ export async function linkTargetToRelease(taskId: string, releaseId: string): Pr
 }
 
 /** The facts the permission rules need, in one indexed read. */
-export async function loadOwnership(taskId: string): Promise<(TaskOwnership & { id: string; number: number; title: string; requested_status: string | null; requested_by: string | null; requested_at: string | null; app_id: string | null; platform: string | null }) | null> {
+export async function loadOwnership(taskId: string): Promise<(TaskOwnership & { id: string; number: number; title: string; requested_status: string | null; requested_by: string | null; requested_at: string | null; app_id: string | null; platform: string | null; due_date: string | null }) | null> {
   const sb = getSupabase();
   const [{ data: t }, { data: a }] = await Promise.all([
-    sb.from("tasks").select("id, number, title, created_by, status, requested_status, requested_by, requested_at, app_id, platform").eq("id", taskId).maybeSingle(),
+    sb.from("tasks").select("id, number, title, created_by, status, requested_status, requested_by, requested_at, app_id, platform, due_date").eq("id", taskId).maybeSingle(),
     sb.from("task_assignees").select("user_id").eq("task_id", taskId),
   ]);
   if (!t) return null;

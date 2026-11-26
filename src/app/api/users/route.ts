@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
   const last = cleanName(b.last_name);
   const department = oneOf(b.department, DEPARTMENTS) ?? "other";
   const title = cleanLine(b.title, LIMITS.userTitle) || null;
+  const meetings_only = role === "member" && b.meetings_only === true;
 
   if (!first) return NextResponse.json({ error: "Enter the member's first name" }, { status: 400 });
   if (!EMAIL_RE.test(mail) || mail.length > 200) return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
       title,
       color,
       must_change_password: true,
+      meetings_only,
     })
     .select("id, email, first_name, last_name, color, department, is_active, role, title")
     .single();

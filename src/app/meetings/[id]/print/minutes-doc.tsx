@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { buildAgenda, notesByTask, nameLabels, packPeople, ownerText, meetingWindowText } from "@/lib/meeting-agenda";
+import { buildAgenda, notesByTask, nameLabels, packPeople, ownerText, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
 import { istDate, fmtYmd, fmtDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import { STATUS_META, NOTE_KIND_META, PLATFORM_META, RELEASE_STATUS_META, taskRef } from "@/lib/domain";
@@ -68,7 +68,7 @@ export function MinutesDoc({ pack, onBack }: { pack: DeckPack; onBack: () => voi
           {p.apps.length > 0 && (
             <p className="mt-2.5 text-[9pt]">
               <span className="mr-2 text-[7.5pt] font-semibold uppercase tracking-[0.14em] text-ink-subtle">Scope</span>
-              <span className="font-medium">{(m.scoped ?? !!m.app_ids?.length) ? p.apps.map((a) => a.name).join(", ") : "All apps"}</span>
+              <span className="font-medium">{isNoApps(m.app_ids) ? "No apps" : (m.scoped ?? !!m.app_ids?.length) ? p.apps.map((a) => a.name).join(", ") : "All apps"}</span>
             </p>
           )}
         </header>

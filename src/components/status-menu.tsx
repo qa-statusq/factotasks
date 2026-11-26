@@ -66,10 +66,15 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
     setOpen(false);
     if (to === task.status && !pending) return;
     setBusy(true);
-    const willRequest = !isAdmin && willRequestStatus(mode, to);
-    const res = await changeTaskStatus(task, to, { optimisticRequest: willRequest });
-    setBusy(false);
-    toast(statusToast(res, to), res.ok ? "success" : "error");
+    try {
+      const willRequest = !isAdmin && willRequestStatus(mode, to);
+      const res = await changeTaskStatus(task, to, { optimisticRequest: willRequest });
+      toast(statusToast(res, to), res.ok ? "success" : "error");
+    } catch {
+      toast("Couldn't change the status — try again", "error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   const pill = (

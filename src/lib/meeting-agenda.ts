@@ -23,6 +23,15 @@ type AppLike = { id: string; name: string; color: string; icon_url?: string | nu
 export const SHARED_KEY = "shared";
 /** The id that stands for the "Across apps" section inside a series' app_order (a uuid-shaped sentinel, never a real app). */
 export const SHARED_ORDER_ID = "00000000-0000-4000-8000-000000000001";
+/**
+ * A series' / meeting's app scope that covers NO app (a meeting held for its
+ * recording, notes or files). Stored as the only entry of app_ids: it matches
+ * no real app, so the SQL agenda (meeting_task_ids / meeting_pack) leaves out
+ * every app task and release by itself; tasks attached to the series or added
+ * by hand still join. An empty list keeps meaning "every app".
+ */
+export const NO_APPS_ID = "00000000-0000-4000-8000-000000000002";
+export const isNoApps = (ids: readonly string[] | null | undefined) => !!ids && ids.length > 0 && ids.every((id) => id === NO_APPS_ID);
 
 /**
  * Groups a meeting pack's tasks and releases per app, General first, then

@@ -225,6 +225,8 @@ export interface TeamMember extends UserBrief {
   /** Admin-only facts; absent for members. */
   last_login_at?: string | null;
   must_change_password?: boolean;
+  /** (037) Admin-only: sees Meetings + Recordings only. */
+  meetings_only?: boolean;
   open?: number;
   in_progress?: number;
   overdue?: number;
@@ -304,6 +306,8 @@ export interface Meeting {
   app_ids?: string[];
   /** (028, meeting pack) Limited to some apps — read this, not app_ids.length, to tell "every app" apart. */
   scoped?: boolean;
+  /** (038, admins) A one-time meeting's people (series_id null). */
+  member_ids?: string[];
 }
 
 export interface MeetingNote {
@@ -349,7 +353,7 @@ export interface RecordingShare {
 
 export interface MeetingPack {
   /** Exactly the meeting fields meeting_pack sends (no created_at / series / note_count). */
-  meeting: Pick<Meeting, "id" | "title" | "held_at" | "notes" | "status" | "finalized_at" | "series_id" | "auto_close" | "app_ids" | "scoped">;
+  meeting: Pick<Meeting, "id" | "title" | "held_at" | "notes" | "status" | "finalized_at" | "series_id" | "auto_close" | "app_ids" | "scoped" | "member_ids">;
   series: { id: string; name: string; color: string; app_order?: string[] } | null;
   /** Ids of tasks pinned to this meeting. */
   pinned: string[];
@@ -394,4 +398,8 @@ export interface Me {
   prefs?: Record<string, string | number | boolean>;
   /** (021) Meeting series this person takes part in (members); admins see every series anyway. */
   series_ids?: string[];
+  /** (038) One-time meetings (no series) this member was added to. */
+  meeting_ids?: string[];
+  /** (037) A member who only takes part in meetings: the panel shows Meetings + Recordings only. */
+  meetings_only?: boolean;
 }

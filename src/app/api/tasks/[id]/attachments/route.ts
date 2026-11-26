@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail } from "@/lib/api";
+import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS, taskRef } from "@/lib/domain";
@@ -27,7 +27,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   ]);
   if (!visible) return fail("Task not found", 404);
   if (rows.error) return serverError(rows.error);
-  return NextResponse.json({
+  return memberJson(u, {
     attachments: (rows.data || []).map((r) => ({
       id: r.id as string,
       file_name: r.file_name as string,
@@ -137,7 +137,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // Where the time went, readable in the browser's network panel (standard Server-Timing).
   const tDone = performance.now();
   const timing = `receive;desc="file + checks";dur=${Math.round(tReceived - t0)}, store;desc="storage";dur=${Math.round(tStored - tStore)}, record;desc="database";dur=${Math.round(tDone - tStored)}`;
-  return NextResponse.json({
+  return memberJson(u, {
     attachment: {
       id: data.id,
       file_name: data.file_name,

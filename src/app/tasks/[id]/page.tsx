@@ -93,7 +93,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
   const { confirm } = useDialog();
   const { me, isAdmin } = useSession();
   // Meetings: admins, and the members who take part in a series.
-  const canMeet = isAdmin || (me?.series_ids?.length ?? 0) > 0;
+  const canMeet = isAdmin || (me?.series_ids?.length ?? 0) > 0 || (me?.meeting_ids?.length ?? 0) > 0;
   // Opening a task reads what was about it: its inbox rows turn read and its system
   // notifications leave this device's tray (GitHub / Linear behaviour).
   const { data: badge } = useCachedFetch<{ unread?: number }>("/api/notifications?limit=1");

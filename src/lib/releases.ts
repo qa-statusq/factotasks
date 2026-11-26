@@ -167,8 +167,8 @@ interface ReleaseCore {
  * version). Returns what was closed so the caller can report it.
  */
 export class AlreadyReleased extends Error {
-  constructor() {
-    super("This version is already released");
+  constructor(message = "This version is already released") {
+    super(message);
   }
 }
 
@@ -177,14 +177,17 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
   const released_at = rel.released_at ?? releasedAtFor(rel.planned_date);
   // Conditional: two admins approving at once release it ONCE. The loser
   // sees "already released" instead of a second fan-out to the whole team.
-  const { data: hit, error } = await sb
+  let q = sb
     .from("releases")
     .update({ status: "released", released_at, requested_status: null, requested_by: null, requested_at: null, request_note: null })
     .eq("id", rel.id)
-    .neq("status", "released")
-    .select("id");
+    .neq("status", "released");
+  // An approval needs the request to still stand: one withdrawn (or settled by a status move)
+  // a moment ago must not release the version and close every task anyway.
+  if (opts.kind === "approve") q = q.eq("requested_status", "released");
+  const { data: hit, error } = await q.select("id");
   if (error) throw error;
-  if (!hit?.length) throw new AlreadyReleased();
+  if (!hit?.length) throw new AlreadyReleased(opts.kind === "approve" ? "This request was withdrawn or already handled — refresh to see the version as it is now" : undefined);
   const label = `${rel.app_name} ${PLATFORM_META[rel.platform].label} v${rel.version_name}`;
   const open = await openReleaseTasks(rel.id);
   await sb.from("task_targets").update({ released_at }).eq("release_id", rel.id).is("released_at", null);
@@ -280,4 +283,25 @@ export async function settleShippedTasks(
     });
   }
   return { closed, partial };
+}
+
+/**
+ * A task added by a MEMBER to a version that is already out, where Done needs approval, waits:
+ * its target is linked to the released version but NOT stamped shipped (released_at null —
+ * a state nothing else leaves behind, since releasing stamps every linked target), and the task
+ * carries a request. The admin's decision settles it here:
+ *  - shipped = true (approved, or an admin marked it Done): the target ships with that version.
+ *  - shipped = false (rejected, withdrawn, or superseded by another status): it leaves the version.
+ * No-op when the task has no such target.
+ */
+export async function settlePendingShip(taskId: string, shipped: boolean): Promise<void> {
+  const sb = getSupabase();
+  const { data, error } = await sb.from("task_targets").select("app_id, platform, release_id, release:releases!inner(status, released_at)").eq("task_id", taskId).is("released_at", null).not("release_id", "is", null).eq("release.status", "released");
+  if (error) throw error;
+  for (const t of data || []) {
+    const rel = embedded<{ status: string; released_at: string | null }>(t.release);
+    const w = sb.from("task_targets").update(shipped ? { released_at: rel?.released_at ?? new Date().toISOString() } : { release_id: null }).eq("task_id", taskId).eq("app_id", t.app_id as string).eq("platform", t.platform as string);
+    const { error: e } = await w;
+    if (e) throw e;
+  }
 }

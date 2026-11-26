@@ -3,24 +3,28 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
-import { cleanLine, isUuid } from "@/lib/validate";
+import { cleanLine, cleanText, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
-import { MEETING_SELECT, SERIES_SELECT, shapeMeeting, shapeSeries, defaultTitle, ensureDefaultSeries, scopeForMember } from "@/lib/meetings";
-import { memberSeriesIds, closeOverdueMeetings } from "@/lib/series-access";
+import { MEETING_SELECT, SERIES_SELECT, shapeMeeting, shapeSeries, defaultTitle, ensureDefaultSeries, scopeForMember, normalizeScope } from "@/lib/meetings";
+import { memberSeriesIds, memberMeetingIds, closeOverdueMeetings } from "@/lib/series-access";
+import { NO_APPS_ID } from "@/lib/meeting-agenda";
 import { visibleAppIds } from "@/lib/visibility";
 
 export const dynamic = "force-dynamic";
 
-/** Meetings, newest first: every one for admins, those of their series for members. */
+/** Meetings, newest first: every one for admins; for members, those of their series and the one-time meetings they were added to. */
 export async function GET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   await closeOverdueMeetings();
   let q = getSupabase().from("meetings").select(MEETING_SELECT).order("held_at", { ascending: false }).limit(200);
   if (u.role !== "admin") {
-    const mine = await memberSeriesIds(u.uid);
-    if (!mine.length) return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
-    q = q.in("series_id", mine);
+    const [mine, oneTime] = await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+    // (037) A meetings-only member not yet added to any meeting sees an empty list, not an error.
+    if (!mine.length && !oneTime.length) return u.meetingsOnly ? memberJson(u, { meetings: [] }) : NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
+    // Ids are validated uuids from our own tables, so the PostgREST filter string is safe.
+    const parts = [mine.length ? `series_id.in.(${mine.join(",")})` : "", oneTime.length ? `id.in.(${oneTime.join(",")})` : ""].filter(Boolean);
+    q = q.or(parts.join(","));
   }
   const { data, error } = await q;
   if (error) return serverError(error);
@@ -32,7 +36,9 @@ export async function GET() {
 
 /** Create a meeting (admin). Body: { series_id?, held_at?, title?, force? }.
  * held_at is when the team actually meets (defaults to now). The title is the
- * series name plus the date unless given; the scope is the series' scope. */
+ * series name plus the date unless given; the scope is the series' scope.
+ * (038) { one_time: true, title?, held_at?, app_ids?, member_ids? } makes a ONE-TIME
+ * meeting instead: no series, its own scope (default: no apps) and its own people. */
 export async function POST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
@@ -45,6 +51,7 @@ export async function POST(req: NextRequest) {
     heldAt = new Date(t);
   } else heldAt = new Date();
   const sb = getSupabase();
+  if (b.one_time === true) return createOneTime(u.uid, b, heldAt);
   let series;
   if (b.series_id !== undefined) {
     if (!isUuid(b.series_id)) return fail("Pick a series");
@@ -69,4 +76,34 @@ export async function POST(req: NextRequest) {
   const m = shapeMeeting(data as unknown as Record<string, unknown>);
   after(() => logActivity({ action: "meeting.create", entityType: "meeting", entityId: m.id, summary: `Created meeting “${m.title}”` }));
   return NextResponse.json({ meeting: m });
+}
+
+/** (038) A one-time meeting: outside every series (no carry-forward, no repeats), its own people. */
+async function createOneTime(uid: string, b: Record<string, unknown>, heldAt: Date) {
+  const sb = getSupabase();
+  const apps = b.app_ids === undefined ? [NO_APPS_ID] : parseUuidList(b.app_ids, 50);
+  if (apps === null) return fail("Invalid app list");
+  const wanted = b.member_ids === undefined ? [] : parseUuidList(b.member_ids, 100);
+  if (wanted === null) return fail("Invalid people list");
+  const title = cleanLine(b.title, LIMITS.meetingTitle) || defaultTitle(heldAt, "Meeting");
+  // Only active teammates take part; admins see every meeting already.
+  const { data: people } = wanted.length ? await sb.from("users").select("id").in("id", wanted).eq("role", "member").eq("is_active", true) : { data: [] as { id: string }[] };
+  const member_ids = (people ?? []).map((x) => x.id as string);
+  const { data, error } = await sb
+    .from("meetings")
+    .insert({ title, held_at: heldAt.toISOString(), created_by: uid, series_id: null, app_ids: normalizeScope(apps), notes: cleanText(b.notes, LIMITS.meetingNotes) || null })
+    .select(MEETING_SELECT)
+    .single();
+  if (error) return serverError(error);
+  const m = shapeMeeting(data as unknown as Record<string, unknown>);
+  if (member_ids.length) {
+    const { error: mErr } = await sb.from("meeting_members").insert(member_ids.map((user_id) => ({ meeting_id: m.id, user_id, added_by: uid })));
+    if (mErr) {
+      // A meeting nobody can open is worse than none: undo and report.
+      await sb.from("meetings").delete().eq("id", m.id);
+      return serverError(mErr);
+    }
+  }
+  after(() => logActivity({ action: "meeting.create", entityType: "meeting", entityId: m.id, summary: `Created one-time meeting “${m.title}”` }));
+  return NextResponse.json({ meeting: { ...m, member_ids } });
 }

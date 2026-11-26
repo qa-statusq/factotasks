@@ -12,7 +12,7 @@ import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/t
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
-import { memberSeriesIds, canAccessSeries } from "@/lib/series-access";
+import { memberSeriesIds, memberMeetingIds, canAccessSeries } from "@/lib/series-access";
 import { rateLimited } from "@/lib/rate-limit";
 import type { TaskCard, TaskDetail } from "@/lib/types";
 
@@ -42,9 +42,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const isAdmin = u.role === "admin";
   const none = Promise.resolve({ data: [] as never[], error: null });
   // A task's meetings and minutes: admins see them all, a series member those of their series.
-  const seriesIds = isAdmin ? null : await memberSeriesIds(u.uid);
-  const meetingsVisible = isAdmin || (seriesIds?.length ?? 0) > 0;
-  const inSeries = (sid: unknown) => isAdmin || (typeof sid === "string" && !!seriesIds?.includes(sid));
+  const [seriesIds, oneTimeIds] = isAdmin ? [null, null] : await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+  const meetingsVisible = isAdmin || (seriesIds?.length ?? 0) > 0 || (oneTimeIds?.length ?? 0) > 0;
+  // A meeting this person may see: one of their series', or a one-time meeting they were added to.
+  const inSeries = (sid: unknown, mid?: unknown) => isAdmin || (typeof sid === "string" ? !!seriesIds?.includes(sid) : typeof mid === "string" && !!oneTimeIds?.includes(mid));
   const [main, log, comments, attachments, notes, pins, visible] = await Promise.all([
     sb.from("tasks").select(`task_card, description, created_by, status, approver:users!tasks_approved_by_fkey(${USER_BRIEF_COLS})`).eq("id", id).maybeSingle(),
     sb.from("task_status_log").select(`id, kind, from_status, to_status, note, created_at, actor:users(${USER_BRIEF_COLS})`).eq("task_id", id).order("created_at", { ascending: false }).limit(200),
@@ -90,7 +91,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       created_at: r.created_at as string,
       uploaded_by: embeddedUser(r.uploader),
     })),
-    meeting_notes: (notes.data || []).filter((r) => inSeries(embedded<{ series_id?: string | null }>(r.meeting)?.series_id)).map((r) => ({
+    meeting_notes: (notes.data || []).filter((r) => { const mt = embedded<{ id?: string; series_id?: string | null }>(r.meeting); return inSeries(mt?.series_id, mt?.id); }).map((r) => ({
       id: r.id as string,
       kind: r.kind as TaskDetail["meeting_notes"][number]["kind"],
       body: r.body as string,
@@ -102,7 +103,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     })),
     meetings: (pins.data || [])
       .map((r) => embedded<{ id: string; title: string; held_at: string; status: "open" | "finalized"; series_id?: string | null; series: unknown }>(r.meeting))
-      .filter((m): m is NonNullable<typeof m> => !!m && inSeries(m.series_id))
+      .filter((m): m is NonNullable<typeof m> => !!m && inSeries(m.series_id, m.id))
       .map((m) => ({ id: m.id, title: m.title, held_at: m.held_at, status: m.status, series: embedded<{ name: string; color: string }>(m.series) }))
       .sort((a, b) => b.held_at.localeCompare(a.held_at)),
     can: {
@@ -131,6 +132,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const b = await readJsonObject(req);
   const v = taskPatch(b, true);
   if ("error" in v) return fail(v.error);
+  // A due date, once set, is the admins' to move: a member may add one to a task
+  // that has none, never change or clear it. (Resending the same date is fine.)
+  if (u.role !== "admin" && "due_date" in v.patch && own.due_date && v.patch.due_date !== own.due_date) {
+    return fail("Only an admin can change the due date once it is set", 403);
+  }
   if (Object.keys(v.patch).length === 0 && !v.assignees) return fail("Nothing to update");
   if (!(await canSeeTask(u, id))) return fail("Task not found", 404);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
@@ -144,18 +150,29 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (error) return serverError(error);
   }
   // Becoming an app task clears its general apps; becoming a general task about apps clears its targets.
-  if (targets) await syncTargets(id, targets);
-  if (general_app_ids) await syncGeneralApps(id, targets?.length ? [] : general_app_ids);
-  else if (targets?.length) await syncGeneralApps(id, []);
-  if (general_app_ids?.length && !targets) await syncTargets(id, []);
   let added: string[] = [];
-  if (v.assignees) {
-    const next = new Set(v.assignees);
-    const cur = new Set(own.assignee_ids);
-    added = [...next].filter((x) => !cur.has(x));
-    const removed = [...cur].filter((x) => !next.has(x));
-    if (removed.length) await sb.from("task_assignees").delete().eq("task_id", id).in("user_id", removed);
-    if (added.length) await sb.from("task_assignees").upsert(added.map((uid) => ({ task_id: id, user_id: uid, assigned_by: u.uid })), { onConflict: "task_id,user_id", ignoreDuplicates: true });
+  try {
+    if (targets) await syncTargets(id, targets);
+    if (general_app_ids) await syncGeneralApps(id, targets?.length ? [] : general_app_ids);
+    else if (targets?.length) await syncGeneralApps(id, []);
+    if (general_app_ids?.length && !targets) await syncTargets(id, []);
+    if (v.assignees) {
+      const next = new Set(v.assignees);
+      const cur = new Set(own.assignee_ids);
+      added = [...next].filter((x) => !cur.has(x));
+      const removed = [...cur].filter((x) => !next.has(x));
+      if (removed.length) {
+        const { error: e } = await sb.from("task_assignees").delete().eq("task_id", id).in("user_id", removed);
+        if (e) throw e;
+      }
+      if (added.length) {
+        const { error: e } = await sb.from("task_assignees").upsert(added.map((uid) => ({ task_id: id, user_id: uid, assigned_by: u.uid })), { onConflict: "task_id,user_id", ignoreDuplicates: true });
+        if (e) throw e;
+      }
+    }
+  } catch (e) {
+    // A part of the edit that failed must not come back as saved.
+    return serverError(e);
   }
   const card = await loadCard(id);
   const actor = displayName(u.firstName, u.lastName) || u.email;

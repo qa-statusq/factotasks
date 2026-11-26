@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { serverError, memberJson } from "@/lib/api";
 import { istToday, isYmd, shiftYmd } from "@/lib/ist";
@@ -16,6 +16,8 @@ const MAX_DAYS = 400;
 export async function GET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const sp = new URL(req.url).searchParams;
   const today = istToday();
   let to = sp.get("to") || today;

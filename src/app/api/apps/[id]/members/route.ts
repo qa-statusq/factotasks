@@ -54,13 +54,16 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       const { data: theirs } = await sb.from("task_assignees").select("task_id").eq("user_id", uid);
       const assigned = [...new Set((theirs || []).map((r) => r.task_id as string))];
       if (!assigned.length) continue;
-      const [{ data: targets }, { data: stillIn }] = await Promise.all([
-        sb.from("task_targets").select("task_id, app_id").in("task_id", assigned),
+      // tasks.app_ids = every app a task is on (its targets AND a general task's apps, 036) — the
+      // same list visibility uses, so general tasks about this app are covered too.
+      const [{ data: onApps }, { data: stillIn }] = await Promise.all([
+        sb.from("tasks").select("id, app_ids").in("id", assigned),
         sb.from("app_members").select("app_id").eq("user_id", uid),
       ]);
       const mine = new Set((stillIn || []).map((m) => m.app_id as string));
-      const onThisApp = new Set((targets || []).filter((t) => t.app_id === id).map((t) => t.task_id as string));
-      const keptElsewhere = new Set((targets || []).filter((t) => mine.has(t.app_id as string)).map((t) => t.task_id as string));
+      const rows = (onApps || []) as { id: string; app_ids: string[] | null }[];
+      const onThisApp = new Set(rows.filter((t) => (t.app_ids ?? []).includes(id)).map((t) => t.id));
+      const keptElsewhere = new Set(rows.filter((t) => (t.app_ids ?? []).some((a) => mine.has(a))).map((t) => t.id));
       const drop = assigned.filter((t) => onThisApp.has(t) && !keptElsewhere.has(t));
       if (drop.length) await sb.from("task_assignees").delete().eq("user_id", uid).in("task_id", drop);
     }
