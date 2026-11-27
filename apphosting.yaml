@@ -68,14 +68,18 @@ env:
     secret: FACTOTASKS_GOOGLE_SERVICE_ACCOUNT_JSON
     availability:
       - RUNTIME
-  - variable: FACTOTASKS_GEMINI_API_KEY
-    secret: FACTOTASKS_GEMINI_API_KEY
   # Meeting transcripts + MOM mail (free Google AI Studio key, set with
   #   firebase apphosting:secrets:set FACTOTASKS_GEMINI_API_KEY --project pf-balance-vspl
   #   firebase apphosting:secrets:grantaccess FACTOTASKS_GEMINI_API_KEY --backend factotasks --project pf-balance-vspl).
   # Optional plain values: GEMINI_MODEL, GEMINI_FALLBACK_MODELS.
   - variable: GEMINI_API_KEY
     secret: FACTOTASKS_GEMINI_API_KEY
+    availability:
+      - RUNTIME
+  # Claude (Anthropic API) for the final action-items step: it reads the notes Gemini writes while listening.
+  # Optional — without it the Gemini merge is used. Optional plain value: CLAUDE_MODEL.
+  - variable: ANTHROPIC_API_KEY
+    secret: FACTOTASKS_ANTHROPIC_API_KEY
     availability:
       - RUNTIME
 

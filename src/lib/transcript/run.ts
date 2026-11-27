@@ -6,6 +6,7 @@ import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { safeText } from "@/lib/safe-text";
+import { claudeActionItems, claudeConfigured } from "@/lib/claude";
 
 /**
  * A recording's ACTION ITEMS — not a word-for-word transcript: what someone was told to do, what
@@ -99,7 +100,7 @@ export function shapeTranscript(r: Row): RecordingTranscript {
   const t = r.status === "running" ? tryInfo(r.error) : null;
   const pause = r.status === "running" ? pausedUntil(r.error) : null;
   const pieces = [...(r.pieces ?? [])].sort((a, b) => a.i - b.i);
-  const merge = r.piece_count > 1 ? 1 : 0;
+  const merge = 1; // the final list (Claude, or the Gemini merge) is always its own step
   return {
     recording_id: r.recording_id,
     status: r.status,
@@ -189,12 +190,14 @@ interface MeetingInfo {
   apps: string[];
   /** Prompt text: open task titles already on the meeting. */
   tasksText: string;
+  /** The same open task titles as a list. */
+  openTasks: string[];
 }
 const infoCache = new Map<string, { at: number; info: MeetingInfo }>();
 const fullName = (u: { first_name?: string | null; last_name?: string | null }) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
 
 async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
-  const empty: MeetingInfo = { people: [], apps: [], tasksText: "" };
+  const empty: MeetingInfo = { people: [], apps: [], tasksText: "", openTasks: [] };
   if (!meetingId) return empty;
   const hit = infoCache.get(meetingId);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.info;
@@ -224,6 +227,7 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
       info = {
         people: [...people],
         apps: ((apps.data ?? []) as { name: string }[]).map((a) => a.name).filter(Boolean),
+        openTasks: titles,
         tasksText: titles.length ? `Open tasks already on this meeting (use the same wording when a point is about one of them):\n- ${titles.join("\n- ")}` : "",
       };
     }
@@ -263,7 +267,7 @@ function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
-    "First write `gist`: 5–15 short English lines on what was said in this part — who said what about which app. Then, from it, pick out ONLY:",
+    "First write `gist`: detailed English notes of this part (10–40 lines) — who said what, about which app, every instruction, promise, deadline and decision, translated faithfully from the Gujarati / Hindi. These notes are read later to make the final list, so leave out nothing that was asked or decided. Then, from them, pick out ONLY:",
     '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
     "- new tasks or follow-ups that came up,",
     "- decisions that were taken.",
@@ -459,14 +463,12 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
           const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
           const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline, keyIndex: fileKey });
           items = cleanItems(out, info);
-          gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000);
+          gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 12_000);
         } finally {
           if (fileName) void deleteFile(fileName, fileKey);
         }
       }
       row = await savePiece(rec.id, { i: next, items, gist, v: PIECE_FORMAT });
-      // A one-piece meeting needs no merge: done at once.
-      if (row.piece_count === 1 && row.pieces.length >= 1) row = await finish(rec.id, items);
       return { row };
     }
     // Every piece is in: merge into one clean list (text only — cheap).
@@ -474,8 +476,23 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
     // Every point re-checked against this meeting's people and apps (also those found before this check existed).
     const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
     let merged = all;
-    if (all.length > 1) {
-      const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
+    const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
+    const pointLines = (list: Item[]) => list.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+    // Claude reads the listener's notes and decides the final tasks, decisions, owners and apps (it takes no
+    // audio). Any failure — no key, an outage, a decline — falls through to the Gemini merge below.
+    let byClaude = false;
+    if (claudeConfigured() && (gists || all.length)) {
+      try {
+        const out = await claudeActionItems({ notes: gists, hints: pointLines(all), people: info.people, apps: info.apps, openTasks: info.openTasks, meetingTitle: rec.meetingTitle });
+        if (out) {
+          merged = cleanItems({ items: out }, info);
+          byClaude = true;
+        }
+      } catch (e) {
+        console.error("[transcript] Claude final list failed, using the Gemini merge:", e instanceof Error ? e.message : e);
+      }
+    }
+    if (!byClaude && all.length > 1) {
       const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
       const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
         system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info)].filter(Boolean).join("\n"),
