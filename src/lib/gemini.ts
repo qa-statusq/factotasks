@@ -70,6 +70,8 @@ export interface GenerateOptions {
   temperature?: number;
   maxOutputTokens?: number;
   timeoutMs?: number;
+  /** Absolute time (ms since epoch) by which ALL attempts must be over — so a request always ends in time. */
+  deadline?: number;
 }
 
 export function fallbackModels(): string[] {
@@ -83,17 +85,21 @@ export function fallbackModels(): string[] {
  */
 export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<string> {
   const models = [geminiModel(), ...fallbackModels().filter((m) => m !== geminiModel())];
+  const deadline = opts.deadline ?? Date.now() + (opts.timeoutMs ?? 240_000);
   let last: unknown = null;
   for (const [n, model] of models.entries()) {
     // The main model gets one quick second try before a weaker one is used: "high demand" often passes in seconds.
     for (let attempt = 0; attempt < (n === 0 ? 2 : 1); attempt++) {
+      const left = deadline - Date.now();
+      // Not enough time left for a real answer: give up now (the caller retries later) rather than be cut off.
+      if (left < 15_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now — it will try again", 504);
       try {
-        return await generateWith(model, parts, opts);
+        return await generateWith(model, parts, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? 240_000, left) });
       } catch (e) {
         last = e;
-        if (!(e instanceof GeminiError) || (e.status !== 503 && e.status !== 500 && e.status !== 404)) throw e;
+        if (!(e instanceof GeminiError) || (e.status !== 503 && e.status !== 500 && e.status !== 504 && e.status !== 404)) throw e;
         if (e.status === 404) break; // that model isn't offered (any more): straight to the next one
-        if (attempt === 0 && n === 0) await new Promise((r) => setTimeout(r, 4000));
+        if (attempt === 0 && n === 0 && e.status !== 504) await new Promise((r) => setTimeout(r, 4000));
       }
     }
   }
@@ -109,16 +115,23 @@ async function generateWith(model: string, parts: GeminiPart[], opts: GenerateOp
   if (opts.schema) generationConfig.responseSchema = opts.schema;
   // 2.5-series models "think" by default, which only costs time and allowance for this work.
   if (/2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: /pro/.test(model) ? 128 : 0 };
-  const res = await fetch(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": key() },
-    body: JSON.stringify({
-      ...(opts.system ? { systemInstruction: { parts: [{ text: opts.system }] } } : {}),
-      contents: [{ role: "user", parts }],
-      generationConfig,
-    }),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 240_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key() },
+      body: JSON.stringify({
+        ...(opts.system ? { systemInstruction: { parts: [{ text: opts.system }] } } : {}),
+        contents: [{ role: "user", parts }],
+        generationConfig,
+      }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 240_000),
+    });
+  } catch (e) {
+    // Timed out or the connection dropped: Google was slow, not wrong — the caller tries again later.
+    const name = (e as { name?: string } | null)?.name;
+    throw new GeminiError(name === "TimeoutError" || name === "AbortError" ? "The AI took too long to answer — it will try again" : "Couldn't reach the AI service — it will try again", 504);
+  }
   if (!res.ok) throw await toError(res);
   const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
   if (j.promptFeedback?.blockReason) throw new GeminiError(`The AI declined this audio (${j.promptFeedback.blockReason})`, 422);

@@ -34,7 +34,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (g.res) return g.res;
   try {
     const row = await loadTranscript(id);
-    return memberJson(g.u, { transcript: row ? shapeTranscript(row) : null, enabled: geminiConfigured() });
+    // Members read finished action items only; a job in progress (or failed) is the admins' business.
+    const shown = row && (g.u.role === "admin" || row.status === "done") ? shapeTranscript(row) : null;
+    return memberJson(g.u, { transcript: shown, enabled: geminiConfigured() });
   } catch (e) {
     if (e instanceof TranscriptError) return fail(e.message, e.status);
     throw e;
@@ -54,6 +56,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const g = await guard(id);
   if (g.res) return g.res;
   const { u, rec } = g;
+  // Making action items spends the shared free AI allowance: admins only (starting, redoing and the background work).
+  if (u.role !== "admin") return NextResponse.json({ error: "Only an admin can make action items" }, { status: 403 });
   const b = await readJsonObject(req);
   const action = b.action === "restart" ? "restart" : b.action === "start" ? "start" : "next";
   if (!geminiConfigured()) return fail("Transcripts aren't set up on this server yet (no Gemini API key)", 503);

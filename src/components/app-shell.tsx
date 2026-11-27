@@ -824,8 +824,8 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   );
 }
 
-/** Recording action items keep moving from any page, for a signed-in person only (no requests on the sign-in screen). */
+/** Recording action items keep moving from any page an ADMIN has open (only admins make them; no requests otherwise). */
 function SignedInRunner() {
-  const { me } = useSession();
-  return me ? <TranscriptRunner /> : null;
+  const { me, isAdmin } = useSession();
+  return me && isAdmin ? <TranscriptRunner /> : null;
 }

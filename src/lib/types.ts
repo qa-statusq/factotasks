@@ -417,6 +417,8 @@ export interface TranscriptActionItem {
   /** "task" (something to do) or "decision"; older items have none (a task). */
   kind?: "task" | "decision";
   text: string;
+  /** The one app the point is about, when it clearly is (always one of the meeting's apps); else null. */
+  app?: string | null;
   owner: string | null;
   due: string | null;
 }
@@ -432,6 +434,8 @@ export interface RecordingTranscript {
   done: number;
   /** Points found so far (while running) or the final merged list (once done). */
   action_items: TranscriptActionItem[];
+  /** While running: a retry note ("Google was busy — trying part 2 again (try 3 of 5)"). */
+  note?: string | null;
   error: string | null;
   updated_at: string;
 }

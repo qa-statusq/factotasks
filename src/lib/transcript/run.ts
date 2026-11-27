@@ -11,14 +11,19 @@ import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
  * someone said will be done, new tasks and decisions, as short English points whatever language
  * (Gujarati / Hindi / English) was spoken.
  *
- * Made ONE unit of work per request: each unit is the next 20-minute piece of audio (a short
+ * Made ONE unit of work per request: each unit is the next 15-minute piece of audio (a short
  * English gist, then its points — the gist makes the model understand before it picks), and the
  * last unit merges the pieces into one de-duplicated list (text only; skipped for a one-piece
- * meeting). A 2-hour meeting = 6 pieces + 1 merge. The meeting's apps, people and open tasks are
+ * meeting). A 2-hour meeting = 8 pieces + 1 merge. Every request has a time budget; a slow or busy
+ * AI is retried (counted per part, MAX_TRIES), never mistaken for a failure. The meeting's apps, people and open tasks are
  * given as context, so names and products come out right. Units are driven by any open panel tab (components/transcript-runner) and,
  * with no tab open, by the 30-minute cron — nobody has to keep a page open.
  */
-export const PIECE_SEC = 1200;
+export const PIECE_SEC = 900;
+/** Tries per part before it stops with a clear message (a try = one request on that part). */
+const MAX_TRIES = 5;
+/** Each request finishes (and saves) inside this — well within the hosting's request limit. */
+const REQUEST_BUDGET_MS = 200_000;
 /** Audio up to this size goes inline with the request; larger goes through the Files API. */
 const INLINE_MAX = 14 * 1024 * 1024;
 
@@ -28,6 +33,8 @@ interface Piece {
   items?: Item[];
   /** The model's short English gist of that part (context for the merge; never shown). */
   gist?: string;
+  /** Format: 2 = owners and apps checked against the meeting. Older parts are done again. */
+  v?: number;
   /** Rows made before action-items-only carried a transcript text: they are started over. */
   text?: string;
 }
@@ -62,8 +69,20 @@ export class TranscriptError extends Error {
   }
 }
 
+const PIECE_FORMAT = 2;
+/** A part made under the current rules (older ones carried unchecked owners and app prefixes). */
+const current = (p: Piece) => Array.isArray(p.items) && (p.v ?? 1) >= PIECE_FORMAT;
+
+/** `error` while RUNNING holds the current try: "[try 2/part 1] message" (the UI shows it as a retry note). */
+const TRY_RE = /^\[try (\d+)\/part (-?\d+)\]\s*(.*)$/s;
+function tryInfo(error: string | null): { n: number; part: number; message: string } | null {
+  const m = error ? TRY_RE.exec(error) : null;
+  return m ? { n: Number(m[1]), part: Number(m[2]), message: m[3] } : null;
+}
+
 /** Points so far (while running: the pieces' points in order; once done: the merged list). */
 export function shapeTranscript(r: Row): RecordingTranscript {
+  const t = r.status === "running" ? tryInfo(r.error) : null;
   const pieces = [...(r.pieces ?? [])].sort((a, b) => a.i - b.i);
   const merge = r.piece_count > 1 ? 1 : 0;
   return {
@@ -71,9 +90,10 @@ export function shapeTranscript(r: Row): RecordingTranscript {
     status: r.status,
     piece_sec: r.piece_sec,
     total: r.piece_count + merge,
-    done: Math.min(r.piece_count, pieces.filter((p) => Array.isArray(p.items)).length) + (r.status === "done" ? merge : 0),
-    action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.flatMap((p) => (Array.isArray(p.items) ? p.items : [])),
-    error: r.error,
+    done: Math.min(r.piece_count, pieces.filter(current).length) + (r.status === "done" ? merge : 0),
+    action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? []),
+    error: r.status === "running" ? null : r.error,
+    note: t && t.n > 1 ? `${t.message || "Google was busy"} — trying ${t.part < 0 ? "the final list" : `part ${t.part + 1}`} again (try ${t.n} of ${MAX_TRIES})` : null,
     updated_at: r.updated_at,
   };
 }
@@ -139,58 +159,87 @@ async function pieceAudio(rec: TranscribableRecording, i: number, total: number,
 
 /* ---------------- prompts ---------------- */
 
-let teamCache: { at: number; names: string[] } | null = null;
-/** First + last names of the active team — helps the AI spell names and pick owners. Never e-mails. */
-async function teamNames(): Promise<string[]> {
-  if (teamCache && Date.now() - teamCache.at < 5 * 60_000) return teamCache.names;
-  const { data } = await getSupabase().from("users").select("first_name, last_name").eq("is_active", true).limit(200);
-  const names = (data ?? []).map((u) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim()).filter(Boolean);
-  teamCache = { at: Date.now(), names };
-  return names;
-}
+const NO_APPS = "00000000-0000-4000-8000-000000000002";
 
-/** The meeting's apps and open task titles (cached a few minutes): names to spell, tasks to recognise. */
-const contextCache = new Map<string, { at: number; text: string }>();
-async function meetingContext(meetingId: string | null): Promise<string> {
-  if (!meetingId) return "";
-  const hit = contextCache.get(meetingId);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.text;
-  let text = "";
+/** The meeting the recording belongs to: its people (who may own a point), its apps, its open tasks. */
+interface MeetingInfo {
+  /** Full names of the meeting's people: its series members (or a one-time meeting's people) + active admins. */
+  people: string[];
+  /** The apps this meeting covers (its scope). */
+  apps: string[];
+  /** Prompt text: open task titles already on the meeting. */
+  tasksText: string;
+}
+const infoCache = new Map<string, { at: number; info: MeetingInfo }>();
+const fullName = (u: { first_name?: string | null; last_name?: string | null }) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
+
+async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
+  const empty: MeetingInfo = { people: [], apps: [], tasksText: "" };
+  if (!meetingId) return empty;
+  const hit = infoCache.get(meetingId);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.info;
+  const sb = getSupabase();
+  let info = empty;
   try {
-    const { data } = await getSupabase().rpc("meeting_pack", { p_meeting: meetingId, p_user: null });
-    const pack = (data ?? {}) as { pending?: { title?: string; targets?: { app?: { name?: string } }[]; general_apps?: { name?: string }[] }[]; releases?: { app?: { name?: string } }[] };
-    const apps = new Set<string>();
-    for (const t of pack.pending ?? []) {
-      for (const x of t.targets ?? []) if (x.app?.name) apps.add(x.app.name);
-      for (const a of t.general_apps ?? []) if (a.name) apps.add(a.name);
+    const { data: m } = await sb.from("meetings").select("id, series_id, status, app_ids, series:meeting_series(app_ids)").eq("id", meetingId).maybeSingle();
+    if (m) {
+      const series = (Array.isArray(m.series) ? m.series[0] : m.series) as { app_ids?: string[] } | null;
+      // The scope the meeting runs with (an open series meeting follows its series), as in meeting_pack.
+      const scope = ((m.status === "finalized" || !series ? m.app_ids : series.app_ids) ?? []) as string[];
+      const [members, admins, apps, pack] = await Promise.all([
+        m.series_id
+          ? sb.from("meeting_series_members").select("user:users(first_name, last_name, is_active)").eq("series_id", m.series_id as string)
+          : sb.from("meeting_members").select("user:users(first_name, last_name, is_active)").eq("meeting_id", meetingId),
+        sb.from("users").select("first_name, last_name").eq("role", "admin").eq("is_active", true),
+        scope.includes(NO_APPS) ? Promise.resolve({ data: [] as { name: string }[] }) : scope.length ? sb.from("apps").select("name").in("id", scope) : sb.from("apps").select("name").neq("status", "archived"),
+        sb.rpc("meeting_pack", { p_meeting: meetingId, p_user: null }),
+      ]);
+      const people = new Set<string>();
+      for (const r of (members.data ?? []) as { user: unknown }[]) {
+        const u = (Array.isArray(r.user) ? r.user[0] : r.user) as { first_name?: string; last_name?: string; is_active?: boolean } | null;
+        if (u && u.is_active !== false && fullName(u)) people.add(fullName(u));
+      }
+      for (const u of admins.data ?? []) if (fullName(u)) people.add(fullName(u));
+      const titles = (((pack.data ?? {}) as { pending?: { title?: string }[] }).pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 80);
+      info = {
+        people: [...people],
+        apps: ((apps.data ?? []) as { name: string }[]).map((a) => a.name).filter(Boolean),
+        tasksText: titles.length ? `Open tasks already on this meeting (use the same wording when a point is about one of them):\n- ${titles.join("\n- ")}` : "",
+      };
     }
-    for (const r of pack.releases ?? []) if (r.app?.name) apps.add(r.app.name);
-    const titles = (pack.pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 80);
-    text = [apps.size ? `Apps discussed in this meeting: ${[...apps].join(", ")}.` : "", titles.length ? `Open tasks already on this meeting (use the same names when a point is about one of them):\n- ${titles.join("\n- ")}` : ""].filter(Boolean).join("\n");
   } catch {
-    text = "";
+    info = empty;
   }
-  if (contextCache.size > 100) contextCache.clear();
-  contextCache.set(meetingId, { at: Date.now(), text });
-  return text;
+  if (infoCache.size > 100) infoCache.clear();
+  infoCache.set(meetingId, { at: Date.now(), info });
+  return info;
 }
 
 const LANGUAGE = [
   "The meeting is MOSTLY GUJARATI (with many English technical words: app, release, store, ads, update, feature, design…), sometimes Hindi, sometimes English. Listen carefully and understand the Gujarati.",
   "Gujarati phrases that mark a task or a promise: \"karvanu chhe\", \"kari dejo\", \"kari nakhjo\", \"joi lejo\", \"check kari lejo\", \"mokli dejo\", \"banavi dejo\", \"update kari dejo\", \"add kari dejo\", \"thai jashe\", \"kari daish\" / \"kari dais\" (I will do it), \"tame joi lo\", \"aavta week sudhi\", \"kale sudhi\", \"Monday sudhi\" (deadline). Hindi: \"karna hai\", \"kar dena\", \"kar lena\", \"ho jayega\", \"kar dunga\", \"dekh lena\".",
-  "Names are often said with \"bhai\" or \"sir\" (\"Kishanbhai\", \"Bhavik sir\"): map them to the team member's name in the list.",
+  "Names are often said with \"bhai\", \"ben\" or \"sir\" (\"Kishanbhai\", \"Bhavik sir\").",
 ];
 
 const RULES = [
   "Write each point in clear, simple English, whatever language was spoken (Gujarati, Hindi, English or mixed). Translate the MEANING, not word by word.",
-  'One point = one thing to do or one decision. Short and specific: start a task with a verb ("Add store listing translations for Indian languages"); state a decision plainly ("Rotational shift will not be added to InOut for now").',
-  'Keep exact names, app names, versions, numbers, prices and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations.',
-  'owner: who must do it, when it is said (use the team member\'s name as spelled in the list), else null. due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
+  'One point = one thing to do or one decision. Short and specific: start a task with a verb ("Add store listing translations for Indian languages"); state a decision plainly ("Rotational shift will not be added for now").',
+  'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name or a person\'s name.',
+  "owner: ONLY when the meeting clearly says who will do it — the person is named or directly addressed for that task — AND that person is in the meeting's people list below; write the name exactly as in the list. If it isn't clear, or the person isn't in the list, null. Never guess an owner.",
+  "app: ONLY when the point is clearly about one specific app that was named for it, and that app is in the meeting's app list below; write it exactly as in the list. A point about several apps, the team, marketing in general, or anything unclear: null. Never put an app on every point.",
+  'due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
-  'When the point is about one app, start with the app name and a colon ("BytX: Add a paid plan in the second release"). Never invent an owner, an app or a date that was not said.',
 ];
 
-function pieceSystem(names: string[], context: string): string {
+function contextLines(info: MeetingInfo): string[] {
+  return [
+    info.people.length ? `The meeting's people (the ONLY possible owners): ${info.people.join(", ")}.` : "No people list: owner is always null.",
+    info.apps.length ? `The meeting's apps (the ONLY possible apps): ${info.apps.join(", ")}.` : "No app list: app is always null.",
+    info.tasksText,
+  ].filter(Boolean);
+}
+
+function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
@@ -201,74 +250,90 @@ function pieceSystem(names: string[], context: string): string {
     "Ignore everything else: status updates with nothing to do, explanations, small talk, repetition.",
     ...RULES,
     "If nothing in this part qualifies, return an empty list of items.",
-    names.length ? `Team members: ${names.join(", ")}.` : "",
-    context,
+    ...contextLines(info),
   ]
     .filter(Boolean)
     .join("\n");
 }
 
+const ITEM_PROPS = {
+  kind: { type: "STRING", enum: ["task", "decision"] },
+  text: { type: "STRING" },
+  app: { type: "STRING", nullable: true },
+  owner: { type: "STRING", nullable: true },
+  due: { type: "STRING", nullable: true },
+};
+
 /** Per piece: the gist first (understanding), then the points. */
 const PIECE_SCHEMA = {
   type: "OBJECT",
-  properties: {
-    gist: { type: "STRING" },
-    items: {
-      type: "ARRAY",
-      items: {
-        type: "OBJECT",
-        properties: {
-          kind: { type: "STRING", enum: ["task", "decision"] },
-          text: { type: "STRING" },
-          owner: { type: "STRING", nullable: true },
-          due: { type: "STRING", nullable: true },
-        },
-        required: ["kind", "text"],
-      },
-    },
-  },
+  properties: { gist: { type: "STRING" }, items: { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } } },
   required: ["gist", "items"],
   propertyOrdering: ["gist", "items"],
 };
 
 const ITEMS_SCHEMA = {
   type: "OBJECT",
-  properties: {
-    items: {
-      type: "ARRAY",
-      items: {
-        type: "OBJECT",
-        properties: {
-          kind: { type: "STRING", enum: ["task", "decision"] },
-          text: { type: "STRING" },
-          owner: { type: "STRING", nullable: true },
-          due: { type: "STRING", nullable: true },
-        },
-        required: ["kind", "text"],
-      },
-    },
-  },
+  properties: { items: { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } } },
   required: ["items"],
 };
 
-const EMPTY = /^(null|none|unknown|n\/a|-)$/i;
-function cleanItems(raw: unknown): Item[] {
+const EMPTY = /^(null|none|unknown|n\/a|-|team|everyone|all)$/i;
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\s]/gu, " ")
+    .replace(/\b(bhai|ben|sir|madam|mam|ji)\b/g, " ")
+    .replace(/(bhai|ben)$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** A name the AI gave → one of the meeting's people, or null (never a person outside the meeting). */
+function matchPerson(raw: string, people: string[]): string | null {
+  const n = norm(raw);
+  if (!n) return null;
+  const exact = people.find((p) => norm(p) === n);
+  if (exact) return exact;
+  // "Kishan" / "Kishanbhai" → the only person whose first name is Kishan.
+  const first = n.split(" ")[0];
+  const byFirst = people.filter((p) => norm(p).split(" ")[0] === first);
+  if (byFirst.length === 1 && (n === first || norm(byFirst[0]).startsWith(n))) return byFirst[0];
+  return null;
+}
+function matchApp(raw: string, apps: string[]): string | null {
+  const n = raw.trim().toLowerCase();
+  return apps.find((a) => a.toLowerCase() === n) ?? null;
+}
+
+function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
   const list = Array.isArray((raw as { items?: unknown } | null)?.items) ? ((raw as { items: unknown[] }).items as Record<string, unknown>[]) : [];
   const seen = new Set<string>();
   const out: Item[] = [];
   for (const a of list) {
-    const text = String(a?.text ?? "")
+    let text = String(a?.text ?? "")
       .replace(/\s+/g, " ")
       .trim()
-      .replace(/^[-•*\d.)\s]+/, "")
-      .slice(0, 300);
+      .replace(/^[-•*\d.)\s]+/, "");
+    // An app or a person written in front of the point ("factoTime: …") comes off the text.
+    let app = a?.app ? matchApp(String(a.app), info.apps) : null;
+    const prefix = /^([^:]{2,40}):\s+(.+)$/.exec(text);
+    if (prefix) {
+      const asApp = matchApp(prefix[1], info.apps);
+      if (asApp || matchPerson(prefix[1], info.people)) {
+        text = prefix[2];
+        app = app ?? asApp;
+      }
+    }
+    text = text.slice(0, 300);
     if (!text) continue;
     const key = text.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    const owner = a?.owner ? String(a.owner).trim().slice(0, 80) : null;
-    const due = a?.due ? String(a.due).trim().slice(0, 40) : null;
-    out.push({ kind: a?.kind === "decision" ? "decision" : "task", text, owner: owner && !EMPTY.test(owner) ? owner : null, due: due && !EMPTY.test(due) ? due : null });
+    const ownerRaw = a?.owner ? String(a.owner).trim() : "";
+    const owner = ownerRaw && !EMPTY.test(ownerRaw) ? matchPerson(ownerRaw, info.people) : null;
+    const dueRaw = a?.due ? String(a.due).trim().slice(0, 40) : "";
+    out.push({ kind: a?.kind === "decision" ? "decision" : "task", text, app, owner, due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null });
   }
   return out.slice(0, 150);
 }
@@ -286,7 +351,7 @@ async function savePiece(id: string, piece: Piece): Promise<Row> {
     const cur = await loadTranscript(id);
     if (!cur) throw new TranscriptError("It was removed", 409);
     if (cur.pieces.some((p) => p.i === piece.i)) return cur;
-    const { data } = await sb.from("recording_transcripts").update({ pieces: [...cur.pieces, piece], error: null }).eq("recording_id", id).eq("updated_at", cur.updated_at).select(COLS).maybeSingle();
+    const { data } = await sb.from("recording_transcripts").update({ pieces: [...cur.pieces, piece], error: null }) // a saved part ends its try count.eq("recording_id", id).eq("updated_at", cur.updated_at).select(COLS).maybeSingle();
     if (data) return data as Row;
   }
   throw new TranscriptError("Couldn't save — try again", 409);
@@ -310,9 +375,11 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   if (row.status !== "running") return { row };
   if (working.has(rec.id)) return { row, busy: true };
   working.add(rec.id);
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
+  let unit = -2; // the part being worked on (-1 = the merge), for the try count
   try {
     // Pieces from before action-items-only carried a transcript text: start those over.
-    if (row.pieces.some((p) => !Array.isArray(p.items))) {
+    if (row.pieces.some((p) => !current(p))) {
       const { data } = await sb.from("recording_transcripts").update({ pieces: [] }).eq("recording_id", rec.id).select(COLS).single();
       if (data) row = data as Row;
     }
@@ -323,7 +390,18 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
         next = i;
         break;
       }
-    const [names, context] = await Promise.all([teamNames(), meetingContext(rec.meetingId)]);
+    // Count this try BEFORE working (it also moves updated_at): a request the hosting cuts off still counts,
+    // so a part that never gets through stops after MAX_TRIES instead of restarting forever.
+    unit = next;
+    const prev = tryInfo(row.error);
+    const n = prev && prev.part === unit ? prev.n + 1 : 1;
+    if (n > MAX_TRIES) {
+      const what = unit < 0 ? "The final list" : `Part ${unit + 1}`;
+      await sb.from("recording_transcripts").update({ status: "failed", error: `${what} couldn't be done after ${MAX_TRIES} tries — Google's AI kept failing. Try again later.` }).eq("recording_id", rec.id);
+      throw new TranscriptError(`${what} couldn't be done after ${MAX_TRIES} tries — try again later`, 503);
+    }
+    await sb.from("recording_transcripts").update({ error: `[try ${n}/part ${unit}] ${prev && prev.part === unit ? prev.message : ""}`.trim() }).eq("recording_id", rec.id);
+    const info = await meetingInfo(rec.meetingId);
     if (next >= 0) {
       const audio = await pieceAudio(rec, next, row.piece_count, row.piece_sec);
       let items: Item[] = [];
@@ -339,39 +417,48 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
             part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
           }
           const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
-          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(names, context), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 240_000 });
-          items = cleanItems(out);
+          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline });
+          items = cleanItems(out, info);
           gist = String((out as { gist?: unknown } | null)?.gist ?? "").trim().slice(0, 4000);
         } finally {
           if (fileName) void deleteFile(fileName);
         }
       }
-      row = await savePiece(rec.id, { i: next, items, gist });
+      row = await savePiece(rec.id, { i: next, items, gist, v: PIECE_FORMAT });
       // A one-piece meeting needs no merge: done at once.
       if (row.piece_count === 1 && row.pieces.length >= 1) row = await finish(rec.id, items);
       return { row };
     }
     // Every piece is in: merge into one clean list (text only — cheap).
     const ordered = [...row.pieces].sort((a, b) => a.i - b.i);
-    const all = ordered.flatMap((p) => p.items ?? []);
+    // Every point re-checked against this meeting's people and apps (also those found before this check existed).
+    const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
     let merged = all;
     if (all.length > 1) {
       const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
-      const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+      const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
       const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
-        system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, names.length ? `Team members: ${names.join(", ")}.` : "", context].filter(Boolean).join("\n"),
+        system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info)].filter(Boolean).join("\n"),
         schema: ITEMS_SCHEMA,
         temperature: 0.1,
         maxOutputTokens: 8192,
         timeoutMs: 120_000,
+        deadline,
       });
-      const cleaned = cleanItems(out);
+      const cleaned = cleanItems(out, info);
       if (cleaned.length) merged = cleaned;
     }
     return { row: await finish(rec.id, merged) };
   } catch (e) {
-    if (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) throw e; // passing: retried later, it stays running
-    if (e instanceof DriveError) throw e; // storage hiccup: passing too
+    // Passing problems (Google busy / slow / over the minute's allowance, a storage hiccup, a dropped
+    // connection): the job stays running, the try is noted for the UI, and it is retried later.
+    const transient = (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) || e instanceof DriveError || (!(e instanceof TranscriptError) && !(e instanceof GeminiError) && isNetworkError(e));
+    if (transient) {
+      const prev = tryInfo((await loadTranscript(rec.id).catch(() => null))?.error ?? null);
+      if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
+      throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError("A connection dropped — it will try again", 504);
+    }
+    if (e instanceof TranscriptError && e.status === 503) throw e; // already marked failed above (too many tries)
     const message = e instanceof TranscriptError || e instanceof GeminiError ? e.message : "Something went wrong while finding the action items";
     if (!(e instanceof TranscriptError || e instanceof GeminiError)) console.error("[transcript] step failed:", e);
     await sb.from("recording_transcripts").update({ status: "failed", error: message.slice(0, 500) }).eq("recording_id", rec.id);
@@ -379,6 +466,13 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   } finally {
     working.delete(rec.id);
   }
+}
+
+/** A timeout or dropped connection anywhere (Drive, the AI upload): passing, never a failure. */
+function isNetworkError(e: unknown): boolean {
+  const name = (e as { name?: string } | null)?.name ?? "";
+  const msg = String((e as { message?: string } | null)?.message ?? "");
+  return name === "TimeoutError" || name === "AbortError" || /fetch failed|ECONNRESET|ETIMEDOUT|socket|network|terminated/i.test(msg);
 }
 
 /** A recording in the shape step() needs (null when it can't be worked on). */

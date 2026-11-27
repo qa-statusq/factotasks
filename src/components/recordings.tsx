@@ -116,8 +116,10 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
             </>
           )}
         </div>
-        {ready && (
+        {ready && (canManage || r.transcript_status === "done") && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {/* Members see Action items only once they exist; making them (the free AI allowance) is the admins'. */}
+            {(canManage || r.transcript_status === "done") && (
             <Button
               variant={r.transcript_status === "done" ? "success" : r.transcript_status === "running" ? "warning" : r.transcript_status === "failed" ? "failed" : "secondary"}
               size="sm"
@@ -128,6 +130,7 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
               {r.transcript_status === "done" ? <IconCheck size={13} /> : r.transcript_status === "running" ? <Spinner className="h-3 w-3" /> : <IconFile size={13} />}
               {r.transcript_status === "running" ? "Finding action items…" : "Action items"}
             </Button>
+            )}
             {canManage && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} className="h-7 px-2 text-[12px] [&_span]:inline" />}
             {canManage && (
               <>
@@ -361,7 +364,7 @@ export function MeetingRecordingsCard({ meetingId }: { meetingId: string }) {
 type TranscriptResponse = { transcript: RecordingTranscript | null; enabled: boolean };
 type Point = RecordingTranscript["action_items"][number];
 
-const pointLine = (a: Point) => `${a.text}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (by ${a.due})` : ""}`;
+const pointLine = (a: Point) => `${a.app ? `[${a.app}] ` : ""}${a.text}${a.owner ? ` — ${a.owner}` : ""}${a.due ? ` (by ${a.due})` : ""}`;
 
 /**
  * The meeting's action items and decisions, heard in the recording by the free AI — short English
@@ -440,9 +443,13 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
             The AI listens to the recording and lists only <b className="text-ink">what has to be done</b> — instructions, &ldquo;this will be done&rdquo;, new tasks — and the <b className="text-ink">decisions</b>, as short English points, whether the meeting was in English, Hindi or Gujarati.
           </p>
           <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. About a minute for every half hour of meeting.</p>
-          <Button onClick={() => start("start")} disabled={busy}>
-            {busy ? <Spinner /> : <IconCheck size={14} />} Find action items
-          </Button>
+          {isAdmin ? (
+            <Button onClick={() => start("start")} disabled={busy}>
+              {busy ? <Spinner /> : <IconCheck size={14} />} Find action items
+            </Button>
+          ) : (
+            <p className="text-[12px] text-ink-subtle">An admin makes these; they show here once ready.</p>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -456,17 +463,20 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/70">
                 <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${Math.max(4, pct)}%` }} />
               </div>
+              {t.note && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-[11.5px] text-amber-800">{t.note}</p>}
               <p className="mt-2 text-[11.5px] text-ink-subtle">
-                Keeps going in the background — you can close this. Last progress <When iso={t.updated_at} />. If it stays still for long, Google&apos;s free allowance is pausing it; it continues on its own.
+                Keeps going in the background — you can close this. Last progress <When iso={t.updated_at} />.
               </p>
             </div>
           )}
           {t.status === "failed" && (
             <div className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-3 text-[12.5px] text-red-800">
               <span>{t.error || "It stopped with a problem."}</span>
-              <Button size="sm" variant="secondary" onClick={() => start("restart")} disabled={busy}>
-                <IconRefresh size={13} /> Try again
-              </Button>
+              {isAdmin && (
+                <Button size="sm" variant="secondary" onClick={() => start("restart")} disabled={busy}>
+                  <IconRefresh size={13} /> Try again
+                </Button>
+              )}
             </div>
           )}
 
@@ -497,8 +507,9 @@ function PointList({ title, items, onCopy }: { title: string; items: Point[]; on
             <span className="mt-px w-5 shrink-0 text-right tabular-nums text-ink-subtle">{i + 1}.</span>
             <span className="min-w-0 flex-1">
               <span className="text-ink">{a.text}</span>
-              {(a.owner || a.due) && (
+              {(a.app || a.owner || a.due) && (
                 <span className="mt-0.5 flex flex-wrap gap-1.5">
+                  {a.app && <span className="rounded bg-sky-50 px-1.5 py-px text-[11px] font-medium text-sky-800">{a.app}</span>}
                   {a.owner && <span className="rounded bg-canvas px-1.5 py-px text-[11px] text-ink-muted">{a.owner}</span>}
                   {a.due && <span className="rounded bg-amber-50 px-1.5 py-px text-[11px] text-amber-800">by {a.due}</span>}
                 </span>
