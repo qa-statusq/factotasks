@@ -6,6 +6,7 @@ import { loadRecording, type RecordingRow } from "@/lib/recordings";
 import { canAccessRecording } from "@/lib/series-access";
 import { DriveError } from "@/lib/google-drive";
 import { GeminiError, geminiConfigured } from "@/lib/gemini";
+import { getSupabase } from "@/lib/supabase";
 import { loadTranscript, shapeTranscript, startTranscript, step, TranscriptError, type TranscribableRecording } from "@/lib/transcript/run";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +60,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // Making action items spends the shared free AI allowance: admins only (starting, redoing and the background work).
   if (u.role !== "admin") return NextResponse.json({ error: "Only an admin can make action items" }, { status: 403 });
   const b = await readJsonObject(req);
-  const action = b.action === "restart" ? "restart" : b.action === "start" ? "start" : "next";
+  const action = b.action === "restart" ? "restart" : b.action === "start" ? "start" : b.action === "cancel" ? "cancel" : "next";
+  // Cancel: the job and whatever it found so far go; the recording is back to "no action items".
+  // A unit still in flight finds its row gone and stops without saving.
+  if (action === "cancel") {
+    const { error } = await getSupabase().from("recording_transcripts").delete().eq("recording_id", id);
+    if (error) return fail("Couldn't cancel — try again", 500);
+    return memberJson(u, { transcript: null });
+  }
   if (!geminiConfigured()) return fail("Transcripts aren't set up on this server yet (no Gemini API key)", 503);
   const t = transcribable(rec);
   if (!t) return fail(rec.status === "ready" ? "This recording has no length saved, so it can't be transcribed" : "The recording is still being saved", 409);

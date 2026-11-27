@@ -46,7 +46,8 @@ export function TranscriptRunner() {
           mutate(`/api/recordings/${id}/transcript`);
           if (res.status === 429 || res.status === 503 || j.busy) {
             // A daily limit waits for tomorrow (the cron picks it up); a short pause is waited out here.
-            const wait = j.daily ? 6 * 3600_000 : Math.min(120, Math.max(5, j.retry_after_sec ?? 30)) * 1000;
+            // A daily pause waits until the allowance resets (the server says how long); a short one is waited out here.
+            const wait = j.daily ? Math.min(24 * 3600, Math.max(300, j.retry_after_sec ?? 6 * 3600)) * 1000 : Math.min(120, Math.max(5, j.retry_after_sec ?? 30)) * 1000;
             notBefore.set(id, Date.now() + wait);
             if (!j.daily && wait <= 60_000) {
               await sleep(wait);

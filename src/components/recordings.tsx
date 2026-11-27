@@ -390,6 +390,18 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
     return () => window.clearInterval(id);
   }, [running, refresh]);
 
+  async function cancel() {
+    if (!(await confirm({ title: "Cancel finding action items?", message: "It stops now and what was found so far is removed. You can start again any time.", confirmLabel: "Cancel it", tone: "danger" }))) return;
+    setBusy(true);
+    const res = await postJson<{ error?: string }>(key, { action: "cancel" });
+    setBusy(false);
+    if (!res.ok) return toast(res.data?.error || "Couldn't cancel", "error");
+    mutate(key, { transcript: null, enabled: true });
+    mutatePrefix("/api/recordings");
+    mutate(`/api/meetings/${r.meeting_id}/recordings`);
+    toast("Cancelled");
+  }
+
   async function start(action: "start" | "restart") {
     if (action === "restart" && !(await confirm({ title: "Find the action items again?", message: "The current list is replaced by a new one from the recording.", confirmLabel: "Find again" }))) return;
     setBusy(true);
@@ -459,6 +471,11 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
                 <Spinner />
                 <span className="font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : `Listening to part ${Math.min(t.done + 1, t.total - (t.total > 1 ? 1 : 0))} of ${t.total - (t.total > 1 ? 1 : 0)}…`}</span>
                 <span className="ml-auto text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
+                {isAdmin && (
+                  <Button variant="secondary" size="sm" onClick={cancel} disabled={busy} className="ml-1 h-7 px-2.5 text-[12px]">
+                    Cancel
+                  </Button>
+                )}
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/70">
                 <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${Math.max(4, pct)}%` }} />

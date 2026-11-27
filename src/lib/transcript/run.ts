@@ -1,7 +1,7 @@
 import { getSupabase } from "@/lib/supabase";
 import { streamFile, DriveError } from "@/lib/google-drive";
 import { readSeekIndex, buildSeekIndex } from "@/lib/recording-index";
-import { generateJson, uploadFile, deleteFile, geminiModel, GeminiError, type GeminiPart } from "@/lib/gemini";
+import { generateJson, uploadFile, deleteFile, geminiModel, nextQuotaReset, GeminiError, type GeminiPart } from "@/lib/gemini";
 import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
@@ -79,10 +79,19 @@ function tryInfo(error: string | null): { n: number; part: number; message: stri
   const m = error ? TRY_RE.exec(error) : null;
   return m ? { n: Number(m[1]), part: Number(m[2]), message: m[3] } : null;
 }
+/** `error` while paused for the day: "[paused until 2026-11-28T08:05:00.000Z] message" — not a try, nothing is sent until then. */
+const PAUSE_RE = /^\[paused until ([^\]]+)\]/;
+function pausedUntil(error: string | null): number | null {
+  const m = error ? PAUSE_RE.exec(error) : null;
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+const istClock = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" });
 
 /** Points so far (while running: the pieces' points in order; once done: the merged list). */
 export function shapeTranscript(r: Row): RecordingTranscript {
   const t = r.status === "running" ? tryInfo(r.error) : null;
+  const pause = r.status === "running" ? pausedUntil(r.error) : null;
   const pieces = [...(r.pieces ?? [])].sort((a, b) => a.i - b.i);
   const merge = r.piece_count > 1 ? 1 : 0;
   return {
@@ -93,7 +102,12 @@ export function shapeTranscript(r: Row): RecordingTranscript {
     done: Math.min(r.piece_count, pieces.filter(current).length) + (r.status === "done" ? merge : 0),
     action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? []),
     error: r.status === "running" ? null : r.error,
-    note: t && t.n > 1 ? `${t.message || "Google was busy"} — trying ${t.part < 0 ? "the final list" : `part ${t.part + 1}`} again (try ${t.n} of ${MAX_TRIES})` : null,
+    note:
+      pause && pause > Date.now()
+        ? `Google's free AI allowance for today is used up — it continues by itself after ${istClock(pause)} (India time). Nothing is lost.`
+        : t && t.message
+          ? `${t.message} — ${t.n > 1 ? `trying ${t.part < 0 ? "the final list" : `part ${t.part + 1}`} again (try ${t.n} of ${MAX_TRIES})` : "it will try again"}`
+          : null,
     updated_at: r.updated_at,
   };
 }
@@ -390,6 +404,9 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
         next = i;
         break;
       }
+    // Paused for the day (the free allowance is used up): nothing is sent until it resets, and no try is counted.
+    const pause = pausedUntil(row.error);
+    if (pause && pause > Date.now()) throw new GeminiError("Today's free AI allowance is used up", 429, Math.ceil((pause - Date.now()) / 1000), true);
     // Count this try BEFORE working (it also moves updated_at): a request the hosting cuts off still counts,
     // so a part that never gets through stops after MAX_TRIES instead of restarting forever.
     unit = next;
@@ -408,20 +425,22 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
       let gist = "";
       if (audio) {
         let fileName: string | null = null;
+        let fileKey: number | undefined;
         try {
           let part: GeminiPart;
           if (audio.length <= INLINE_MAX) part = { inline_data: { mime_type: "audio/ogg", data: Buffer.from(audio).toString("base64") } };
           else {
             const up = await uploadFile(audio, "audio/ogg", `${rec.name} part ${next + 1}`);
             fileName = up.name;
+            fileKey = up.keyIndex; // the file lives in that key's project: ask with the same key
             part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
           }
           const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
-          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline });
+          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline, keyIndex: fileKey });
           items = cleanItems(out, info);
           gist = String((out as { gist?: unknown } | null)?.gist ?? "").trim().slice(0, 4000);
         } finally {
-          if (fileName) void deleteFile(fileName);
+          if (fileName) void deleteFile(fileName, fileKey);
         }
       }
       row = await savePiece(rec.id, { i: next, items, gist, v: PIECE_FORMAT });
@@ -454,6 +473,12 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
     // connection): the job stays running, the try is noted for the UI, and it is retried later.
     const transient = (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) || e instanceof DriveError || (!(e instanceof TranscriptError) && !(e instanceof GeminiError) && isNetworkError(e));
     if (transient) {
+      // The day's allowance is gone on every model: pause until it resets — a wait, not a failed try.
+      if (e instanceof GeminiError && e.status === 429 && e.daily) {
+        const cur = (await loadTranscript(rec.id).catch(() => null))?.error ?? null;
+        if (!pausedUntil(cur) || (pausedUntil(cur) ?? 0) <= Date.now()) await sb.from("recording_transcripts").update({ error: `[paused until ${nextQuotaReset().toISOString()}] ${e.message}` }).eq("recording_id", rec.id).eq("status", "running");
+        throw e;
+      }
       const prev = tryInfo((await loadTranscript(rec.id).catch(() => null))?.error ?? null);
       if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
       throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError("A connection dropped — it will try again", 504);

@@ -63,7 +63,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 
 ## Environment variables (names only)
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
-- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key: transcripts + MOM; optional `GEMINI_MODEL`)
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
