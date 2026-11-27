@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getSupabase } from "./supabase";
 import { generateJson, geminiConfigured, GeminiError } from "./gemini";
 import { istDayKey } from "./ist";
+import { safeText } from "./safe-text";
 import type { TaskCard } from "./types";
 
 /**
@@ -182,7 +183,7 @@ async function wordLines(tasks: TaskCard[]): Promise<Map<string, string>> {
     });
     for (const l of r.lines ?? []) {
       const t = batch[l.i - 1];
-      const text = (l.t ?? "").replace(/\s+/g, " ").trim();
+      const text = safeText(l.t ?? "").replace(/\s+/g, " ").trim();
       if (t && text) out.set(t.id, text.slice(0, 400));
     }
   }
@@ -337,7 +338,7 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
   if (!raw || typeof raw !== "object") return null;
   const d = raw as Partial<MomDraft>;
   if (!Array.isArray(d.groups)) return null;
-  const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const str = (v: unknown, max: number) => (typeof v === "string" ? safeText(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
   const keys = new Set<string>(ORDER);
   const groups: MomGroup[] = d.groups
     .slice(0, 60)

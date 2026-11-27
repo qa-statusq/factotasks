@@ -5,6 +5,7 @@ import { generateJson, uploadFile, deleteFile, geminiModel, nextQuotaReset, Gemi
 import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
+import { safeText } from "@/lib/safe-text";
 
 /**
  * A recording's ACTION ITEMS — not a word-for-word transcript: what someone was told to do, what
@@ -68,6 +69,11 @@ export class TranscriptError extends Error {
     super(message);
   }
 }
+
+/** A database write that didn't go through: passing (retried as a try), never the end of the job. */
+class SaveError extends Error {}
+
+const safeItem = (a: Item): Item => ({ ...a, text: safeText(a.text), owner: a.owner ? safeText(a.owner) : null, due: a.due ? safeText(a.due) : null, app: a.app ? safeText(a.app) : null });
 
 const PIECE_FORMAT = 2;
 /** A part made under the current rules (older ones carried unchecked owners and app prefixes). */
@@ -325,7 +331,7 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
   const seen = new Set<string>();
   const out: Item[] = [];
   for (const a of list) {
-    let text = String(a?.text ?? "")
+    let text = safeText(String(a?.text ?? ""))
       .replace(/\s+/g, " ")
       .trim()
       .replace(/^[-•*\d.)\s]+/, "");
@@ -361,19 +367,34 @@ export type StepResult = { row: Row; busy?: boolean };
 /** Save a finished piece (optimistic on updated_at, so two runners never lose each other's work). */
 async function savePiece(id: string, piece: Piece): Promise<Row> {
   const sb = getSupabase();
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let current = { ...piece, items: (piece.items ?? []).map(safeItem), gist: piece.gist ? safeText(piece.gist) : undefined };
+  for (let attempt = 0; attempt < 4; attempt++) {
     const cur = await loadTranscript(id);
     if (!cur) throw new TranscriptError("It was removed", 409);
-    if (cur.pieces.some((p) => p.i === piece.i)) return cur;
-    const { data } = await sb.from("recording_transcripts").update({ pieces: [...cur.pieces, piece], error: null }) // a saved part ends its try count.eq("recording_id", id).eq("updated_at", cur.updated_at).select(COLS).maybeSingle();
+    if (cur.pieces.some((p) => p.i === current.i)) return cur;
+    // Only if nobody changed the row since it was read (two runners never lose each other's part).
+    // A saved part also ends its try count (error: null).
+    const { data, error } = await sb
+      .from("recording_transcripts")
+      .update({ pieces: [...cur.pieces, current], error: null })
+      .eq("recording_id", id)
+      .eq("updated_at", cur.updated_at)
+      .select(COLS)
+      .maybeSingle();
     if (data) return data as Row;
+    if (error) {
+      console.error("[transcript] saving a part failed:", error.message);
+      // The gist is only context for the merge: never let it stop the points from being saved.
+      if (current.gist) current = { ...current, gist: undefined };
+    }
   }
-  throw new TranscriptError("Couldn't save — try again", 409);
+  throw new SaveError("Couldn't save this part — it will try again");
 }
 
 async function finish(id: string, items: Item[]): Promise<Row> {
-  const { data, error } = await getSupabase().from("recording_transcripts").update({ status: "done", summary: null, action_items: items, error: null }).eq("recording_id", id).select(COLS).single();
-  if (error || !data) throw new TranscriptError("Couldn't save — try again", 500);
+  const { data, error } = await getSupabase().from("recording_transcripts").update({ status: "done", summary: null, action_items: items.map(safeItem), error: null }).eq("recording_id", id).select(COLS).maybeSingle();
+  if (error) console.error("[transcript] saving the list failed:", error.message);
+  if (error || !data) throw new SaveError("Couldn't save the list — it will try again");
   return data as Row;
 }
 
@@ -438,7 +459,7 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
           const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
           const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline, keyIndex: fileKey });
           items = cleanItems(out, info);
-          gist = String((out as { gist?: unknown } | null)?.gist ?? "").trim().slice(0, 4000);
+          gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000);
         } finally {
           if (fileName) void deleteFile(fileName, fileKey);
         }
@@ -471,7 +492,7 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   } catch (e) {
     // Passing problems (Google busy / slow / over the minute's allowance, a storage hiccup, a dropped
     // connection): the job stays running, the try is noted for the UI, and it is retried later.
-    const transient = (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) || e instanceof DriveError || (!(e instanceof TranscriptError) && !(e instanceof GeminiError) && isNetworkError(e));
+    const transient = (e instanceof GeminiError && (e.status === 429 || e.status >= 500)) || e instanceof DriveError || e instanceof SaveError || (!(e instanceof TranscriptError) && !(e instanceof GeminiError) && isNetworkError(e));
     if (transient) {
       // The day's allowance is gone on every model: pause until it resets — a wait, not a failed try.
       if (e instanceof GeminiError && e.status === 429 && e.daily) {
@@ -480,8 +501,8 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
         throw e;
       }
       const prev = tryInfo((await loadTranscript(rec.id).catch(() => null))?.error ?? null);
-      if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
-      throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError("A connection dropped — it will try again", 504);
+      if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError || e instanceof SaveError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
+      throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError(e instanceof SaveError ? e.message : "A connection dropped — it will try again", 503);
     }
     if (e instanceof TranscriptError && e.status === 503) throw e; // already marked failed above (too many tries)
     const message = e instanceof TranscriptError || e instanceof GeminiError ? e.message : "Something went wrong while finding the action items";
