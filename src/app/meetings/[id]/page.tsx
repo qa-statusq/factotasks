@@ -16,6 +16,7 @@ import { DueChip, PILL_WIDTH } from "@/components/task-list";
 import { NoteComposer, NoteList } from "@/components/meeting-notes";
 import { MeetingRecordingsCard, PlayerSheet } from "@/components/recordings";
 import { MeetingFilesCard } from "@/components/task-attachments";
+import { StickyAside } from "@/components/ui/sticky-aside";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
 import { AddTaskSheet } from "@/components/add-task-sheet";
 import { MeetingFollowUp } from "@/components/meeting-given";
@@ -187,7 +188,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             </Button>
           )}
           {hasPoints && (
-            <button type="button" onClick={() => document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" })} className={buttonClass("secondary", "sm", "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100")} title="This meeting's recording has its action items — open them from Recordings">
+            <button type="button" onClick={() => document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" })} className={buttonClass("success", "sm")} title="This meeting's recording has its action items — open them from Recordings">
               <IconCheck size={13} /> Action items
             </button>
           )}
@@ -259,9 +260,8 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
 
         </div>
 
-        {/* Pinned beside the agenda on wide screens — and scrollable on its own, so a column taller than
-            the screen (long minutes, files) never hides its lower boxes (Recordings, People) off-screen. */}
-        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6 xl:max-h-[calc(100dvh-3rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:pb-1 xl:pr-1">
+        {/* Pinned beside the agenda only while it fits on the screen — never hiding Recordings / People. */}
+        <StickyAside from="xl">
           <section className="rounded-xl border border-line bg-surface p-4">
             <h2 className="mb-2 text-[13px] font-semibold text-ink">Minutes</h2>
             {!readOnly && <NoteComposer meetingId={m.id} cacheKey={cacheKey} task={noteTask} onClear={() => setNoteTask(null)} autoFocus={!!noteTask} />}
@@ -285,33 +285,34 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           {pack.people.length > 0 && (
             <section className="overflow-hidden rounded-xl border border-line bg-surface">
               <header className="border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">People</header>
-              <table className="w-full text-[13px]">
+              {/* Fixed layout: a long name truncates inside its column instead of pushing the numbers out of the box. */}
+              <table className="w-full table-fixed text-[13px]">
                 <thead className="text-[10.5px] uppercase tracking-wide text-ink-subtle">
                   <tr>
-                    <th className="px-4 py-1.5 text-left font-medium"></th>
-                    <th className="px-2 py-1.5 text-right font-medium">Done</th>
-                    <th className="px-2 py-1.5 text-right font-medium">Open</th>
-                    <th className="px-4 py-1.5 text-right font-medium">Overdue</th>
+                    <th className="px-4 py-1.5 text-left font-medium"><span className="sr-only">Person</span></th>
+                    <th className="w-12 px-1 py-1.5 text-right font-medium">Done</th>
+                    <th className="w-12 px-1 py-1.5 text-right font-medium">Open</th>
+                    <th className="w-[4.5rem] py-1.5 pl-1 pr-4 text-right font-medium">Overdue</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line/60">
                   {pack.people.map((p) => (
                     <tr key={p.id}>
                       <td className="px-4 py-1.5">
-                        <Link href={`/tasks?assignee=${p.id}`} className="inline-flex items-center gap-2 hover:text-brand-700">
-                          <Avatar user={p} size="xs" /> <span className="truncate">{p.name}</span>
+                        <Link href={`/tasks?assignee=${p.id}`} className="flex min-w-0 items-center gap-2 hover:text-brand-700" title={p.name}>
+                          <Avatar user={p} size="xs" className="shrink-0" /> <span className="min-w-0 truncate">{p.name}</span>
                         </Link>
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums text-emerald-700">{p.done}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{p.pending}</td>
-                      <td className={cn("px-4 py-1.5 text-right tabular-nums", p.overdue > 0 && "text-red-600")}>{p.overdue}</td>
+                      <td className="px-1 py-1.5 text-right tabular-nums text-emerald-700">{p.done}</td>
+                      <td className="px-1 py-1.5 text-right tabular-nums">{p.pending}</td>
+                      <td className={cn("py-1.5 pl-1 pr-4 text-right tabular-nums", p.overdue > 0 && "text-red-600")}>{p.overdue}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </section>
           )}
-        </aside>
+        </StickyAside>
       </div>
       {editing && (
         <EditMeetingSheet

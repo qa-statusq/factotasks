@@ -119,15 +119,10 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
         {ready && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Button
-              variant="secondary"
+              variant={r.transcript_status === "done" ? "success" : r.transcript_status === "running" ? "warning" : r.transcript_status === "failed" ? "failed" : "secondary"}
               size="sm"
               onClick={onTranscript}
-              className={cn(
-                "h-7 px-2 text-[12px]",
-                r.transcript_status === "done" && "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
-                r.transcript_status === "running" && "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100",
-                r.transcript_status === "failed" && "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
-              )}
+              className="h-7 px-2 text-[12px]"
               title={r.transcript_status === "done" ? "Action items are ready — open them" : r.transcript_status === "running" ? "Action items are being made in the background" : r.transcript_status === "failed" ? "Making the action items stopped — open to try again" : "What was decided and what has to be done — short English points"}
             >
               {r.transcript_status === "done" ? <IconCheck size={13} /> : r.transcript_status === "running" ? <Spinner className="h-3 w-3" /> : <IconFile size={13} />}

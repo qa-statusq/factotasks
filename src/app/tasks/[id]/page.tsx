@@ -37,6 +37,7 @@ import { cn } from "@/lib/cn";
 import { STATUS_META, RELEASE_STATUS_META, formatWorkDuration, taskRef, LIMITS, NOTE_KIND_META } from "@/lib/domain";
 import { IconEdit, IconTrash, IconCheck, IconX, IconPresentation, IconSend } from "@/components/ui/icons";
 import type { TaskDetail, TaskComment } from "@/lib/types";
+import { StickyAside } from "@/components/ui/sticky-aside";
 
 export default function TaskPage() {
   const { id } = useParams<{ id: string }>();
@@ -359,7 +360,7 @@ function Details({ task }: { task: TaskDetail }) {
   const waited = task.requested_at && !task.completed_at ? workSeconds(task.requested_at, now) : task.approved_at && task.completed_at ? workSeconds(task.completed_at, task.approved_at) : null;
 
   return (
-    <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6 lg:self-start">
+    <StickyAside>
       {(task.targets?.length ?? 0) === 0 && (task.general_apps?.length ?? 0) > 0 && (
         <section className="rounded-xl border border-line bg-surface px-4 py-3">
           <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">General task · about</div>
@@ -468,7 +469,7 @@ function Details({ task }: { task: TaskDetail }) {
           </Row>
         )}
       </section>
-    </aside>
+    </StickyAside>
   );
 }
 

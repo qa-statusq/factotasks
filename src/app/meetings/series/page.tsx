@@ -270,7 +270,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
 
       <div className="flex flex-wrap items-center gap-2">
         {series && canDelete && (
-          <Button variant="secondary" onClick={remove} className="text-red-700 hover:bg-red-50">
+          <Button variant="danger" onClick={remove}>
             <IconTrash size={14} /> Delete series
           </Button>
         )}

@@ -1,7 +1,9 @@
 import { cn } from "@/lib/cn";
 import { forwardRef } from "react";
 
-type Variant = "primary" | "secondary" | "danger";
+/** success / warning / failed: status-coloured secondary buttons (a variant, because cn() does not
+ * merge classes — an extra bg-* in className would lose to the secondary fill). */
+type Variant = "primary" | "secondary" | "danger" | "success" | "warning" | "failed" | "record";
 type Size = "sm" | "md" | "lg";
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -19,6 +21,10 @@ const variants: Record<Variant, string> = {
   primary: "bg-ink text-on-ink hover:bg-ink-hover",
   secondary: "border border-line bg-surface text-ink hover:border-ink/25 hover:bg-canvas",
   danger: "border border-line bg-surface text-red-600 hover:border-red-200 hover:bg-red-50",
+  success: "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-emerald-400 hover:bg-emerald-100",
+  warning: "border border-amber-300 bg-amber-50 text-amber-800 hover:border-amber-400 hover:bg-amber-100",
+  failed: "border border-red-200 bg-red-50 text-red-700 hover:border-red-300 hover:bg-red-100",
+  record: "bg-rose-600 text-white hover:bg-rose-700",
 };
 
 const sizes: Record<Size, string> = {

@@ -24,7 +24,7 @@ async function guard(id: string) {
 
 function transcribable(rec: RecordingRow): TranscribableRecording | null {
   if (rec.status !== "ready" || !rec.drive_file_id || !rec.duration_sec) return null;
-  return { id: rec.id, name: rec.name, mime: rec.mime, drive_file_id: rec.drive_file_id, duration_sec: rec.duration_sec, meetingTitle: rec.meeting?.title ?? null };
+  return { id: rec.id, name: rec.name, mime: rec.mime, drive_file_id: rec.drive_file_id, duration_sec: rec.duration_sec, meetingTitle: rec.meeting?.title ?? null, meetingId: rec.meeting_id ?? null };
 }
 
 /** The action items as they stand: { transcript: RecordingTranscript | null, enabled }. */

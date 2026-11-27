@@ -5,7 +5,7 @@
  *   GEMINI_API_KEY   required (secret FACTOTASKS_GEMINI_API_KEY in production)
  *   GEMINI_MODEL     optional, default "gemini-flash-latest" (Google's alias for its current Flash)
  *   GEMINI_FALLBACK_MODELS  optional, comma-separated; tried in turn when the main model is overloaded
- *                    (503 "high demand"); default "gemini-flash-lite-latest"
+ *                    (503 "high demand") or gone (404). Default: stronger Flash models first, Flash-Lite last.
  *
  * Free-tier limits are per minute and per day; a 429 comes back as GeminiError with `retryAfterSec`
  * and `daily` (true when the DAY's allowance is used up — retrying today is pointless).
@@ -73,7 +73,7 @@ export interface GenerateOptions {
 }
 
 export function fallbackModels(): string[] {
-  return (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-flash-lite-latest").split(",").map((s) => s.trim()).filter(Boolean);
+  return (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.7-flash,gemini-3.5-flash,gemini-flash-lite-latest").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 /**
@@ -84,12 +84,17 @@ export function fallbackModels(): string[] {
 export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<string> {
   const models = [geminiModel(), ...fallbackModels().filter((m) => m !== geminiModel())];
   let last: unknown = null;
-  for (const model of models) {
-    try {
-      return await generateWith(model, parts, opts);
-    } catch (e) {
-      last = e;
-      if (!(e instanceof GeminiError) || (e.status !== 503 && e.status !== 500)) throw e;
+  for (const [n, model] of models.entries()) {
+    // The main model gets one quick second try before a weaker one is used: "high demand" often passes in seconds.
+    for (let attempt = 0; attempt < (n === 0 ? 2 : 1); attempt++) {
+      try {
+        return await generateWith(model, parts, opts);
+      } catch (e) {
+        last = e;
+        if (!(e instanceof GeminiError) || (e.status !== 503 && e.status !== 500 && e.status !== 404)) throw e;
+        if (e.status === 404) break; // that model isn't offered (any more): straight to the next one
+        if (attempt === 0 && n === 0) await new Promise((r) => setTimeout(r, 4000));
+      }
     }
   }
   throw last;
