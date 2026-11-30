@@ -178,7 +178,8 @@ async function wordLines(tasks: TaskCard[]): Promise<Map<string, string>> {
       system: STYLE,
       temperature: 0.2,
       maxOutputTokens: 8192,
-      timeoutMs: 90_000,
+      attemptMs: 60_000,
+      deadline: Date.now() + 150_000,
       schema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { i: { type: "integer" }, t: { type: "string" } }, required: ["i", "t"] } } }, required: ["lines"] },
     });
     for (const l of r.lines ?? []) {

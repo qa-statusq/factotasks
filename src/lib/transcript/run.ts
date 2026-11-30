@@ -6,26 +6,34 @@ import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { safeText } from "@/lib/safe-text";
-import { claudeActionItems, claudeConfigured } from "@/lib/claude";
 
 /**
  * A recording's ACTION ITEMS — not a word-for-word transcript: what someone was told to do, what
  * someone said will be done, new tasks and decisions, as short English points whatever language
  * (Gujarati / Hindi / English) was spoken.
  *
- * Made ONE unit of work per request: each unit is the next 15-minute piece of audio (a short
- * English gist, then its points — the gist makes the model understand before it picks), and the
- * last unit merges the pieces into one de-duplicated list (text only; skipped for a one-piece
- * meeting). A 2-hour meeting = 8 pieces + 1 merge. Every request has a time budget; a slow or busy
- * AI is retried (counted per part, MAX_TRIES), never mistaken for a failure. The meeting's apps, people and open tasks are
- * given as context, so names and products come out right. Units are driven by any open panel tab (components/transcript-runner) and,
- * with no tab open, by the 30-minute cron — nobody has to keep a page open.
+ * The recording is cut into 18-minute pieces and ALL pieces are listened to at the same time (one
+ * Gemini request each, spread over the API keys): each gives a short English gist and its points.
+ * Then one small text request merges them into the final de-duplicated list (skipped for a
+ * one-piece meeting; if it fails, the pieces' own points are the list — it never stalls there).
+ * A 1-hour meeting = 4 requests at once + 1 (measured: 3 parts in ~15 s), well inside the free tier.
+ *
+ * Every request has a time budget; a busy or slow model hands over to the next model at once
+ * (lib/gemini), and a request that still fails is retried by the next unit (counted, MAX_TRIES).
+ * The meeting's apps, people and open tasks are given as context, so names and products come out
+ * right. Units are driven by any open admin tab (components/transcript-runner) and, with no tab
+ * open, by the 30-minute cron — nobody has to keep a page open.
  */
-export const PIECE_SEC = 900;
+/** 18 minutes: at the recorder's 96 kbps that is ~13 MB, small enough to go inline (no upload step). */
+export const PIECE_SEC = 1080;
+/** Pieces listened to at the same time in one request. */
+const PARALLEL = 4;
+/** Longest wait for one model's answer on one piece before the next model is asked. */
+const ATTEMPT_MS = 75_000;
 /** Tries per part before it stops with a clear message (a try = one request on that part). */
 const MAX_TRIES = 5;
-/** Each request finishes (and saves) inside this — well within the hosting's request limit. */
-const REQUEST_BUDGET_MS = 200_000;
+/** Each request finishes (and saves) inside this — well within the hosting's request limit (300 s). */
+const REQUEST_BUDGET_MS = 210_000;
 /** Audio up to this size goes inline with the request; larger goes through the Files API. */
 const INLINE_MAX = 14 * 1024 * 1024;
 
@@ -100,7 +108,8 @@ export function shapeTranscript(r: Row): RecordingTranscript {
   const t = r.status === "running" ? tryInfo(r.error) : null;
   const pause = r.status === "running" ? pausedUntil(r.error) : null;
   const pieces = [...(r.pieces ?? [])].sort((a, b) => a.i - b.i);
-  const merge = 1; // the final list (Claude, or the Gemini merge) is always its own step
+  const merge = r.piece_count > 1 ? 1 : 0; // the final list of a several-part meeting
+  const retry = (m: string) => m.replace(/\s*—\s*it will try again\.?$/i, "");
   return {
     recording_id: r.recording_id,
     status: r.status,
@@ -113,7 +122,7 @@ export function shapeTranscript(r: Row): RecordingTranscript {
       pause && pause > Date.now()
         ? `Google's free AI allowance for today is used up — it continues by itself after ${istClock(pause)} (India time). Nothing is lost.`
         : t && t.message
-          ? `${t.message} — ${t.n > 1 ? `trying ${t.part < 0 ? "the final list" : `part ${t.part + 1}`} again (try ${t.n} of ${MAX_TRIES})` : "it will try again"}`
+          ? `${retry(t.message)} — ${t.n > 1 ? `trying ${t.part < 0 ? "the final list" : `part ${t.part + 1}`} again (try ${t.n} of ${MAX_TRIES})` : "it will try again"}`
           : null,
     updated_at: r.updated_at,
   };
@@ -190,14 +199,12 @@ interface MeetingInfo {
   apps: string[];
   /** Prompt text: open task titles already on the meeting. */
   tasksText: string;
-  /** The same open task titles as a list. */
-  openTasks: string[];
 }
 const infoCache = new Map<string, { at: number; info: MeetingInfo }>();
 const fullName = (u: { first_name?: string | null; last_name?: string | null }) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
 
 async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
-  const empty: MeetingInfo = { people: [], apps: [], tasksText: "", openTasks: [] };
+  const empty: MeetingInfo = { people: [], apps: [], tasksText: "" };
   if (!meetingId) return empty;
   const hit = infoCache.get(meetingId);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.info;
@@ -223,11 +230,10 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
         if (u && u.is_active !== false && fullName(u)) people.add(fullName(u));
       }
       for (const u of admins.data ?? []) if (fullName(u)) people.add(fullName(u));
-      const titles = (((pack.data ?? {}) as { pending?: { title?: string }[] }).pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 80);
+      const titles = (((pack.data ?? {}) as { pending?: { title?: string }[] }).pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 40).map((t) => t.replace(/s+/g, " ").slice(0, 90));
       info = {
         people: [...people],
         apps: ((apps.data ?? []) as { name: string }[]).map((a) => a.name).filter(Boolean),
-        openTasks: titles,
         tasksText: titles.length ? `Open tasks already on this meeting (use the same wording when a point is about one of them):\n- ${titles.join("\n- ")}` : "",
       };
     }
@@ -255,11 +261,11 @@ const RULES = [
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
 ];
 
-function contextLines(info: MeetingInfo): string[] {
+function contextLines(info: MeetingInfo, withTasks = true): string[] {
   return [
     info.people.length ? `The meeting's people (the ONLY possible owners): ${info.people.join(", ")}.` : "No people list: owner is always null.",
     info.apps.length ? `The meeting's apps (the ONLY possible apps): ${info.apps.join(", ")}.` : "No app list: app is always null.",
-    info.tasksText,
+    withTasks ? info.tasksText : "",
   ].filter(Boolean);
 }
 
@@ -267,7 +273,7 @@ function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
-    "First write `gist`: detailed English notes of this part (10–40 lines) — who said what, about which app, every instruction, promise, deadline and decision, translated faithfully from the Gujarati / Hindi. These notes are read later to make the final list, so leave out nothing that was asked or decided. Then, from them, pick out ONLY:",
+    "First write `gist`: 4–10 short English lines on what was said in this part — who asked whom to do what, about which app, any deadline or decision. Then, from it, pick out ONLY:",
     '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
     "- new tasks or follow-ups that came up,",
     "- decisions that were taken.",
@@ -280,25 +286,27 @@ function pieceSystem(info: MeetingInfo): string {
     .join("\n");
 }
 
+// (No length limits: Google refuses them as "too many states". A runaway answer is caught as cut off.)
 const ITEM_PROPS = {
   kind: { type: "STRING", enum: ["task", "decision"] },
-  text: { type: "STRING" },
-  app: { type: "STRING", nullable: true },
-  owner: { type: "STRING", nullable: true },
-  due: { type: "STRING", nullable: true },
+  text: { type: "STRING", description: "One short English sentence." },
+  app: { type: "STRING", nullable: true, description: "Exactly one app name from the list, or null." },
+  owner: { type: "STRING", nullable: true, description: "Exactly one person's name from the list, or null." },
+  due: { type: "STRING", nullable: true, description: 'The deadline as said, e.g. "Friday", or null.' },
 };
+const ITEM_LIST = { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } };
 
 /** Per piece: the gist first (understanding), then the points. */
 const PIECE_SCHEMA = {
   type: "OBJECT",
-  properties: { gist: { type: "STRING" }, items: { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } } },
+  properties: { gist: { type: "STRING" }, items: ITEM_LIST },
   required: ["gist", "items"],
   propertyOrdering: ["gist", "items"],
 };
 
 const ITEMS_SCHEMA = {
   type: "OBJECT",
-  properties: { items: { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } } },
+  properties: { items: ITEM_LIST },
   required: ["items"],
 };
 
@@ -372,7 +380,8 @@ export type StepResult = { row: Row; busy?: boolean };
 async function savePiece(id: string, piece: Piece): Promise<Row> {
   const sb = getSupabase();
   let current = { ...piece, items: (piece.items ?? []).map(safeItem), gist: piece.gist ? safeText(piece.gist) : undefined };
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // Parts saved at the same moment (in parallel) retry on the fresh row.
+  for (let attempt = 0; attempt < 10; attempt++) {
     const cur = await loadTranscript(id);
     if (!cur) throw new TranscriptError("It was removed", 409);
     if (cur.pieces.some((p) => p.i === current.i)) return cur;
@@ -402,10 +411,75 @@ async function finish(id: string, items: Item[]): Promise<Row> {
   return data as Row;
 }
 
+/** One piece: its audio → the AI → its points, saved (a part with no sound is saved with none). */
+async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: MeetingInfo, deadline: number, slot: number): Promise<void> {
+  const audio = await pieceAudio(rec, i, row.piece_count, row.piece_sec);
+  let items: Item[] = [];
+  let gist = "";
+  if (audio) {
+    let fileName: string | null = null;
+    let fileKey: number | undefined;
+    try {
+      let part: GeminiPart;
+      if (audio.length <= INLINE_MAX) part = { inline_data: { mime_type: "audio/ogg", data: Buffer.from(audio).toString("base64") } };
+      else {
+        const up = await uploadFile(audio, "audio/ogg", `${rec.name} part ${i + 1}`, slot);
+        fileName = up.name;
+        fileKey = up.keyIndex; // the file lives in that key's project: ask with the same key
+        part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
+      }
+      const intro = `Part ${i + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
+      // Parallel parts start on different keys (each key is its own free allowance).
+      const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 6144, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot });
+      items = cleanItems(out, info);
+      gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 3000);
+    } finally {
+      if (fileName) void deleteFile(fileName, fileKey);
+    }
+  }
+  await savePiece(rec.id, { i, items, gist, v: PIECE_FORMAT });
+}
+
+/** Of several parts' errors, the one that decides what happens next (a day's limit > a broken file > the rest). */
+function weightiest(errors: unknown[]): unknown {
+  return (
+    errors.find((e) => e instanceof GeminiError && e.status === 429 && e.daily) ??
+    errors.find((e) => e instanceof TranscriptError) ??
+    errors.find((e) => e instanceof GeminiError && e.status === 429) ??
+    errors[0]
+  );
+}
+
+/** The final list from the parts' points: one quick text request; if that fails for any reason, the parts' own points (never a stall). */
+async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise<Item[]> {
+  const ordered = [...row.pieces].sort((a, b) => a.i - b.i);
+  // Every point re-checked against this meeting's people and apps.
+  const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
+  if (row.piece_count <= 1 || all.length <= 1) return all;
+  const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
+  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+  try {
+    const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
+      system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info, false)].filter(Boolean).join("\n"),
+      schema: ITEMS_SCHEMA,
+      temperature: 0.1,
+      maxOutputTokens: 6144,
+      attemptMs: 45_000,
+      deadline: Math.min(deadline, Date.now() + 90_000),
+    });
+    const cleaned = cleanItems(out, info);
+    return cleaned.length ? cleaned : all;
+  } catch (e) {
+    console.error("[transcript] final list from the AI failed, keeping the parts' points:", e instanceof Error ? e.message : e);
+    return all;
+  }
+}
+
 /**
- * Do the next unit: the first missing piece, or — once every piece is in — the merge. GeminiError
- * (a free-tier limit, a busy model) and storage hiccups are thrown for the caller to retry later;
- * anything else marks it failed.
+ * Do the next unit of work: every missing piece AT ONCE (up to PARALLEL, each on its own key), then —
+ * once all are in — the final list (in the same request when time allows). GeminiError (a free-tier
+ * limit, a busy model) and storage hiccups are thrown for the caller to retry later; anything else
+ * marks it failed.
  */
 export async function step(rec: TranscribableRecording): Promise<StepResult> {
   const sb = getSupabase();
@@ -415,7 +489,7 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   if (working.has(rec.id)) return { row, busy: true };
   working.add(rec.id);
   const deadline = Date.now() + REQUEST_BUDGET_MS;
-  let unit = -2; // the part being worked on (-1 = the merge), for the try count
+  let unit = -2; // the first part being worked on (-1 = the final list), for the try count
   try {
     // Pieces from before action-items-only carried a transcript text: start those over.
     if (row.pieces.some((p) => !current(p))) {
@@ -423,18 +497,13 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
       if (data) row = data as Row;
     }
     const have = new Set(row.pieces.map((p) => p.i));
-    let next = -1;
-    for (let i = 0; i < row.piece_count; i++)
-      if (!have.has(i)) {
-        next = i;
-        break;
-      }
+    const todo = Array.from({ length: row.piece_count }, (_, i) => i).filter((i) => !have.has(i));
     // Paused for the day (the free allowance is used up): nothing is sent until it resets, and no try is counted.
     const pause = pausedUntil(row.error);
     if (pause && pause > Date.now()) throw new GeminiError("Today's free AI allowance is used up", 429, Math.ceil((pause - Date.now()) / 1000), true);
     // Count this try BEFORE working (it also moves updated_at): a request the hosting cuts off still counts,
     // so a part that never gets through stops after MAX_TRIES instead of restarting forever.
-    unit = next;
+    unit = todo[0] ?? -1;
     const prev = tryInfo(row.error);
     const n = prev && prev.part === unit ? prev.n + 1 : 1;
     if (n > MAX_TRIES) {
@@ -444,68 +513,18 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
     }
     await sb.from("recording_transcripts").update({ error: `[try ${n}/part ${unit}] ${prev && prev.part === unit ? prev.message : ""}`.trim() }).eq("recording_id", rec.id);
     const info = await meetingInfo(rec.meetingId);
-    if (next >= 0) {
-      const audio = await pieceAudio(rec, next, row.piece_count, row.piece_sec);
-      let items: Item[] = [];
-      let gist = "";
-      if (audio) {
-        let fileName: string | null = null;
-        let fileKey: number | undefined;
-        try {
-          let part: GeminiPart;
-          if (audio.length <= INLINE_MAX) part = { inline_data: { mime_type: "audio/ogg", data: Buffer.from(audio).toString("base64") } };
-          else {
-            const up = await uploadFile(audio, "audio/ogg", `${rec.name} part ${next + 1}`);
-            fileName = up.name;
-            fileKey = up.keyIndex; // the file lives in that key's project: ask with the same key
-            part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
-          }
-          const intro = `Part ${next + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
-          const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 12_288, timeoutMs: 170_000, deadline, keyIndex: fileKey });
-          items = cleanItems(out, info);
-          gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 12_000);
-        } finally {
-          if (fileName) void deleteFile(fileName, fileKey);
-        }
-      }
-      row = await savePiece(rec.id, { i: next, items, gist, v: PIECE_FORMAT });
-      return { row };
+    if (todo.length) {
+      const batch = todo.slice(0, PARALLEL);
+      const results = await Promise.allSettled(batch.map((i, slot) => listenTo(rec, row!, i, info, deadline, slot)));
+      const errors = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => r.reason);
+      if (errors.length === batch.length) throw weightiest(errors);
+      row = (await loadTranscript(rec.id)) ?? row;
+      if (row.status !== "running") return { row };
+      // Parts still missing (some failed, or more than PARALLEL): the next request goes on with them.
+      if (row.pieces.length < row.piece_count || Date.now() > deadline - 60_000) return { row };
     }
-    // Every piece is in: merge into one clean list (text only — cheap).
-    const ordered = [...row.pieces].sort((a, b) => a.i - b.i);
-    // Every point re-checked against this meeting's people and apps (also those found before this check existed).
-    const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
-    let merged = all;
-    const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
-    const pointLines = (list: Item[]) => list.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
-    // Claude reads the listener's notes and decides the final tasks, decisions, owners and apps (it takes no
-    // audio). Any failure — no key, an outage, a decline — falls through to the Gemini merge below.
-    let byClaude = false;
-    if (claudeConfigured() && (gists || all.length)) {
-      try {
-        const out = await claudeActionItems({ notes: gists, hints: pointLines(all), people: info.people, apps: info.apps, openTasks: info.openTasks, meetingTitle: rec.meetingTitle });
-        if (out) {
-          merged = cleanItems({ items: out }, info);
-          byClaude = true;
-        }
-      } catch (e) {
-        console.error("[transcript] Claude final list failed, using the Gemini merge:", e instanceof Error ? e.message : e);
-      }
-    }
-    if (!byClaude && all.length > 1) {
-      const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
-      const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
-        system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info)].filter(Boolean).join("\n"),
-        schema: ITEMS_SCHEMA,
-        temperature: 0.1,
-        maxOutputTokens: 8192,
-        timeoutMs: 120_000,
-        deadline,
-      });
-      const cleaned = cleanItems(out, info);
-      if (cleaned.length) merged = cleaned;
-    }
-    return { row: await finish(rec.id, merged) };
+    // Every piece is in: the final list (a failure there keeps the parts' points — never a stall).
+    return { row: await finish(rec.id, await finalList(row, info, deadline)) };
   } catch (e) {
     // Passing problems (Google busy / slow / over the minute's allowance, a storage hiccup, a dropped
     // connection): the job stays running, the try is noted for the UI, and it is retried later.

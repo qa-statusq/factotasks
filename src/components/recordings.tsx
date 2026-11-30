@@ -454,7 +454,7 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
           <p className="text-[13px] leading-relaxed text-ink-muted">
             The AI listens to the recording and lists only <b className="text-ink">what has to be done</b> — instructions, &ldquo;this will be done&rdquo;, new tasks — and the <b className="text-ink">decisions</b>, as short English points, whether the meeting was in English, Hindi or Gujarati.
           </p>
-          <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. About a minute for every half hour of meeting.</p>
+          <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. Usually one to two minutes, even for a long meeting.</p>
           {isAdmin ? (
             <Button onClick={() => start("start")} disabled={busy}>
               {busy ? <Spinner /> : <IconCheck size={14} />} Find action items
@@ -469,7 +469,7 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
             <div className="rounded-lg border border-line bg-canvas/60 p-3">
               <div className="flex items-center gap-2 text-[13px] text-ink">
                 <Spinner />
-                <span className="font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : `Listening to part ${Math.min(t.done + 1, t.total - (t.total > 1 ? 1 : 0))} of ${t.total - (t.total > 1 ? 1 : 0)}…`}</span>
+                <span className="font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : t.total > 1 ? `Listening to the recording — ${t.done} of ${t.total - 1} parts done…` : "Listening to the recording…"}</span>
                 <span className="ml-auto text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
                 {isAdmin && (
                   <Button variant="secondary" size="sm" onClick={cancel} disabled={busy} className="ml-1 h-7 px-2.5 text-[12px]">

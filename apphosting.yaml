@@ -76,12 +76,6 @@ env:
     secret: FACTOTASKS_GEMINI_API_KEY
     availability:
       - RUNTIME
-  # Claude (Anthropic API) for the final action-items step: it reads the notes Gemini writes while listening.
-  # Optional — without it the Gemini merge is used. Optional plain value: CLAUDE_MODEL.
-  - variable: ANTHROPIC_API_KEY
-    secret: FACTOTASKS_ANTHROPIC_API_KEY
-    availability:
-      - RUNTIME
 
   # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
   # the admin account is created once (locally via `npm run create-admin`, or the

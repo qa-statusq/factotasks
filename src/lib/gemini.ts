@@ -5,12 +5,13 @@
  *   GEMINI_API_KEY   required: one key, or several separated by commas (secret FACTOTASKS_GEMINI_API_KEY).
  *                    Google's free allowance is PER PROJECT and per model, so keys from DIFFERENT Google
  *                    Cloud projects add up: a key whose allowance is used up is skipped for the next one.
- *   GEMINI_MODEL     optional, default "gemini-flash-latest" (Google's alias for its current Flash)
- *   GEMINI_FALLBACK_MODELS  optional, comma-separated; tried in turn when the main model is busy (503),
- *                    gone (404) or used up on every key (429). Default: stronger Flash models first, Flash-Lite last.
+ *   GEMINI_MODEL     optional: a model to try first.
+ *   GEMINI_FALLBACK_MODELS  optional, comma-separated: the model order (see modelOrder()). A model that is
+ *                    busy (503), too slow, gone (404) or used up on every key (429) hands over to the next.
  *
- * Order of tries: the best model on every key, then the next model on every key, … A 429 comes back
- * as GeminiError with `retryAfterSec` and `daily` (true when every key's DAY allowance is used up).
+ * Order of tries: the first model on every key, then the next model on every key, … Thinking is kept
+ * to the minimum each model accepts (speed; this work needs none). A 429 comes back as GeminiError
+ * with `retryAfterSec` and `daily` (true when every key's DAY allowance is used up).
  */
 const BASE = "https://generativelanguage.googleapis.com";
 
@@ -24,8 +25,9 @@ export function geminiConfigured(): boolean {
   return keys().length > 0;
 }
 
+/** The first model tried (recorded on a job; the answer may come from a later one). */
 export function geminiModel(): string {
-  return (process.env.GEMINI_MODEL || "gemini-flash-latest").trim();
+  return modelOrder()[0];
 }
 
 export class GeminiError extends Error {
@@ -92,42 +94,69 @@ export interface GenerateOptions {
   schema?: Record<string, unknown>;
   temperature?: number;
   maxOutputTokens?: number;
-  timeoutMs?: number;
+  /** Longest wait for ONE answer; a slower one is dropped and the next model / key is asked. */
+  attemptMs?: number;
   /** Absolute time (ms since epoch) by which ALL attempts must be over — so a request always ends in time. */
   deadline?: number;
   /** Use only this key (index) — an uploaded file belongs to the project of the key that uploaded it. */
   keyIndex?: number;
-}
-
-export function fallbackModels(): string[] {
-  return (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.7-flash,gemini-3.5-flash,gemini-flash-lite-latest").split(",").map((s) => s.trim()).filter(Boolean);
+  /** Start with this key (parallel calls spread over the keys); the others follow in turn. */
+  startKey?: number;
 }
 
 /**
- * One generateContent call; returns the text of the first candidate. Tries the best model on every
- * key, then the next model: a key out of allowance (429) moves to the next key; a busy model (503)
- * gets one short second try, then the next; a model that isn't offered (404) is skipped.
+ * Models in the order they are tried. Default: the current Flash models (fast, good at Gujarati
+ * audio), Flash-Lite last. GEMINI_MODEL goes first when set.
+ */
+export function modelOrder(): string[] {
+  const list = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash,gemini-3.6-flash,gemini-3.7-flash,gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite").split(",").map((s) => s.trim()).filter(Boolean);
+  const main = process.env.GEMINI_MODEL?.trim();
+  return [...new Set(main ? [main, ...list] : list)];
+}
+
+/**
+ * Models that just answered "busy" (503) or too slowly, and until when (per instance): the next calls
+ * — e.g. the other parts running in parallel — go to the next model at once instead of waiting too.
+ */
+const busy = new Map<string, number>();
+/** Models Google doesn't offer to these keys (404): skipped for the day. */
+const missing = new Map<string, number>();
+/**
+ * Per model, the lightest thinking it accepts: "minimal" → a zero budget → "low" → its default.
+ * Measured: 20 minutes of audio answers in ~6 s with minimal thinking and not within 150 s with
+ * "low" — thinking is what made parts time out.
+ */
+type Think = "minimal" | "budget0" | "low" | null;
+const thinkLevel = new Map<string, Think>();
+const lighter = (t: Think, msg: string): Think | undefined => (t === "minimal" ? (/thinking/i.test(msg) ? "budget0" : undefined) : t === "budget0" ? "low" : t === "low" && /thinking/i.test(msg) ? null : undefined);
+
+/**
+ * One generateContent call; returns the text of the first candidate. Models are tried in order — a
+ * model that is busy right now is moved to the end — and every key per model: a key out of allowance
+ * (429) moves to the next key; busy (503) or too slow moves straight to the next model; a model that
+ * isn't offered (404) is skipped. No waiting between tries: the first model that answers wins.
  */
 export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<string> {
-  const models = [geminiModel(), ...fallbackModels().filter((m) => m !== geminiModel())];
-  const keyList = opts.keyIndex != null ? [opts.keyIndex] : keys().map((_, i) => i);
-  if (!keyList.length) throw new GeminiError("Action items aren't set up yet (no Gemini API key on the server)", 503);
-  const deadline = opts.deadline ?? Date.now() + (opts.timeoutMs ?? 240_000);
+  const now = Date.now();
+  const all = modelOrder().filter((m) => (missing.get(m) ?? 0) <= now);
+  const models = [...all.filter((m) => (busy.get(m) ?? 0) <= now), ...all.filter((m) => (busy.get(m) ?? 0) > now)];
+  const n = keys().length;
+  if (!n) throw new GeminiError("Action items aren't set up yet (no Gemini API key on the server)", 503);
+  const keyList = opts.keyIndex != null ? [opts.keyIndex] : Array.from({ length: n }, (_, i) => ((opts.startKey ?? 0) + i) % n);
+  const deadline = opts.deadline ?? Date.now() + (opts.attemptMs ?? 120_000);
   let last: unknown = null;
   let allDaily = true;
-  for (const [n, model] of models.entries()) {
-    let busyRetried = false;
-    for (let ki = 0; ki < keyList.length; ki++) {
-      const k = keyList[ki];
+  for (const model of models) {
+    for (const k of keyList) {
       if (isExhausted(k, model)) continue;
       const left = deadline - Date.now();
       // Not enough time left for a real answer: give up now (the caller retries later) rather than be cut off.
-      if (left < 15_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now — it will try again", 504);
+      if (left < 12_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now", 504);
       try {
-        return await generateWith(model, k, parts, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? 240_000, left) });
+        return await generateWith(model, k, parts, { ...opts, attemptMs: Math.min(opts.attemptMs ?? 120_000, left - 2000) });
       } catch (e) {
         last = e;
-        if (!(e instanceof GeminiError) || ![429, 404, 500, 503, 504].includes(e.status)) throw e;
+        if (!(e instanceof GeminiError) || ![429, 404, 500, 502, 503, 504].includes(e.status)) throw e;
         if (e.status === 429) {
           // This key's allowance for this model: skipped until it resets (the day) or for the wait Google gives (the minute).
           exhausted.set(pairKey(k, model), e.daily ? nextQuotaReset().getTime() : Date.now() + Math.max(20, e.retryAfterSec ?? 60) * 1000);
@@ -136,15 +165,10 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
           continue; // next key, same model
         }
         allDaily = false;
-        if (e.status === 404) break; // the model isn't offered: next model
-        // Busy / slow: the main model gets ONE short second try (same key), then the next model.
-        if (n === 0 && !busyRetried && e.status !== 504) {
-          busyRetried = true;
-          await new Promise((r) => setTimeout(r, 4000));
-          ki--;
-          continue;
-        }
-        break;
+        if (e.status === 404) missing.set(model, nextQuotaReset().getTime());
+        // A bad answer (cut off, unreadable) is that answer's luck, not a busy model: next model without marking it.
+        else if (e.status !== 502) busy.set(model, Date.now() + 3 * 60_000);
+        break; // next model
       }
     }
   }
@@ -156,14 +180,33 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
 }
 
 async function generateWith(model: string, k: number, parts: GeminiPart[], opts: GenerateOptions): Promise<string> {
+  for (;;) {
+    const level = thinkLevel.has(model) ? thinkLevel.get(model)! : "minimal";
+    try {
+      return await generateOnce(model, k, parts, opts, level);
+    } catch (e) {
+      // "Thinking level MINIMAL is not supported for this model": step to the next lightest (remembered).
+      const next = e instanceof GeminiError && e.status === 400 ? lighter(level, e.message) : undefined;
+      if (next !== undefined) {
+        thinkLevel.set(model, next);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+async function generateOnce(model: string, k: number, parts: GeminiPart[], opts: GenerateOptions, level: Think): Promise<string> {
   const generationConfig: Record<string, unknown> = {
     temperature: opts.temperature ?? 0.2,
-    maxOutputTokens: opts.maxOutputTokens ?? 32_768,
+    maxOutputTokens: opts.maxOutputTokens ?? 8192,
   };
   if (opts.json) generationConfig.responseMimeType = "application/json";
   if (opts.schema) generationConfig.responseSchema = opts.schema;
-  // 2.5-series models "think" by default, which only costs time and allowance for this work.
+  // Thinking only costs time and allowance for this work: as little as the model allows.
   if (/2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: /pro/.test(model) ? 128 : 0 };
+  else if (level === "budget0") generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  else if (level) generationConfig.thinkingConfig = { thinkingLevel: level };
   const apiKey = keyAt(k);
   let res: Response;
   try {
@@ -175,12 +218,12 @@ async function generateWith(model: string, k: number, parts: GeminiPart[], opts:
         contents: [{ role: "user", parts }],
         generationConfig,
       }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 240_000),
+      signal: AbortSignal.timeout(opts.attemptMs ?? 120_000),
     });
   } catch (e) {
-    // Timed out or the connection dropped: Google was slow, not wrong — the caller tries again later.
+    // Timed out or the connection dropped: Google was slow, not wrong — the next model is asked.
     const name = (e as { name?: string } | null)?.name;
-    throw new GeminiError(name === "TimeoutError" || name === "AbortError" ? "The AI took too long to answer — it will try again" : "Couldn't reach the AI service — it will try again", 504);
+    throw new GeminiError(name === "TimeoutError" || name === "AbortError" ? "The AI took too long to answer" : "Couldn't reach the AI service", 504);
   }
   if (!res.ok) throw await toError(res);
   const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
@@ -188,17 +231,23 @@ async function generateWith(model: string, k: number, parts: GeminiPart[], opts:
   const c = j.candidates?.[0];
   const text = (c?.content?.parts ?? []).map((p) => p.text ?? "").join("");
   if (!text && c?.finishReason && c.finishReason !== "STOP") throw new GeminiError(`The AI stopped early (${c.finishReason})`, 502);
+  // A JSON answer cut off (a model that got stuck repeating itself) or unreadable: the next model is asked.
+  if (opts.json && parseJson(text) === undefined) throw new GeminiError("The AI's answer was cut off", 502);
   return text;
 }
 
 /** generate() + JSON.parse, tolerating a ```json fence. */
 export async function generateJson<T>(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<T> {
-  const raw = await generate(parts, { ...opts, json: true });
-  const s = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const out = parseJson(await generate(parts, { ...opts, json: true }));
+  if (out === undefined) throw new GeminiError("The AI's answer couldn't be read", 502);
+  return out as T;
+}
+
+function parseJson(raw: string): unknown {
   try {
-    return JSON.parse(s) as T;
+    return JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, ""));
   } catch {
-    throw new GeminiError("The AI's answer couldn't be read — try again", 502);
+    return undefined;
   }
 }
 
@@ -207,10 +256,11 @@ export async function generateJson<T>(parts: GeminiPart[], opts: GenerateOptions
  * (> ~14 MB). The file belongs to the project of the key used: pass the returned `keyIndex` to
  * generate() and deleteFile().
  */
-export async function uploadFile(bytes: Uint8Array, mime: string, displayName: string): Promise<{ uri: string; name: string; keyIndex: number }> {
-  // The first key not known to be used up on the main model (the generate call that follows needs it).
-  const all = keys().map((_, i) => i);
-  const k = all.find((i) => !isExhausted(i, geminiModel())) ?? 0;
+export async function uploadFile(bytes: Uint8Array, mime: string, displayName: string, startKey = 0): Promise<{ uri: string; name: string; keyIndex: number }> {
+  // The first key (from startKey) with some model still in allowance — the generate call that follows needs it.
+  const n = keys().length;
+  const order = Array.from({ length: n }, (_, i) => (startKey + i) % n);
+  const k = order.find((i) => modelOrder().some((m) => !isExhausted(i, m))) ?? order[0] ?? 0;
   const apiKey = keyAt(k);
   const start = await fetch(`${BASE}/upload/v1beta/files`, {
     method: "POST",

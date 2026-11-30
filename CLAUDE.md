@@ -63,7 +63,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 
 ## Environment variables (names only)
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
-- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `ANTHROPIC_API_KEY` (Claude: final action-items step from Gemini's notes; optional `CLAUDE_MODEL`, default claude-opus-5-5), `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
@@ -88,9 +88,9 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
   draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
 - Recording action items (041, `lib/transcript/*`, table `recording_transcripts`): NOT a transcript — only tasks/decisions as
-  short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 30-min pieces + one merge.
+  short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 18-min pieces (inline, no upload) all sent at once (one per key) + one text merge (falls back to the pieces' points).
   Driven in the background by `components/transcript-runner` (any open tab, one per browser) and by the store-check cron
-  (`advanceIdle`) when no tab is open. Gemini falls back to Flash-Lite on 503 (`lib/gemini.ts`).
+  (`advanceIdle`) when no tab is open. `lib/gemini.ts`: minimal thinking; a busy/slow model hands over to the next at once; 429 rotates keys.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
