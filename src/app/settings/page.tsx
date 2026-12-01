@@ -71,7 +71,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
         <CardBody className="flex flex-col gap-2">
           {POLICIES.map((p) => (
             <label key={p.value} className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors", mode === p.value ? "border-brand-300 bg-brand-50/50" : "border-line hover:bg-canvas")}>
-              <input type="radio" name="policy" value={p.value} checked={mode === p.value} onChange={() => setMode(p.value)} className="mt-1 accent-brand-600" />
+              <input type="radio" name="policy" value={p.value} checked={mode === p.value} onChange={() => setMode(p.value)} className="mt-1 accent-ink" />
               <span>
                 <span className="block text-sm font-medium text-ink">{p.label}</span>
                 <span className="block text-xs leading-relaxed text-ink-muted">{p.hint}</span>

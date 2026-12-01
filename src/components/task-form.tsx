@@ -77,7 +77,7 @@ function TargetPicker({ apps, value, onChange, general, onGeneral }: { apps: App
   const needle = q.trim().toLowerCase();
   const list = needle ? live.filter((a) => a.name.toLowerCase().includes(needle)) : live;
   const appCount = new Set(value.map((t) => t.app_id)).size;
-  const chip = (on: boolean, disabled?: boolean) => cn("inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-semibold ring-1 ring-inset transition-colors", on ? "bg-brand-600 text-white ring-brand-600" : "bg-surface text-ink-muted ring-line hover:text-ink", disabled && "cursor-not-allowed opacity-40 hover:text-ink-muted");
+  const chip = (on: boolean, disabled?: boolean) => cn("inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-semibold ring-1 ring-inset transition-colors", on ? "bg-ink text-on-ink ring-ink" : "bg-surface text-ink-muted ring-line hover:text-ink", disabled && "cursor-not-allowed opacity-40 hover:text-ink-muted");
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -429,7 +429,7 @@ export function TaskFormSheet({
     <div className="flex flex-wrap items-center justify-end gap-2">
       {mode === "create" && (
         <label className="mr-auto flex cursor-pointer select-none items-center gap-2 text-[12.5px] text-ink-muted" title="After saving, keep the form open for the next task">
-          <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} className="h-4 w-4 accent-brand-600" />
+          <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} className="h-4 w-4 accent-ink" />
           Create another
         </label>
       )}
@@ -516,7 +516,7 @@ export function TaskFormSheet({
         </div>
 
         <Field label="Labels" hint="Press Enter or comma to add. Up to 10.">
-          <div className={cn(controlClass, "flex min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-brand-500 focus-within:ring-[3px] focus-within:ring-brand-500/20")}>
+          <div className={cn(controlClass, "flex min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-ink/60 focus-within:ring-[3px] focus-within:ring-ink/10")}>
             {labels.map((l) => (
               <LabelChip key={l} label={l} onRemove={() => setLabels((cur) => cur.filter((x) => x !== l))} />
             ))}

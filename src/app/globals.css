@@ -42,7 +42,7 @@
   /* Toast body, the sticky header wash, text selection, scrollbar thumb. */
   --color-toast: #15171c;
   --color-chrome: rgba(244, 245, 247, 0.9);
-  --color-select: rgba(47, 91, 234, 0.16);
+  --color-select: rgba(21, 23, 28, 0.12);
   --color-scroll: #cfd4dc;
   --color-scroll-hover: #a4abb7;
 
@@ -50,17 +50,17 @@
      grey, links are ink underlined — the calm, professional register of a
      well-designed internal tool. Semantic colour (status, danger, success)
      is the ONLY colour on the page, so it always means something. */
-  /* Brand: one confident blue for every action, selection and focus. */
-  --color-brand-50: #eef3ff;
-  --color-brand-100: #e0e9ff;
-  --color-brand-200: #c5d5ff;
-  --color-brand-300: #9db6ff;
-  --color-brand-400: #6c8eff;
-  --color-brand-500: #4670f7;
-  --color-brand-600: #2f5bea;
-  --color-brand-700: #2547c4;
-  --color-brand-800: #223d9c;
-  --color-brand-900: #1f347a;
+  /* Brand = ink: primary actions are near-black, selection a soft grey — colour stays for meaning. */
+  --color-brand-50: #f1f2f5;
+  --color-brand-100: #e6e8ed;
+  --color-brand-200: #d2d6de;
+  --color-brand-300: #b3b9c4;
+  --color-brand-400: #868c98;
+  --color-brand-500: #585e6b;
+  --color-brand-600: #15171c;
+  --color-brand-700: #0f1115;
+  --color-brand-800: #0b0c0f;
+  --color-brand-900: #13151a;
 
   /* Layered, ambient "SaaS-grade" elevation scale. --shadow-xs deliberately
      REPLACES v4's built-in xs, the same way theme.extend.boxShadow.xs did in
@@ -81,7 +81,7 @@
 
   --animate-fade-in: fade-in 0.16s ease-out;
   --animate-scale-in: scale-in 0.22s cubic-bezier(0.32, 0.72, 0, 1);
-  --animate-slide-up: slide-up 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-slide-up: slide-up 0.26s cubic-bezier(0.32, 0.72, 0, 1);
   --animate-toast-out: toast-out 0.16s ease-in forwards;
   --animate-toast-in: toast-in 0.32s cubic-bezier(0.32, 0.72, 0, 1);
   --animate-rise: rise 0.32s cubic-bezier(0.32, 0.72, 0, 1) both;
@@ -89,7 +89,7 @@
   --animate-toast-rail: toast-rail linear forwards;
   --animate-shimmer: shimmer 1.6s infinite;
   --animate-slide-in-left: slide-in-left 0.32s cubic-bezier(0.32, 0.72, 0, 1);
-  --animate-slide-in-right: slide-in-right 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-slide-in-right: slide-in-right 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   --animate-offline-marquee: offline-marquee 16s linear infinite;
   --animate-nav-progress: nav-progress 1s ease-in-out infinite;
 
@@ -145,7 +145,7 @@
   }
   /* Desktop side sheet (forms). */
   @keyframes slide-in-right {
-    0% { transform: translateX(48px); opacity: 0; }
+    0% { transform: translateX(24px); opacity: 0; }
     100% { transform: translateX(0); opacity: 1; }
   }
   /* Connection-strip message when it overflows small screens: hold briefly
@@ -413,18 +413,6 @@ body {
   }
   [role="radiogroup"] > span[aria-hidden] {
     transition: none !important;
-  }
-}
-
-/* Dark: brand text sits on dark surfaces, so it is lifted to the lighter step (fills keep brand-600). */
-@media screen {
-  :root[data-theme="dark"] .text-brand-600 {
-    color: var(--color-brand-400);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root[data-theme="system"] .text-brand-600 {
-      color: var(--color-brand-400);
-    }
   }
 }
 
