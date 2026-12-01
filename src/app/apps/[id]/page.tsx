@@ -2,7 +2,8 @@
 
 import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { useLeave } from "@/lib/nav-history";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -40,7 +41,7 @@ export default function AppPage() {
 
 function AppScreen() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
+  const leave = useLeave();
   const searchParams = useSearchParams();
   const { isAdmin } = useSession();
   const composer = useTaskComposer();
@@ -49,7 +50,7 @@ function AppScreen() {
     onError: (e) => {
       if ((e as { status?: number }).status === 404) {
         toast("That app doesn't exist, or you aren't on it", "error");
-        router.replace("/apps");
+        leave([`/apps/${id}`], "/apps");
       }
     },
   });
@@ -116,9 +117,12 @@ function AppScreen() {
               <IconEdit size={15} /> Edit
             </Button>
           )}
-          <Button size="sm" onClick={() => composer.open({ app_id: app.id })}>
-            <IconPlus size={15} /> New task
-          </Button>
+          {/* An archived app takes no new tasks (the server refuses them): un-archive it first. */}
+          {app.status !== "archived" && (
+            <Button size="sm" onClick={() => composer.open({ app_id: app.id })}>
+              <IconPlus size={15} /> New task
+            </Button>
+          )}
         </div>
       </div>
 
@@ -187,15 +191,17 @@ function ReleasesTab({ app, apps }: { app: AppOverview; apps: AppOverview[] }) {
   const { data, loading, error, refresh } = useCachedFetch<{ releases: Release[] }>(`/api/releases?app=${app.id}`);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<Release | null>(null);
+  const [allShipped, setAllShipped] = useState(false);
   const canManage = isAdmin || app.members.some((m) => m.user.id === me?.id);
   const releases = data?.releases ?? [];
   const upcoming = releases.filter((r) => !["released", "cancelled", "rolled_back"].includes(r.status));
   const shipped = releases.filter((r) => r.status === "released");
   const dropped = releases.filter((r) => r.status === "cancelled" || r.status === "rolled_back");
+  const SHIPPED_PEEK = 10;
   return (
     <>
       <div className="flex flex-col gap-5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-ink-muted">Version-wise log per platform. Tick the tasks that ship in a version when you add or edit it.</p>
           {canManage && (
             <Button size="sm" onClick={() => setAdding(true)}>
@@ -213,7 +219,7 @@ function ReleasesTab({ app, apps }: { app: AppOverview; apps: AppOverview[] }) {
           <>
             <Card className="overflow-hidden">
               <CardHeader>
-                <CardTitle>Upcoming &amp; in progress</CardTitle>
+                <CardTitle>In the pipeline</CardTitle>
               </CardHeader>
               {upcoming.length ? (
                 <ul className="divide-y divide-line/80">
@@ -223,7 +229,7 @@ function ReleasesTab({ app, apps }: { app: AppOverview; apps: AppOverview[] }) {
                 </ul>
               ) : (
                 <CardBody>
-                  <p className="text-sm text-ink-subtle">Nothing in the pipeline.</p>
+                  <p className="text-sm text-ink-subtle">Nothing planned right now.</p>
                 </CardBody>
               )}
             </Card>
@@ -233,10 +239,15 @@ function ReleasesTab({ app, apps }: { app: AppOverview; apps: AppOverview[] }) {
                   <CardTitle>Released</CardTitle>
                 </CardHeader>
                 <ul className="divide-y divide-line/80">
-                  {shipped.map((r) => (
+                  {(allShipped ? shipped : shipped.slice(0, SHIPPED_PEEK)).map((r) => (
                     <ReleaseRow key={r.id} r={r} showApp={false} onOpen={setOpen} />
                   ))}
                 </ul>
+                {shipped.length > SHIPPED_PEEK && (
+                  <button type="button" onClick={() => setAllShipped((v) => !v)} className="w-full border-t border-line/80 px-4 py-2 text-left text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+                    {allShipped ? "Show fewer" : `Show all ${shipped.length} released versions`}
+                  </button>
+                )}
               </Card>
             )}
             {dropped.length > 0 && (
@@ -354,7 +365,7 @@ function MembersTab({ app }: { app: AppOverview }) {
 }
 
 function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) {
-  const router = useRouter();
+  const leave = useLeave();
   const { toast } = useToast();
   const { confirm } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
@@ -394,8 +405,8 @@ function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) 
     setBusy(null);
     if (ok) {
       toast("App deleted");
-      mutate("/api/apps");
-      router.replace("/apps");
+      mutatePrefix("/api/apps");
+      leave([`/apps/${app.id}`], "/apps");
     } else toast(data?.error || "Couldn't delete", "error");
   }
 

@@ -13,9 +13,9 @@ export const dynamic = "force-dynamic";
 async function endSession<T extends NextResponse>(res: T): Promise<T> {
   const u = await getSessionUser();
   clearSessionCookieOn(res);
-  // Attachment files are the one thing the browser may keep (privately) while signed in;
-  // signing out empties the panel's HTTP cache so nothing stays behind on a shared computer.
-  res.headers.set("Clear-Site-Data", '"cache"');
+  // No Clear-Site-Data here: browsers (Safari / Chrome on Mac) clear the cache slowly and in the
+  // background — sign-out took seconds, and the late clearing could remove the cookie of the NEXT
+  // sign-in, signing the person out a second after they logged back in.
   if (u) {
     after(async () => {
       // This sign-in leaves "Signed-in devices" too.

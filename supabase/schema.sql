@@ -204,6 +204,27 @@ create index if not exists releases_requested_idx on releases (requested_at) whe
 create index if not exists releases_released_idx on releases (released_at desc) where released_at is not null;
 drop trigger if exists releases_touch on releases;
 create trigger releases_touch before update on releases for each row execute function touch_updated_at();
+-- (042) WHEN a version was marked released (released_at is the release DAY — often back-dated to the
+-- planned date). A meeting shows the versions marked released inside its window, so each one is
+-- presented in exactly one meeting — never again in the next one, never lost to a closed one.
+alter table releases add column if not exists marked_released_at timestamptz;
+update releases set marked_released_at = released_at where status = 'released' and marked_released_at is null;
+create or replace function releases_mark_released() returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.status = 'released' and (tg_op = 'INSERT' or old.status is distinct from 'released') then
+    new.marked_released_at := now();
+  elsif new.status <> 'released' then
+    new.marked_released_at := null;
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists releases_mark_released on releases;
+create trigger releases_mark_released before insert or update of status on releases for each row execute function releases_mark_released();
+
 
 -- ---------------------------------------------------------------------
 -- TASKS
@@ -1484,13 +1505,13 @@ as $$
       where (s.all_apps or r.app_id = any(s.app_ids))
         and (p_user is null or r.app_id = any(va.ids))
         and (
-          -- (017) shipped: the release day (IST) falls inside the window, or the
-          -- version carries a task that is on this meeting — so a task shown as
-          -- released always has its version on the Releases slide
+          -- (042) shipped: MARKED released inside this meeting's window (exactly one meeting shows it —
+          -- the previous meeting's version is not repeated), or the version still carries an OPEN task of
+          -- this meeting (partly released: its version stays next to that task until the task is done)
           (r.status = 'released'
-             and (((r.released_at at time zone 'Asia/Kolkata')::date >= (win.from_at at time zone 'Asia/Kolkata')::date
-                   and (r.released_at at time zone 'Asia/Kolkata')::date <= (win.to_at at time zone 'Asia/Kolkata')::date)
-                  or exists (select 1 from task_targets tt where tt.release_id = r.id and tt.task_id in (select id from cards))))
+             and ((coalesce(r.marked_released_at, r.released_at) > win.from_at
+                   and coalesce(r.marked_released_at, r.released_at) <= win.to_at)
+                  or exists (select 1 from task_targets tt where tt.release_id = r.id and tt.task_id in (select id from pending))))
           -- (017) under test right now; planned and in-progress versions wait until they reach testing
           or r.status = 'testing'
         )

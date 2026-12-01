@@ -443,9 +443,12 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
                   <IconTrash size={14} /> Delete
                 </Button>
               )}
-              <Button variant="secondary" size="sm" onClick={() => composer.open({ app_id: r.app_id, platform: r.platform, release_id: r.id, type: "release" })}>
-                <IconPlus size={14} /> Task for this release
-              </Button>
+              {/* A version already out takes tasks through Edit (it ships them, or asks an admin): not as a quick new task. */}
+              {r.status !== "released" && r.status !== "rolled_back" && (
+                <Button variant="secondary" size="sm" onClick={() => composer.open({ app_id: r.app_id, platform: r.platform, release_id: r.id, type: "release" })}>
+                  <IconPlus size={14} /> Task for this release
+                </Button>
+              )}
               <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
                 <IconEdit size={14} /> Edit
               </Button>

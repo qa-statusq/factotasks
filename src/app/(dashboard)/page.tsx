@@ -4,7 +4,7 @@ import { UnreleasedWorkBanner } from "@/components/release-ui";
 
 import Link from "next/link";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { LoadError, EmptyState, Spinner, StatCard } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
@@ -51,7 +51,7 @@ export default function DashboardPage() {
           <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{name ? `${greeting()}, ${name}` : "Dashboard"}</h1>
           <p className="mt-1 text-[13px] text-ink-muted">{todayLabel()}</p>
         </div>
-        <Button onClick={() => composer.open(me ? { assignee_ids: [me.id] } : undefined)}>
+        <Button onClick={() => composer.open()}>
           <IconPlus size={16} /> New task
         </Button>
       </div>
@@ -101,12 +101,32 @@ export default function DashboardPage() {
             </header>
             {tab === "mine" ? (
               data.my_tasks.length ? (
-                <TaskList tasks={data.my_tasks} />
+                <>
+                  <TaskList tasks={data.my_tasks.slice(0, DASH_PEEK)} />
+                  {data.my_tasks.length > DASH_PEEK && <SeeAll href="/tasks?scope=mine" label={`See all ${data.my_tasks.length >= 60 ? "your" : data.my_tasks.length} tasks`} />}
+                </>
               ) : (
-                <EmptyState icon={<IconCheckCircle size={20} />} title="Nothing assigned to you" description="Create a task or pick one from the team's open list." />
+                <EmptyState
+                  icon={<IconCheckCircle size={20} />}
+                  title="Nothing assigned to you"
+                  description="Create a task or pick one from the team's open list."
+                  action={
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button size="sm" onClick={() => composer.open()}>
+                        New task
+                      </Button>
+                      <Link href="/tasks" className={buttonClass("secondary", "sm")}>
+                        Open tasks
+                      </Link>
+                    </div>
+                  }
+                />
               )
             ) : (
-              <TaskList tasks={data.due_soon} empty="Nothing on the team is due this week" />
+              <>
+                <TaskList tasks={data.due_soon.slice(0, DASH_PEEK)} empty="Nothing on the team is due this week" />
+                {data.due_soon.length > DASH_PEEK && <SeeAll href="/tasks?due=week" label={`See all ${data.due_soon.length} due this week`} />}
+              </>
             )}
           </section>
 
@@ -204,5 +224,16 @@ function Approvals({ tasks, total }: { tasks: TaskCard[]; total: number }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** The dashboard shows the first few; the full list is one tap away. */
+const DASH_PEEK = 10;
+
+function SeeAll({ href, label }: { href: string; label: string }) {
+  return (
+    <Link href={href} className="flex items-center justify-center gap-1 border-t border-line/70 px-4 py-2 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+      {label} <IconArrowRight size={12} />
+    </Link>
   );
 }

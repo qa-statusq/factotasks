@@ -30,7 +30,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (sp.get("preview") && isOfficeDoc(att.mime)) {
     try {
       const pv = await officePreview("meeting_attachments", att);
-      return await serveDriveFile(req.headers.get("range"), { fileId: pv.id, size: pv.size, mime: "application/pdf", name: `${att.file_name.replace(/\.[^.]+$/, "")}.pdf`, cacheControl: "private, max-age=604800, immutable", extra: { "x-content-type-options": "nosniff" } });
+      return await serveDriveFile(req.headers.get("range"), { fileId: pv.id, size: pv.size, mime: "application/pdf", name: `${att.file_name.replace(/\.[^.]+$/, "")}.pdf`, cacheControl: "private, no-cache", ifNoneMatch: req.headers.get("if-none-match"), extra: { "x-content-type-options": "nosniff" } });
     } catch (e) {
       return storageFail(e, "Couldn't make a preview of this document — download it instead");
     }
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       name: att.file_name,
       // SVG can carry scripts: always a download, never rendered from the panel's origin.
       download: !!sp.get("download") || att.mime === "image/svg+xml",
-      cacheControl: "private, max-age=604800, immutable",
+      cacheControl: "private, no-cache", ifNoneMatch: req.headers.get("if-none-match"),
       extra: { "x-content-type-options": "nosniff" },
     });
   } catch (e) {

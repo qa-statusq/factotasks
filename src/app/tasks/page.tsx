@@ -200,7 +200,13 @@ function TasksScreen() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Segmented value={scope} onChange={(v) => set({ scope: v === "open" ? undefined : v, status: undefined })} options={SCOPES.map((o) => ({ value: o.value, label: o.label }))} aria-label="Scope" />
-            <Button onClick={() => composer.open({ app_id: filters.app && filters.app !== "general" ? filters.app : null })}>
+            <Button onClick={() => composer.open({
+                  // The list's filters carry into the new task: its app (and platform), and the meeting series.
+                  app_id: filters.app && filters.app !== "general" && filters.kind !== "general" ? filters.app : null,
+                  platform: filters.platform === "android" || filters.platform === "ios" ? filters.platform : null,
+                  series_id: filters.series && /^[0-9a-f-]{36}$/i.test(filters.series) ? filters.series : null,
+                  series_name: seriesData?.series.find((s) => s.id === filters.series)?.name ?? null,
+                })}>
               <IconPlus size={16} /> New task
             </Button>
           </div>

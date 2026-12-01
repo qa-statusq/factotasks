@@ -28,6 +28,8 @@ export interface ServeOptions {
   head?: { bytes: Uint8Array; replaces: number } | null;
   /** Extra response headers (e.g. nosniff). */
   extra?: Record<string, string>;
+  /** The request's If-None-Match: a file the browser already holds answers 304 (no bytes; access was checked). */
+  ifNoneMatch?: string | null;
 }
 
 /** Printable ASCII only — what the plain filename= parameter may carry. */
@@ -51,6 +53,15 @@ export async function serveDriveFile(rangeHeader: string | null, o: ServeOptions
   headers.set("cache-control", o.cacheControl);
   headers.set("content-disposition", `${o.download ? "attachment" : "inline"}; filename="${asciiName(o.name)}"; filename*=UTF-8''${encodeURIComponent(o.name)}`);
   for (const [k, v] of Object.entries(o.extra ?? {})) headers.set(k, v);
+  // A stored file never changes under its id: its id is its version. With "private, no-cache" the browser
+  // keeps the bytes but asks every time — so a signed-out browser can't reopen it, and a signed-in one
+  // gets a 304 at once.
+  const etag = `"${o.fileId}${head ? `-${head.replaces}` : ""}"`;
+  headers.set("etag", etag);
+  if (!rangeHeader && o.ifNoneMatch && o.ifNoneMatch.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
+    headers.delete("content-type");
+    return new Response(null, { status: 304, headers });
+  }
 
   // Which bytes: the asked range (open-ended or too long → cut to one piece), or the whole file when it fits in one.
   let a = 0;

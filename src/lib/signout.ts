@@ -53,7 +53,8 @@ export async function signOut(): Promise<boolean> {
   // This browser's push subscription belongs to the person signing out: drop
   // it (best effort, bounded) so the next person here never gets their alerts.
   try {
-    await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 2500))]);
+    // Short: a slow push service (Safari) must not hold the sign-out up.
+    await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 1200))]);
   } catch {
     /* best effort */
   }

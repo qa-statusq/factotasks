@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
+import { useLeave } from "@/lib/nav-history";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/field";
@@ -41,7 +42,7 @@ import { StickyAside } from "@/components/ui/sticky-aside";
 
 export default function TaskPage() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
+  const leave = useLeave();
   const key = `/api/tasks/${id}`;
   const { toast } = useToast();
   const gone = useRef(false);
@@ -50,7 +51,7 @@ export default function TaskPage() {
       if ((e as { status?: number }).status === 404 && !gone.current) {
         gone.current = true;
         toast("That task was deleted, or it isn't on an app you belong to", "error");
-        router.replace("/tasks");
+        leave([`/tasks/${id}`], "/tasks");
       }
     },
   });
@@ -91,7 +92,7 @@ function initialFrom(task: TaskDetail): TaskFormValues {
 }
 
 function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) {
-  const router = useRouter();
+  const leave = useLeave();
   const { toast } = useToast();
   const { confirm } = useDialog();
   const { me, isAdmin } = useSession();
@@ -164,11 +165,16 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
     const ref = taskRef(task.number);
     dropEverywhere(task.id, ["/api/tasks", "/api/dashboard", "/api/approvals", "/api/meetings/"]);
     toast(`${ref} deleted`);
-    router.replace("/tasks");
+    // Back to the screen it was opened from (the meeting, the app, the filtered list), else the task list.
+    leave([`/tasks/${task.id}`], "/tasks");
     const { ok, data } = await deleteJson(cacheKey);
     settleDelete(task.id);
     mutatePrefix("/api/tasks");
     mutate("/api/dashboard");
+    // The screen we returned to shows its counts and lists fresh (a meeting's lists, an app's numbers, versions).
+    mutatePrefix("/api/meetings/");
+    mutatePrefix("/api/apps");
+    mutatePrefix("/api/releases");
     if (!ok) toast(data?.error ? `Couldn't delete ${ref}: ${data.error}` : `Couldn't delete ${ref} — it is back`, "error");
   }
 
@@ -271,7 +277,10 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
           <Timeline task={task} />
         </div>
 
-        <Details task={task} />
+        {/* Phones: the details (status, people, approval) come first, not below every comment and the history. */}
+        <div className="order-first min-w-0 lg:order-none">
+          <Details task={task} />
+        </div>
       </div>
 
       {editing && (
@@ -480,6 +489,10 @@ function Comments({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const [allComments, setAllComments] = useState(false);
+  const COMMENT_PEEK = 10;
+  const hiddenCount = allComments ? 0 : Math.max(0, task.comments.length - COMMENT_PEEK);
+  const shownComments = hiddenCount ? task.comments.slice(-COMMENT_PEEK) : task.comments;
 
   async function send() {
     const text = body.trim();
@@ -519,9 +532,14 @@ function Comments({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) {
       <header className="border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
         Comments {task.comments.length > 0 && <span className="font-normal text-ink-subtle">{task.comments.length}</span>}
       </header>
+      {hiddenCount > 0 && (
+        <button type="button" onClick={() => setAllComments(true)} className="w-full border-b border-line/70 px-4 py-2 text-left text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+          Show {hiddenCount} earlier comment{hiddenCount === 1 ? "" : "s"}
+        </button>
+      )}
       {task.comments.length > 0 && (
         <ul className="divide-y divide-line/70">
-          {task.comments.map((c) => {
+          {shownComments.map((c) => {
             const mine = c.author?.id === me?.id;
             return (
               <li key={c.id} className="flex gap-3 px-4 py-3">
@@ -576,11 +594,12 @@ function Comments({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) {
               }
             }}
             rows={2}
-            placeholder="Write a comment… (Ctrl+Enter)"
+            placeholder="Write a comment…"
             maxLength={LIMITS.comment}
             className="py-2"
           />
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-3">
+            <span className="hidden text-[11.5px] text-ink-subtle sm:inline">Ctrl+Enter to post</span>
             <Button size="sm" onClick={send} disabled={busy || !body.trim()}>
               {busy ? <Spinner /> : <IconSend size={14} />} Post
             </Button>

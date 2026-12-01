@@ -100,7 +100,7 @@ export async function proxy(req: NextRequest) {
     // The store-icon relay (/api/icon) sets its own long-lived cache header;
     // everything else dynamic is personal and must not be cached.
     // (Also exempt: a task attachment's file. It never changes under its id, so the route marks it
-    // privately cacheable — opened once, then instant; signing out clears it with Clear-Site-Data.)
+    // privately cacheable with revalidation — kept by the browser, re-checked on every open (304), so it never opens signed out.)
     if (!pathname.startsWith("/api/icon") && !ATTACHMENT_FILE.test(pathname)) res.headers.set("Cache-Control", "no-store, must-revalidate");
     res.headers.delete("x-powered-by");
     res.headers.delete("x-nextjs-cache");

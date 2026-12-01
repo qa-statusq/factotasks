@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-041
+supabase/migrations/     numbered incremental migrations 001-042
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -93,6 +93,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   (`advanceIdle`) when no tab is open. `lib/gemini.ts`: minimal thinking; a busy/slow model hands over to the next at once; 429 rotates keys.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
+- A released version shows in ONE meeting: the one whose window holds `releases.marked_released_at` (042, set by trigger;
+  `released_at` is the release day, often back-dated), or while it still carries an open task of that meeting.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.

@@ -249,8 +249,9 @@ export async function syncTargets(taskId: string, raw: { app_id: string; platfor
 /** Link ONE target of a task to a version (the target matching the release's app + platform). */
 export async function linkTargetToRelease(taskId: string, releaseId: string): Promise<boolean> {
   const sb = getSupabase();
-  const { data: rel } = await sb.from("releases").select("app_id, platform").eq("id", releaseId).maybeSingle();
-  if (!rel) return false;
+  const { data: rel } = await sb.from("releases").select("app_id, platform, status").eq("id", releaseId).maybeSingle();
+  // A version already out ships what is added to it (or files an approval) — that is the release edit's job, not this shortcut.
+  if (!rel || rel.status === "released" || rel.status === "rolled_back") return false;
   const { data } = await sb.from("task_targets").update({ release_id: releaseId }).eq("task_id", taskId).eq("app_id", rel.app_id as string).eq("platform", rel.platform as string).is("released_at", null).select("task_id");
   return !!data?.length;
 }

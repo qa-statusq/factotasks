@@ -29,6 +29,8 @@ export default function ReleasesPage() {
   const { data, loading, error, refresh } = useCachedFetch<{ releases: Release[] }>(url);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<Release | null>(null);
+  const [allMonths, setAllMonths] = useState(false);
+  const MONTH_PEEK = 3;
   const canAdd = isAdmin || apps.some((a) => a.members.some((m) => m.user.id === me?.id));
 
   const releases = data?.releases ?? [];
@@ -117,7 +119,7 @@ export default function ReleasesPage() {
                 </CardBody>
               </Card>
             )}
-            {months.map(([key, list]) => (
+            {(allMonths ? months : months.slice(0, MONTH_PEEK)).map(([key, list]) => (
               <Card key={key} className="overflow-hidden">
                 <CardHeader>
                   <CardTitle>
@@ -131,6 +133,11 @@ export default function ReleasesPage() {
                 </ul>
               </Card>
             ))}
+            {months.length > MONTH_PEEK && (
+              <Button variant="secondary" size="sm" onClick={() => setAllMonths((v) => !v)} className="self-start">
+                {allMonths ? "Show only the last 3 months" : `Show ${months.length - MONTH_PEEK} older month${months.length - MONTH_PEEK === 1 ? "" : "s"}`}
+              </Button>
+            )}
             {dropped.length > 0 && (
               <Card className="overflow-hidden">
                 <CardHeader>

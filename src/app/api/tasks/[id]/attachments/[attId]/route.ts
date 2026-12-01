@@ -42,7 +42,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (sp.get("preview") && att.drive_file_id && isOfficeDoc(att.mime as string)) {
     try {
       const pv = await officePreview("task_attachments", { id: att.id as string, mime: att.mime as string, file_name: att.file_name as string, drive_file_id: att.drive_file_id, preview_file_id: att.preview_file_id });
-      return await serveDriveFile(req.headers.get("range"), { fileId: pv.id, size: pv.size, mime: "application/pdf", name: `${(att.file_name as string).replace(/\.[^.]+$/, "")}.pdf`, cacheControl: "private, max-age=604800, immutable", extra: { "x-content-type-options": "nosniff" } });
+      return await serveDriveFile(req.headers.get("range"), { fileId: pv.id, size: pv.size, mime: "application/pdf", name: `${(att.file_name as string).replace(/\.[^.]+$/, "")}.pdf`, cacheControl: "private, no-cache", ifNoneMatch: req.headers.get("if-none-match"), extra: { "x-content-type-options": "nosniff" } });
     } catch (e) {
       return storageFail(e, "Couldn't make a preview of this document — download it instead");
     }
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         name: att.file_name as string,
         download: asDownload,
         // A stored attachment never changes under its id: the browser keeps it (fetched once, then instant).
-        cacheControl: "private, max-age=604800, immutable",
+        cacheControl: "private, no-cache", ifNoneMatch: req.headers.get("if-none-match"),
         extra: { "x-content-type-options": "nosniff" },
       });
     } catch (e) {
@@ -80,7 +80,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const v = up.headers.get(h);
     if (v) headers.set(h, v);
   }
-  headers.set("cache-control", "private, max-age=604800, immutable");
+  headers.set("cache-control", "private, no-store");
   headers.set("x-content-type-options", "nosniff");
   const fname = att.file_name as string;
   headers.set("content-disposition", `${asDownload ? "attachment" : "inline"}; filename="${asciiName(fname)}"; filename*=UTF-8''${encodeURIComponent(fname)}`);

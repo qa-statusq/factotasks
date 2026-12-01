@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, memberJson } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
-import { cleanLine, cleanText, isUuid, parseUuidList } from "@/lib/validate";
+import { cleanLine, cleanText, isUniqueViolation, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
 import { getSettings } from "@/lib/settings";
 import { loadMeeting, normalizeScope } from "@/lib/meetings";
@@ -135,8 +135,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (ser) patch.app_ids = ser.app_ids ?? [];
     }
   } else if (b.status === "open" && cur.status !== "open") {
+    const sid = ((patch.series_id as string | undefined) ?? (cur as { series_id?: string | null }).series_id ?? null) as string | null;
+    if (sid) {
+      const { data: other } = await getSupabase().from("meetings").select("id, title").eq("series_id", sid).eq("status", "open").neq("id", id).limit(1).maybeSingle();
+      if (other) return fail(`Only one meeting of a series can be open at a time — close “${other.title}” first, then reopen this one.`, 409);
+    }
     patch.status = "open";
     patch.finalized_at = null;
+    // (041) Reopened: its after-meeting task list is open again (the check is redone after the next close).
+    patch.tasks_checked_at = null;
+    patch.tasks_checked_by = null;
     // Reopened by hand = stays open until closed by hand; otherwise the sweep would close it again at once.
     if (!("auto_close" in patch)) patch.auto_close = false;
     changes.push("reopened");
@@ -159,7 +167,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // Asking for the state the meeting is already in is not an error (a retried request, two admins).
   if (!Object.keys(patch).length) return typeof b.status === "string" && b.status === cur.status ? ok({ unchanged: true }) : fail("Nothing to update");
   const { error } = await getSupabase().from("meetings").update(patch).eq("id", id);
-  if (error) return serverError(error);
+  if (error) {
+    // Two admins at the same moment: the other meeting was reopened in between.
+    if (isUniqueViolation(error)) return fail("Another meeting of this series is open — close it first, then reopen this one.", 409);
+    return serverError(error);
+  }
   after(() => logActivity({ action: "meeting.update", entityType: "meeting", entityId: id, summary: `Updated meeting “${(patch.title as string) || cur.title}” (${changes.join(", ")})` }));
   return ok();
 }

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState, useRef } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
+import { useLeave } from "@/lib/nav-history";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Textarea } from "@/components/ui/field";
@@ -14,7 +15,7 @@ import { ReleaseStatusBadge, PlatformBadge, PriorityBadge, AppTile, TargetChips,
 import { StatusMenu } from "@/components/status-menu";
 import { DueChip, PILL_WIDTH } from "@/components/task-list";
 import { NoteComposer, NoteList } from "@/components/meeting-notes";
-import { MeetingRecordingsCard, PlayerSheet } from "@/components/recordings";
+import { MeetingRecordingsCard, PlayerSheet, TranscriptSheet } from "@/components/recordings";
 import { MeetingFilesCard } from "@/components/task-attachments";
 import { StickyAside } from "@/components/ui/sticky-aside";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
@@ -29,7 +30,7 @@ import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
 import { useCachedFetch, mutate, dropEverywhere, settleDelete } from "@/lib/client-cache";
 import { useDocumentTitle } from "@/lib/use-document-title";
-import { buildAgenda, notesByTask, nameLabels, packPeople, ownerText, type AgendaGroup } from "@/lib/meeting-agenda";
+import { buildAgenda, notesByTask, nameLabels, packPeople, ownerText, isNoApps, type AgendaGroup } from "@/lib/meeting-agenda";
 import { postJson, deleteJson } from "@/lib/http";
 import { When } from "@/components/ui/live-time";
 import { DateInput, istLocalToIso, isoToIstLocal } from "@/components/ui/date-input";
@@ -49,14 +50,14 @@ const SEP = "\u00a0· ";
 
 export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
+  const leave = useLeave();
   const key = `/api/meetings/${id}`;
   const { toast } = useToast();
   const { data, loading, error, refresh } = useCachedFetch<DeckPack>(key, {
     onError: (e) => {
       if ((e as { status?: number }).status === 404) {
         toast("That meeting no longer exists", "error");
-        router.replace("/meetings");
+        leave([`/meetings/${id}`], "/meetings");
       }
     },
   });
@@ -68,7 +69,7 @@ export default function MeetingPage() {
 }
 
 function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string }) {
-  const router = useRouter();
+  const leave = useLeave();
   const { toast } = useToast();
   const { confirm } = useDialog();
   const { isAdmin } = useSession();
@@ -121,14 +122,16 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
   const recCount = recs?.recordings.length ?? 0;
   const playable = (recs?.recordings ?? []).filter((r) => r.status === "ready");
   const [playing, setPlaying] = useState<Recording | null>(null);
-  const hasPoints = playable.some((r) => r.transcript_status === "done");
+  const withPoints = playable.filter((r) => r.transcript_status === "done");
+  const hasPoints = withPoints.length > 0;
+  const [pointsOf, setPointsOf] = useState<Recording | null>(null);
   async function remove() {
     if (!(await confirm({ title: "Delete this meeting?", message: "Its minutes go too, and its files and recordings are deleted permanently. Tasks are untouched.", confirmLabel: "Delete", tone: "danger" }))) return;
     // Goes at once — out of every list, and off this page; the server catches up in the
     // background and the meeting comes back only if that fails.
     dropEverywhere(m.id, ["/api/meetings", "/api/recordings"]);
     toast("Meeting deleted");
-    router.replace("/meetings");
+    leave([`/meetings/${m.id}`], "/meetings");
     const { ok, data } = await deleteJson(cacheKey);
     settleDelete(m.id);
     mutate("/api/meetings");
@@ -169,8 +172,8 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           <Link href={`/meetings/${m.id}/present`} onClick={() => tabMemSet("ft_deck_from", m.id)} className={buttonClass("primary", "sm")}>
             <IconMaximize size={14} /> Present
           </Link>
-          <Link href={`/meetings/${m.id}/print`} target="_blank" rel="noopener" className={buttonClass("secondary", "sm")} title="Minutes as an A4 document — print or save as PDF">
-            <IconPrint size={14} /> Print
+          <Link href={`/meetings/${m.id}/print`} target="_blank" rel="noopener" className={buttonClass("secondary", "sm")} title="Minutes as an A4 document — print or save as PDF" aria-label="Print minutes">
+            <IconPrint size={14} /> <span className="hidden sm:inline">Print</span>
           </Link>
           {canRecordMeeting(m) && <RecordButton meetingId={m.id} title={m.title} />}
           {recCount > 0 && (
@@ -188,7 +191,12 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             </Button>
           )}
           {hasPoints && (
-            <button type="button" onClick={() => document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" })} className={buttonClass("success", "sm")} title="This meeting's recording has its action items — open them from Recordings">
+            <button
+              type="button"
+              onClick={() => (withPoints.length === 1 ? setPointsOf(withPoints[0]) : document.getElementById("recordings")?.scrollIntoView({ behavior: "smooth", block: "start" }))}
+              className={buttonClass("success", "sm")}
+              title={withPoints.length === 1 ? "Open the action items heard in the recording" : "Several recordings have action items — pick one in Recordings"}
+            >
               <IconCheck size={13} /> Action items
             </button>
           )}
@@ -202,7 +210,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
                   series_id: m.series_id ?? null,
                   series_name: pack.series?.name ?? null,
                   // A meeting about one app: the task ships on it (both platforms; trimmed to what the app has).
-                  app_id: m.app_ids?.length === 1 ? m.app_ids[0] : null,
+                  app_id: m.app_ids?.length === 1 && !isNoApps(m.app_ids) ? m.app_ids[0] : null,
                   // (041) Made from the meeting page: given in this meeting (counts in its task check).
                   origin_meeting_id: m.id,
                   origin_meeting_title: m.title,
@@ -217,8 +225,8 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             </Button>
           )}
           {canAdd && (
-            <Button variant="secondary" size="sm" onClick={() => setAdding(true)} title="Pin an existing task to this meeting">
-              <IconLink size={14} /> Add existing
+            <Button variant="secondary" size="sm" onClick={() => setAdding(true)} title="Pin a task that already exists to this meeting's agenda (to discuss it). A task given in this meeting: use New task.">
+              <IconLink size={14} /> Pin existing
             </Button>
           )}
           {isAdmin && !finalized && (
@@ -334,6 +342,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
         />
       )}
       {playing && <PlayerSheet r={playing} onClose={() => setPlaying(null)} />}
+      {pointsOf && <TranscriptSheet r={pointsOf} onClose={() => setPointsOf(null)} />}
       {adding && <AddTaskSheet meetingId={m.id} cacheKey={cacheKey} pinned={pack.pinned ?? []} onClose={() => setAdding(false)} />}
     </div>
   );
@@ -350,6 +359,9 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "su
 
 function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onNote, meetingId }: { group: AgendaGroup; notes: Map<string, MeetingNote[]>; labels: Map<string, string>; cacheKey: string; readOnly: boolean; canUnpin: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
   const [showDone, setShowDone] = useState(g.done.length <= 5);
+  const [allOpen, setAllOpen] = useState(false);
+  const OPEN_PEEK = 10;
+  const pendingShown = allOpen ? g.pending : g.pending.slice(0, OPEN_PEEK);
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-surface">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/80 bg-canvas/60 px-3 py-2 sm:px-4">
@@ -372,10 +384,16 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onN
       )}
       {g.pending.length > 0 && (
         <ul className="divide-y divide-line/70">
-          {g.pending.map((t) => (
+          {pendingShown.map((t) => (
             <AgendaRow key={t.id} task={t} notes={notes.get(t.id) || []} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={onNote} meetingId={meetingId} />
           ))}
         </ul>
+      )}
+      {g.pending.length > OPEN_PEEK && (
+        <button type="button" onClick={() => setAllOpen((v) => !v)} className="flex w-full items-center gap-1.5 border-t border-line/70 px-4 py-1.5 text-[12px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+          <IconChevronDown size={13} className={cn("transition-transform", allOpen && "rotate-180")} />
+          {allOpen ? "Show fewer open tasks" : `Show all ${g.pending.length} open tasks`}
+        </button>
       )}
       {g.done.length > 0 && (
         <>
@@ -397,6 +415,8 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onN
 
 function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }) {
   const desc = r.description?.trim();
+  const [allTasks, setAllTasks] = useState(false);
+  const TASK_PEEK = 5;
   const when =
     r.status === "released" && r.released_at ? (
       <>
@@ -422,7 +442,7 @@ function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }
           </div>
           {r.tasks && r.tasks.length > 0 && (
             <ul className="mt-1.5 divide-y divide-line/60 rounded-lg bg-surface ring-1 ring-inset ring-line/70">
-              {r.tasks.map((t) => (
+              {(allTasks ? r.tasks : r.tasks.slice(0, TASK_PEEK)).map((t) => (
                 <li key={t.id} className="px-2.5 py-1.5">
                   <div className="flex items-baseline gap-1.5 text-[12.5px]">
                     <span className="shrink-0 tabular-nums whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
@@ -442,6 +462,13 @@ function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }
                   <ClampedText text={t.description} rich lines={2} className="mt-0.5 text-[12px] text-ink-muted" />
                 </li>
               ))}
+              {r.tasks.length > TASK_PEEK && (
+                <li>
+                  <button type="button" onClick={() => setAllTasks((v) => !v)} className="w-full px-2.5 py-1.5 text-left text-[12px] font-medium text-ink-muted hover:text-ink">
+                    {allTasks ? "Show fewer" : `Show all ${r.tasks.length} tasks in this version`}
+                  </button>
+                </li>
+              )}
             </ul>
           )}
           {desc ? <ClampedText text={desc} lines={3} className="mt-1.5 text-[12.5px] leading-relaxed text-ink-muted" /> : !r.tasks?.length && <p className="mt-0.5 text-[12px] text-ink-subtle">No release notes.</p>}

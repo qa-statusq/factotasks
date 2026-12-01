@@ -371,7 +371,7 @@ const pointLine = (a: Point) => `${a.app ? `[${a.app}] ` : ""}${a.text}${a.owner
  * points, whatever language was spoken. Started here, then it runs in the background (any open
  * panel tab moves it on, the server's cron when none is): close this, come back, see the progress.
  */
-function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
+export function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
   const { isAdmin } = useSession();
   const { toast } = useToast();
   const { confirm } = useDialog();
@@ -467,12 +467,12 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
         <div className="flex flex-col gap-4">
           {running && (
             <div className="rounded-lg border border-line bg-canvas/60 p-3">
-              <div className="flex items-center gap-2 text-[13px] text-ink">
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
                 <Spinner />
-                <span className="font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : t.total > 1 ? `Listening to the recording — ${t.done} of ${t.total - 1} parts done…` : "Listening to the recording…"}</span>
-                <span className="ml-auto text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
+                <span className="min-w-0 flex-1 basis-[11rem] font-medium">{lastPiece && t.total > 1 ? "Putting the list together…" : t.total > 1 ? `Listening to the recording — ${t.done} of ${t.total - 1} parts done…` : "Listening to the recording…"}</span>
+                <span className="text-[12px] tabular-nums text-ink-subtle">{pct}%</span>
                 {isAdmin && (
-                  <Button variant="secondary" size="sm" onClick={cancel} disabled={busy} className="ml-1 h-7 px-2.5 text-[12px]">
+                  <Button variant="secondary" size="sm" onClick={cancel} disabled={busy} className="h-7 px-2.5 text-[12px]">
                     Cancel
                   </Button>
                 )}
@@ -488,11 +488,13 @@ function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) 
           )}
           {t.status === "failed" && (
             <div className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-3 text-[12.5px] text-red-800">
-              <span>{t.error || "It stopped with a problem."}</span>
-              {isAdmin && (
+              <span className="break-words">{t.error || "It stopped with a problem."}</span>
+              {isAdmin ? (
                 <Button size="sm" variant="secondary" onClick={() => start("restart")} disabled={busy}>
                   <IconRefresh size={13} /> Try again
                 </Button>
+              ) : (
+                <span className="text-[12px] text-red-700/80">An admin can try again from here.</span>
               )}
             </div>
           )}
@@ -520,9 +522,9 @@ function PointList({ title, items, onCopy }: { title: string; items: Point[]; on
       </h3>
       <ol className="flex flex-col divide-y divide-line/60 rounded-lg border border-line/70">
         {items.map((a, i) => (
-          <li key={i} className="group flex items-start gap-2.5 px-3 py-2 text-[13px]">
+          <li key={i} className="group flex items-start gap-2 px-2.5 py-2 text-[13px] sm:gap-2.5 sm:px-3">
             <span className="mt-px w-5 shrink-0 text-right tabular-nums text-ink-subtle">{i + 1}.</span>
-            <span className="min-w-0 flex-1">
+            <span className="min-w-0 flex-1 break-words">
               <span className="text-ink">{a.text}</span>
               {(a.app || a.owner || a.due) && (
                 <span className="mt-0.5 flex flex-wrap gap-1.5">
@@ -532,7 +534,7 @@ function PointList({ title, items, onCopy }: { title: string; items: Point[]; on
                 </span>
               )}
             </span>
-            <button type="button" onClick={() => onCopy(a)} className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-ink-subtle opacity-60 hover:bg-canvas hover:text-ink hover:opacity-100 group-hover:opacity-100" title="Copy this point">
+            <button type="button" onClick={() => onCopy(a)} className="shrink-0 rounded px-1.5 py-1 text-[11.5px] text-ink-subtle opacity-80 sm:py-0.5 sm:opacity-60 hover:bg-canvas hover:text-ink hover:opacity-100 group-hover:opacity-100" title="Copy this point">
               Copy
             </button>
           </li>

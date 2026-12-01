@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { closeForNavigation } from "@/components/ui/use-modal-chrome";
 import { TaskFormSheet, type TaskFormValues, type TargetRef } from "@/components/task-form";
 import { useToast } from "@/components/ui/toast";
+import { useSession } from "@/components/providers/session-provider";
 import { mutate, mutatePrefix } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import type { Platform, Priority, TaskType } from "@/lib/domain";
@@ -69,6 +70,7 @@ function initialTargets(d: ComposerDefaults): TargetRef[] {
 function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: () => void }) {
   const router = useRouter();
   const { toast } = useToast();
+  const { me } = useSession();
 
   async function create(values: TaskFormValues, open: boolean, another = false): Promise<string | null> {
     const { ok, data } = await postJson<{ task?: TaskCard; error?: string }>("/api/tasks", { ...values, release_id: defaults.release_id ?? null });
@@ -77,7 +79,8 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
     mutatePrefix("/api/tasks");
     mutatePrefix("/api/releases");
     mutate("/api/dashboard");
-    mutate("/api/apps");
+    mutatePrefix("/api/apps"); // the app pages' counts too
+    mutatePrefix("/api/meetings/"); // a series task joins open meetings (and a closed one's follow-up list)
     defaults.onCreated?.(data.task);
     toast(`Task T-${data.task.number} created`);
     if (another) return null; // "Create another": the form stays open for the next one
@@ -93,7 +96,8 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
       initial={{
         targets: initialTargets(defaults),
         general_app_ids: defaults.general_app_ids ?? [],
-        assignee_ids: defaults.assignee_ids ?? [],
+        // The person creating it is assigned by default (the form drops them if they can't be — not on the task's app).
+        assignee_ids: defaults.assignee_ids ?? (me ? [me.id] : []),
         type: defaults.type,
         priority: defaults.priority,
         series_id: defaults.series_id ?? null,

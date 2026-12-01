@@ -262,8 +262,8 @@ export function TaskFormSheet({
   // Only platforms the app really has: a form opened with an app pre-selected (a meeting's or
   // an app page's "New task") may name both, and the server refuses a platform the app lacks.
   const targets = useMemo(
-    () => (apps.length ? rawTargets.filter((t) => apps.some((a) => a.id === t.app_id && (t.platform === "android" ? a.has_android : a.has_ios))) : rawTargets),
-    [apps, rawTargets]
+    () => (appsData ? rawTargets.filter((t) => apps.some((a) => a.id === t.app_id && (t.platform === "android" ? a.has_android : a.has_ios))) : rawTargets),
+    [appsData, apps, rawTargets]
   );
   const [type, setType] = useState<TaskType>(initial?.type ?? "feature");
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? "medium");
@@ -282,6 +282,10 @@ export function TaskFormSheet({
   // The apps the task is on: where it ships, or a general task's apps (same people rule for both).
   const onApps = useMemo<TargetRef[]>(() => (targets.length ? targets : generalApps.map((app_id) => ({ app_id, platform: "android" as const }))), [targets, generalApps]);
   const users = useMemo(() => eligibleFor(onApps), [eligibleFor, onApps]);
+  // Creating: only people who can be assigned (a default — the creator — not on the chosen app is left out
+  // instead of failing on save). Editing keeps the list as it is; the server explains any problem.
+  const listsReady = !!usersData && !!appsData;
+  const pickedAssignees = useMemo(() => (mode === "create" && listsReady ? assignees.filter((id) => users.some((u) => u.id === id)) : assignees), [mode, listsReady, assignees, users]);
   const targetAppNames = useMemo(() => apps.filter((a) => onApps.some((t) => t.app_id === a.id)).map((a) => a.name), [apps, onApps]);
   const prune = (on: TargetRef[]) => {
     if (!usersData || !appsData) return; // lists still loading: nothing to prune against yet
@@ -354,7 +358,7 @@ export function TaskFormSheet({
       general_app_ids: targets.length ? [] : generalApps,
       type,
       priority,
-      assignee_ids: assignees,
+      assignee_ids: pickedAssignees,
       due_date: due || null,
       labels: allLabels,
       estimate_hours: estimate ? Number(estimate) : null,
@@ -413,7 +417,7 @@ export function TaskFormSheet({
       setTitle("");
       setDescription("");
       setLabelDraft("");
-      setBase({ targets: rawTargets, general: generalApps, type, priority, assignees, due, labels: values.labels, estimate, seriesId, originId, title: "", description: "" });
+      setBase({ targets: rawTargets, general: generalApps, type, priority, assignees: pickedAssignees, due, labels: values.labels, estimate, seriesId, originId, title: "", description: "" });
       setLabels(values.labels);
       setBusy(false);
       titleRef.current?.focus();
@@ -493,9 +497,9 @@ export function TaskFormSheet({
         </div>
 
         <Field label="Assignees">
-          {!usersData && usersErr ? <LoadError title="Couldn't load teammates" onRetry={usersRetry} /> : <PeoplePicker users={users} value={assignees} onChange={setAssignees} max={LIMITS.assigneesPerTask} placeholder={!usersData ? "Loading teammates…" : onApps.length && !users.length ? "No one is on this app yet" : "Assign teammates…"} />}
+          {!usersData && usersErr ? <LoadError title="Couldn't load teammates" onRetry={usersRetry} /> : <PeoplePicker users={users} value={pickedAssignees} onChange={setAssignees} max={LIMITS.assigneesPerTask} placeholder={!usersData ? "Loading teammates…" : onApps.length && !users.length ? "No one is on this app yet" : "Assign teammates…"} />}
           {onApps.length > 0 && <p className="text-[11.5px] text-ink-subtle">Members of {targetAppNames.join(" / ") || "the chosen app"} only. An admin adds people from the app&rsquo;s Members tab.</p>}
-          {me && !assignees.includes(me.id) && users.some((u) => u.id === me.id) && (
+          {me && !pickedAssignees.includes(me.id) && users.some((u) => u.id === me.id) && (
             <button type="button" onClick={() => setAssignees((a) => [...a, me.id])} className="self-start text-xs font-medium text-brand-700 hover:text-brand-800">
               + Assign to me
             </button>

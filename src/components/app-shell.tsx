@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -28,6 +28,7 @@ import { OFFLINE_FAVICON } from "@/lib/offline-favicon";
 import { Avatar } from "@/components/ui/avatar";
 import { Spinner } from "@/components/ui/misc";
 import DocumentTitle from "@/components/document-title";
+import { NavTracker } from "@/lib/nav-history";
 import { PushPrompt } from "@/components/push-prompt";
 import { usePushBridge } from "@/lib/use-push-bridge";
 import { ScrollToTop } from "@/components/ui/scroll-to-top";
@@ -567,6 +568,10 @@ export default function AppShell({ children, navHint }: { children: React.ReactN
               <TaskComposerProvider>{presenting ? children : <Shell navHint={navHint}>{children}</Shell>}</TaskComposerProvider>
               <RecorderOverlay />
               <SignedInRunner />
+              {/* Remembers the pages visited in this tab, so a page that has to close returns to where you came from. */}
+              <Suspense fallback={null}>
+                <NavTracker />
+              </Suspense>
             </RecorderProvider>
           </ClockProvider>
         </SessionProvider>

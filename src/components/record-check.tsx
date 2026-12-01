@@ -271,7 +271,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
         className="flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up sm:max-w-[40rem] sm:rounded-2xl"
       >
         {/* Header: what this is, for which meeting, and the three checks at a glance. */}
-        <div className="shrink-0 border-b border-line px-5 pb-3.5 pt-4">
+        <div className="shrink-0 border-b border-line px-4 pb-3.5 pt-4 sm:px-5">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 id="rec-check-title" className="flex items-center gap-2 text-[17px] font-semibold leading-tight tracking-[-0.01em] text-ink">
@@ -305,15 +305,15 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
           </ol>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5">
           {/* Screen: a big preview, or one clear way to choose what to share. */}
           {screen && (
             <section aria-label="Screen">
               <div className={cn("relative overflow-hidden rounded-xl ring-1 ring-inset", display ? "bg-black ring-line" : "bg-canvas ring-line")}>
                 {display ? (
-                  <video ref={videoRef} muted playsInline autoPlay className="aspect-video w-full object-contain" aria-label="Preview of the shared screen" />
+                  <video ref={videoRef} muted playsInline autoPlay className="aspect-video max-h-[min(30vh,16rem)] w-full object-contain" aria-label="Preview of the shared screen" />
                 ) : (
-                  <div className="flex aspect-video flex-col items-center justify-center gap-3 px-6 text-center">
+                  <div className="flex flex-col items-center justify-center gap-3 px-4 py-6 text-center sm:px-6 [@media(min-height:820px)]:py-10">
                     <span className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-ink-muted ring-1 ring-line">
                       <IconMonitor size={20} />
                     </span>
@@ -378,7 +378,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                   </Button>
                   {screen && (
                     <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
-                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="accent-ink" /> Record without a microphone
+                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without a microphone
                     </label>
                   )}
                 </div>
@@ -393,7 +393,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                         setMicHeard(false);
                         void openMic(e.target.value);
                       }}
-                      className="h-8 w-full truncate rounded-lg border border-line bg-surface px-2 text-[12px] text-ink"
+                      className="h-9 w-full truncate rounded-lg border border-line bg-surface px-2 text-[16px] text-ink sm:h-8 sm:text-[12px]"
                       aria-label="Microphone"
                     >
                       {devices.map((d, i) => (
@@ -407,7 +407,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                   )}
                   {!micHeard && screen && (
                     <label className="flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
-                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="accent-ink" /> Can&apos;t speak now — it&apos;s fine
+                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Can&apos;t speak now — it&apos;s fine
                     </label>
                   )}
                 </div>
@@ -450,7 +450,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                       </Button>
                     )}
                     <label className="flex items-center gap-1.5 text-[11.5px] text-ink-muted">
-                      <input type="checkbox" checked={waiveSys} onChange={(e) => setWaiveSys(e.target.checked)} className="accent-ink" /> Record without it (microphone only)
+                      <input type="checkbox" checked={waiveSys} onChange={(e) => setWaiveSys(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without it (microphone only)
                     </label>
                   </div>
                 ) : (
@@ -461,9 +461,9 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-canvas/50 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-canvas/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
           <p className={cn("min-w-0 text-[12px]", ready ? "font-medium text-emerald-700" : "text-ink-subtle")}>{ready ? "Everything is ready." : screen && !display ? "Choose what to share to continue." : "Waiting for every check…"}</p>
-          <div className="flex shrink-0 gap-2">
+          <div className="flex shrink-0 gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
             <Button variant="secondary" size="sm" onClick={onCancel}>
               Cancel
             </Button>

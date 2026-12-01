@@ -69,7 +69,7 @@ export function AddTaskSheet({ meetingId, cacheKey, pinned, onClose }: { meeting
   }
 
   return (
-    <Sheet title="Add tasks to this meeting" description={isAdmin ? "Pinned tasks stay on the agenda whatever their app or date." : "Pinned tasks stay on the agenda whatever their app or date. An admin can take one off again."} onClose={onClose}>
+    <Sheet title="Pin tasks to this meeting's agenda" description={`Pinned tasks stay on the agenda to discuss, whatever their app or date${isAdmin ? "" : " (an admin can take one off again)"}. They don't count as tasks given in this meeting — for those, use New task.`} onClose={onClose}>
       <div className="flex flex-col gap-3">
         <div className="relative">
           <IconSearch size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-subtle" />
