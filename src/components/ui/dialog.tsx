@@ -158,7 +158,7 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
           // FROM inside another dialog — a destructive action in the team sheet,
           // say — so it has to sit above every one of them. At its previous
           // z-50 it would have opened silently behind that sheet.
-          className="fixed inset-0 z-[120] flex items-end justify-center overscroll-contain bg-black/50 sm:items-center sm:p-4"
+          className="fixed inset-0 z-[120] flex items-end justify-center overscroll-contain bg-ink/55 sm:items-center sm:p-4"
           {...backdrop}
         >
           <div

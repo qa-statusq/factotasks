@@ -541,7 +541,7 @@ function EditMeetingSheet({ title, heldAt, autoClose, seriesName, seriesAutoClos
           <p className="mb-1 text-xs text-ink-subtle">How this meeting ends. Closing locks the minutes; open tasks carry into the next meeting either way. The last two options fix it for this meeting alone.</p>
           {options.filter((o) => !oneTime || o.id !== "series").map((o) => (
             <label key={o.id} className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors", rule === o.id ? "border-ink/30 bg-canvas" : "border-line hover:bg-canvas/60")}>
-              <input type="radio" name="closing" value={o.id} checked={rule === o.id} onChange={() => setRule(o.id)} className="mt-1 accent-brand-600" />
+              <input type="radio" name="closing" value={o.id} checked={rule === o.id} onChange={() => setRule(o.id)} className="mt-1 accent-ink" />
               <span className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium text-ink">{o.label}</span>
                 <span className="text-xs text-ink-subtle">{o.hint}</span>

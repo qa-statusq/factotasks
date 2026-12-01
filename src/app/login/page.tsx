@@ -4,11 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/misc";
-import { Logo } from "@/components/ui/logo";
+import { Logo, BrandName } from "@/components/ui/logo";
 import { postJson } from "@/lib/http";
 import { clearAllCache } from "@/lib/client-cache";
-import { IconEye, IconEyeOff } from "@/components/ui/icons";
+import { IconEye, IconEyeOff, IconCheck } from "@/components/ui/icons";
 
+const POINTS = [
+  "Every app, every task, one board for the whole mobile team",
+  "Members update status — an admin reviews and approves",
+  "Release log per version, Android and iOS",
+  "Weekly MOM: carried-forward work, ready to present",
+];
 
 /** Where to land after sign-in: a same-origin path from ?next=, else home. */
 function nextPath(): string {
@@ -68,17 +74,20 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen supports-[min-height:1svh]:min-h-svh flex-col bg-canvas">
-      <main className="flex flex-1 flex-col items-center justify-center px-5 py-10">
-        <div className="w-full max-w-[380px]">
-          <div className="mb-7 flex animate-rise flex-col items-center text-center">
-            <Logo size={44} />
-            <h1 className="mt-5 text-[24px] font-semibold leading-tight tracking-[-0.025em] text-ink">Sign in to FactoTasks</h1>
-            <p className="mt-1.5 text-[13.5px] text-ink-muted">Your tasks, releases and this week&rsquo;s meeting.</p>
+    <div className="flex min-h-screen supports-[min-height:1svh]:min-h-svh bg-canvas">
+      {/* ── Form column ─────────────────────────────────────────────── */}
+      <div className="flex w-full flex-col justify-center px-5 py-10 sm:px-12 lg:w-[46%] lg:max-w-[640px]">
+        <div className="mx-auto w-full max-w-[400px]">
+          <div className="mb-9 flex items-center gap-2.5">
+            <Logo size={36} />
+            <BrandName className="text-[18px]" />
           </div>
 
-          <form onSubmit={submit} className="flex animate-rise flex-col gap-4 rounded-2xl border border-line/80 bg-surface p-5 shadow-card [animation-delay:60ms] sm:p-6">
-            <Field label="Work email">
+          <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">Welcome back</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">Sign in to see your tasks, releases and this week&rsquo;s meeting.</p>
+
+          <form onSubmit={submit} className="mt-8 flex flex-col gap-4">
+            <Field label="Email">
               <Input
                 ref={emailRef}
                 type="email"
@@ -103,14 +112,14 @@ export default function LoginPage() {
                     setPassword(e.target.value);
                     if (error) setError("");
                   }}
-                  placeholder="Your password"
+                  placeholder="Enter your password"
                   autoComplete="current-password"
                   className="h-11 pr-11"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-ink-subtle transition-colors hover:text-ink"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-ink-subtle transition-colors hover:text-ink"
                   aria-label={showPw ? "Hide password" : "Show password"}
                   title={showPw ? "Hide password" : "Show password"}
                 >
@@ -118,26 +127,45 @@ export default function LoginPage() {
                 </button>
               </div>
             </Field>
-            {error && (
-              <p role="alert" className="animate-fade-in rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700 ring-1 ring-inset ring-red-100">
-                {error}
-              </p>
-            )}
-            <Button size="lg" className="mt-1 w-full" disabled={loading}>
-              {loading ? <Spinner className="text-white" /> : "Sign in"}
+            {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-100">{error}</p>}
+            <Button size="lg" className="w-full" disabled={loading}>
+              {loading ? <Spinner /> : "Sign in"}
             </Button>
+            <p className="text-center text-xs leading-relaxed text-ink-subtle">
+              New here? Your admin creates your account and shares a temporary password.
+            </p>
           </form>
 
-          <p className="mt-5 animate-rise text-center text-[12.5px] leading-relaxed text-ink-subtle [animation-delay:120ms]">
-            New here? Your admin creates your account and shares a temporary password.
-          </p>
+          <p className="mt-10 text-center text-xs text-ink-subtle lg:text-left">© Version Systems Private Limited</p>
         </div>
-      </main>
-      <footer className="flex items-center justify-center gap-2 px-5 pb-6 text-[12px] text-ink-subtle">
-        <span className="font-medium text-ink-muted">FactoTasks</span>
-        <span aria-hidden>·</span>
-        <span>Version Systems Private Limited</span>
-      </footer>
+      </div>
+
+      {/* ── Brand panel (desktop) ────────────────────────────────────── */}
+      <div className="hidden flex-1 p-5 lg:flex">
+        <div className="theme-light relative flex flex-1 flex-col justify-center overflow-hidden rounded-2xl bg-brand-900 ring-1 ring-white/5 px-14 xl:px-20">
+          <div className="pointer-events-none absolute -right-40 -top-40 h-[30rem] w-[30rem] rounded-full bg-brand-700/30 blur-3xl" />
+          <div className="relative max-w-sm">
+            <h2 className="text-3xl font-semibold leading-snug tracking-tight text-white xl:text-[34px]">
+              One place for the
+              <br />
+              whole mobile team.
+            </h2>
+            <p className="mt-5 text-[15px] leading-relaxed text-brand-100/80">
+              Plan, build, test and ship — with every status change reviewed and every week&rsquo;s open work carried forward
+              automatically.
+            </p>
+            <ul className="mt-12 flex flex-col gap-4">
+              {POINTS.map((p) => (
+                <li key={p} className="flex items-start gap-3 text-sm text-brand-100/85">
+                  <IconCheck size={15} className="mt-0.5 shrink-0 text-brand-300" />
+                  {p}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="absolute bottom-8 left-14 text-xs text-brand-100/40 xl:left-20">Built for Android &amp; iOS product teams</p>
+        </div>
+      </div>
     </div>
   );
 }

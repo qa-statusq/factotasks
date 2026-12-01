@@ -8,8 +8,8 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-xl border border-line/80 bg-surface shadow-card",
-        hoverable && "transition-[box-shadow,transform,border-color] duration-200 ease-smooth hover:-translate-y-px hover:border-line hover:shadow-lift",
+        "rounded-xl border border-line bg-surface",
+        hoverable && "transition-colors duration-150 hover:border-ink/20",
         className
       )}
       {...props}
@@ -22,7 +22,7 @@ export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDiv
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return <h3 className={cn("text-[14px] font-semibold tracking-[-0.01em] text-ink", className)} {...props} />;
+  return <h3 className={cn("text-[13px] font-semibold tracking-[-0.01em] text-ink", className)} {...props} />;
 }
 
 export function CardBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
