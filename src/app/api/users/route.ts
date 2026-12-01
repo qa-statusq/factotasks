@@ -16,33 +16,15 @@ export const dynamic = "force-dynamic";
 async function handleGET() {
   const me = await requireAccessUser();
   if (me instanceof NextResponse) return me;
-  const admin = me.role === "admin";
-  const sb = getSupabase();
-  const [{ data, error }, photos] = await Promise.all([
-    sb
-      .from("users")
-      .select("id, email, first_name, last_name, color, department, is_active, role, title")
-      .order("first_name", { ascending: true, nullsFirst: false })
-      .order("email", { ascending: true }),
-    // (044) Read on its own and allowed to fail: the directory keeps working before migration 044 runs.
-    sb.from("users").select(admin ? "id, avatar_v, linkedin_url" : "id, avatar_v"),
-  ]);
+  const { data, error } = await getSupabase()
+    .from("users")
+    .select("id, email, first_name, last_name, color, department, is_active, role, title")
+    .order("first_name", { ascending: true, nullsFirst: false })
+    .order("email", { ascending: true });
   if (error) return serverError(error);
-  const photoOf = new Map<string, { avatar_v: number | null; linkedin_url?: string | null }>();
-  if (!photos.error) for (const p of (photos.data || []) as unknown as { id: string; avatar_v: number | null; linkedin_url?: string | null }[]) photoOf.set(p.id, p);
-  const users = (data || []).map((u) => {
-    const p = photoOf.get(String(u.id));
-    return {
-      ...brief(u),
-      role: u.role,
-      title: u.title ?? null,
-      avatar_v: p?.avatar_v ?? null,
-      // The LinkedIn URL is for admins only — never in a member's payload, not even their own.
-      ...(admin ? { linkedin_url: p?.linkedin_url ?? null } : {}),
-    };
-  });
+  const users = (data || []).map((u) => ({ ...brief(u), role: u.role, title: u.title ?? null }));
   // Members get names and teams, never addresses.
-  return NextResponse.json({ users: admin ? users : users.map((u) => ({ ...u, email: "" })) });
+  return NextResponse.json({ users: me.role === "admin" ? users : users.map((u) => ({ ...u, email: "" })) });
 }
 
 /** Invite a teammate (admin only). They sign in with the temporary password

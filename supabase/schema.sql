@@ -58,12 +58,11 @@ create table if not exists users (
 alter table users add column if not exists prefs jsonb not null default '{}';
 -- (037) Members who only take part in meetings see Meetings + Recordings (+ Inbox, profile) only.
 alter table users add column if not exists meetings_only boolean not null default false;
--- (044) Profile photo from LinkedIn: the URL is admin-only; avatar_v (ms) versions the stored copy, null = initials.
-alter table users add column if not exists linkedin_url text;
-alter table users add column if not exists avatar_v bigint;
-do $$ begin
-  alter table users add constraint users_linkedin_url_len check (linkedin_url is null or char_length(linkedin_url) <= 500);
-exception when duplicate_object then null; end $$;
+-- (045) The LinkedIn profile-photo feature (044) was removed: clean up wherever 044 ran.
+alter table users drop constraint if exists users_linkedin_url_len;
+alter table users drop column if exists linkedin_url;
+alter table users drop column if exists avatar_v;
+drop table if exists user_avatars;
 
 -- DB-backed login throttle + fixed-window rate limiter (serverless-safe).
 -- key = "email:<addr>" | "ip:<addr>" | "rl:<action>:<identity>:<bucket>"
@@ -151,14 +150,6 @@ create table if not exists app_errors (
   meta    jsonb not null default '{}'::jsonb
 );
 create index if not exists app_errors_at_idx on app_errors (at desc);
-
--- (044) The stored copy of a teammate's profile photo (served by /api/users/[id]/avatar).
-create table if not exists user_avatars (
-  user_id    uuid primary key references users(id) on delete cascade,
-  bytes      bytea not null check (octet_length(bytes) between 1 and 1048576),
-  mime       text not null check (mime in ('image/jpeg', 'image/png', 'image/webp')),
-  updated_at timestamptz not null default now()
-);
 
 -- ---------------------------------------------------------------------
 -- APPS (one row per product; an app can ship on Android AND iOS)
@@ -2042,8 +2033,6 @@ alter table meeting_members enable row level security;
 alter table recording_transcripts enable row level security;
 alter table user_sessions      enable row level security;
 alter table app_errors         enable row level security;
-alter table user_avatars       enable row level security;
-grant all on table user_avatars to service_role;
 -- (043) The server's role writes the error log (Supabase grants it new tables by default; explicit here).
 grant all on table app_errors to service_role;
 grant usage, select on sequence app_errors_id_seq to service_role;
