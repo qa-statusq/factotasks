@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A newer push to the same branch / PR cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, lint, test, schema, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Schema tests (PGlite, no database needed)
+        run: npm run test-schema
+
+      - name: Build
+        run: npm run build
+        env:
+          # Placeholders only — nothing here is a real key or reaches a real service.
+          # App Hosting gives the build just NEXT_PUBLIC_VAPID_PUBLIC_KEY; the rest are
+          # read lazily at request time and are set so no import-time read sees undefined.
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ci-placeholder-vapid-public-key
+          AUTH_SECRET: ci-placeholder-auth-secret-not-a-real-secret-0000
+          SUPABASE_URL: http://127.0.0.1:54321
+          SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role-key
