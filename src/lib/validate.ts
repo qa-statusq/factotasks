@@ -31,7 +31,7 @@ export function cleanText(v: unknown, max: number): string {
     .replace(/\n{4,}/g, "\n\n\n") // never more than two blank lines
     .trim()
     .slice(0, max)
-    .replace(/[\ud800-\udbff]$/, "") // dangling surrogate half at the cap
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "") // unpaired surrogate halves (incl. one split at the cap)
     .trim();
 }
 
@@ -44,7 +44,7 @@ export function cleanLine(v: unknown, max: number): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max)
-    .replace(/[\ud800-\udbff]$/, "")
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "")
     .trim();
 }
 

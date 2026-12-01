@@ -7,6 +7,8 @@ import { istDayStartUtc, istToday } from "@/lib/ist";
 import { taskRef } from "@/lib/domain";
 import { closeOverdueMeetings } from "@/lib/series-access";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
+import { logError } from "@/lib/error-log";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,10 +17,12 @@ export const maxDuration = 60;
  * Daily housekeeping, called by cron-job.org at 09:00 IST with `Authorization: Bearer
  * <CRON_SECRET>` (see DEPLOY.md). Idempotent for a given day:
  *  - "due tomorrow" / "overdue" reminders to assignees (one per task per day)
- *  - trims the activity log (14 d) and notifications (60 d)
+ *  - trims the activity log, notifications, old sign-ins and the error log (30 d)
+ * Every step stands alone: one failing never stops the rest. Reminders stop at a time
+ * budget so the run always answers before the platform cuts it off.
  * Rejects any request without the secret — safe to expose publicly.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = req.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!process.env.CRON_SECRET || !safeEqual(token, process.env.CRON_SECRET)) {
@@ -28,8 +32,13 @@ export async function GET(req: NextRequest) {
   // One run at a time: a scheduler retry or a second instance must not send every reminder twice.
   const { data: lease } = await sb.rpc("cron_lease", { p_name: "daily", p_ttl_sec: 3600 });
   if (lease === false) return NextResponse.json({ ok: true, skipped: "another run is in progress" });
+  const started = Date.now();
   const today = istToday();
-  await closeOverdueMeetings(true);
+  await closeOverdueMeetings(true).catch((e) => {
+    console.error("[cron] close overdue meetings:", e);
+    void logError("server", { route: "cron daily", message: `close overdue meetings: ${e instanceof Error ? e.message : String(e)}`, stack: e instanceof Error ? e.stack : undefined });
+    return 0;
+  });
   // Repeating meetings due tomorrow are created now (the store check, every 30 minutes, does it too).
   const scheduled = await createScheduledMeetings().catch((e) => {
     console.error("[cron] scheduled meetings:", e);
@@ -45,7 +54,12 @@ export async function GET(req: NextRequest) {
     .not("due_date", "is", null)
     .lte("due_date", tomorrow)
     .limit(500);
-  if (error) return NextResponse.json({ error: "Could not read tasks" }, { status: 500 });
+  if (error) {
+    console.error("[cron] read tasks:", error);
+    await logError("server", { route: "cron daily", message: `read tasks: ${error.message}` });
+    await trim();
+    return NextResponse.json({ error: "Could not read tasks" }, { status: 500 });
+  }
 
   // Skip tasks already reminded today (kind task.due, created today IST).
   const dayStart = istDayStartUtc(today);
@@ -70,6 +84,12 @@ export async function GET(req: NextRequest) {
   let reminders = jobs.length;
   const worker = async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()) {
+      // Out of time: the rest are left for tomorrow's run (their nag day is computed again then).
+      if (Date.now() - started > REMINDER_BUDGET_MS) {
+        reminders -= 1 + jobs.length;
+        jobs.length = 0;
+        break;
+      }
       try {
         await j();
       } catch {
@@ -79,9 +99,30 @@ export async function GET(req: NextRequest) {
   };
   await Promise.all(Array.from({ length: Math.min(5, jobs.length) }, worker));
 
-  // Sign-in records outlive their 7-day token by a few weeks, then go.
-  const staleSessions = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  await Promise.all([purgeOldActivity(90), purgeOldNotifications(60), sb.from("user_sessions").delete().lt("created_at", staleSessions)]);
+  await trim();
   await logActivity({ action: "cron.daily", actor: { email: "system" }, summary: `Daily job: ${reminders} due-date reminder(s), old activity/notifications trimmed` });
   return NextResponse.json({ ok: true, reminders, meetings_created: scheduled.created.length });
 }
+
+/** Reminders stop after this much of the run, leaving room for the trims (maxDuration 60). */
+const REMINDER_BUDGET_MS = 40_000;
+
+/** Housekeeping deletes, each on its own: one failing (or a table not created yet) never stops the others. */
+async function trim() {
+  const sb = getSupabase();
+  const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+  const results = await Promise.allSettled([
+    purgeOldActivity(90),
+    purgeOldNotifications(60),
+    // Sign-in records outlive their 7-day token by a few weeks, then go.
+    sb.from("user_sessions").delete().lt("created_at", daysAgo(30)),
+    // The error log keeps 30 days (043).
+    sb.from("app_errors").delete().lt("at", daysAgo(30)),
+  ]);
+  for (const r of results) {
+    const err = r.status === "rejected" ? r.reason : (r.value as { error?: { message?: string } | null } | undefined)?.error;
+    if (err) console.error("[cron] trim:", err);
+  }
+}
+
+export const GET = withErrors(handleGET);

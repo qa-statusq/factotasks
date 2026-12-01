@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject, storageFail } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
@@ -17,7 +17,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  * Each address gets read access to the Drive file and Google's invitation
  * e-mail (carrying the message). Admins or the recorder.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Withdraw one address: ?share=<share id>. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -92,3 +92,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (error) return serverError(error);
   return ok();
 }
+
+export const POST = withErrors(handlePOST);
+export const DELETE = withErrors(handleDELETE);

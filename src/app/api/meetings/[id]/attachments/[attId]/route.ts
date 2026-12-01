@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, storageFail } from "@/lib/api";
+import { ok, fail, serverError, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { deleteFile } from "@/lib/google-drive";
@@ -17,7 +17,7 @@ async function load(meetingId: string, attId: string) {
 }
 
 /** The file, by byte range in pieces of at most 16 MiB (lib/serve-file). `?download=1` saves it with its name. */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id, attId } = await params;
@@ -52,7 +52,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** Remove (whoever added it, or an admin): deleted for good from storage, then the row. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id, attId } = await params;
@@ -72,3 +72,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "meeting.detach", entityType: "meeting", entityId: id, summary: `Removed “${att.file_name}” from ${m.title}` }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const DELETE = withErrors(handleDELETE);

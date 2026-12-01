@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUniqueViolation, isUuid, parseUuidList } from "@/lib/validate";
 import { SERIES_NAME_MAX, parseRecur, normalizeScope } from "@/lib/meetings";
@@ -9,7 +9,7 @@ import { SERIES_NAME_MAX, parseRecur, normalizeScope } from "@/lib/meetings";
 export const dynamic = "force-dynamic";
 
 /** Rename / change the scope (admin). Colours are automatic. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
@@ -91,7 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
 /** Delete a series (admin). Its meetings are kept and become one-time meetings (038): the
  * series' people are copied onto each of them first, so nobody loses a meeting they took part in. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
@@ -116,3 +116,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "meeting.series.delete", entityType: "meeting_series", entityId: id, summary: `Deleted meeting series “${data.name}”` }));
   return ok();
 }
+
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

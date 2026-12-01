@@ -14,8 +14,10 @@ import { fmtClock } from "@/lib/recordings";
 import { IconCircleDot, IconX, IconMaximize, IconChevronLeft, IconChevronRight, IconPrint, IconApps, IconUserCheck, IconMessage, IconArrowRight } from "@/components/ui/icons";
 import { buildSlides, Mark, DeckTaskContext, type Slide } from "./deck-slides";
 import { CommentsViewer } from "@/components/comments-viewer";
-import { AttachmentViewer, kindOf } from "@/components/attachment-viewer";
+import { kindOf } from "@/components/attachment-kind";
+import { AttachmentViewer, preloadAttachmentViewer } from "@/components/attachment-viewer-lazy";
 import { meetingItems } from "@/components/task-attachments";
+import { SectionBoundary } from "@/components/section-boundary";
 import { istDate } from "@/lib/time";
 import type { DeckPack, TaskAttachment, TaskCard, TaskComment, MeetingFile } from "@/lib/types";
 import { useDeckKeys, useIdleChrome } from "./use-deck-controls";
@@ -45,10 +47,18 @@ function Shell({ children }: { children: React.ReactNode }) {
 const SlideSection = memo(function SlideSection({ slide, n, total, active }: { slide: Slide; n: number; total: number; active: boolean }) {
   return (
     <section className={cn("deck-slide absolute inset-0 flex flex-col transition-opacity duration-200", active ? "opacity-100" : "pointer-events-none opacity-0")} aria-hidden={!active} inert={!active ? true : undefined}>
-      {slide.render(n, total)}
+      {/* One slide that fails to draw shows a line instead of taking the whole deck down. */}
+      <SectionBoundary name="deck-slide" fallback={<div className="flex flex-1 items-center justify-center text-[1.4cqw] text-white/60">This slide couldn&apos;t be shown.</div>}>
+        <SlideBody slide={slide} n={n} total={total} />
+      </SectionBoundary>
     </section>
   );
 });
+
+/** The slide's own drawing, as a component so the boundary around it catches its errors too. */
+function SlideBody({ slide, n, total }: { slide: Slide; n: number; total: number }) {
+  return <>{slide.render(n, total)}</>;
+}
 
 /** The record / stop control in the title band: the only part of the deck that follows the recorder's clock. */
 function DeckRecordControls({ meetingId, meeting }: { meetingId: string; meeting: DeckPack["meeting"] }) {
@@ -89,6 +99,8 @@ function Deck() {
   const [viewingFile, setViewingFile] = useState<string | null>(null);
   const [reading, setReading] = useState<{ task: TaskCard; comments: TaskComment[] | null } | null>(null);
   const lists = useRef(new Map<string, Promise<unknown>>());
+  // The file viewer's code arrives in idle time, so a task's files open at once from a slide.
+  useEffect(() => preloadAttachmentViewer(), []);
   // Keyed by the count on the card too: when a comment or file is added meanwhile, the next open fetches again.
   const fetchList = useCallback(<T,>(kind: "attachments" | "comments", t: TaskCard): Promise<T[]> => {
     const taskId = t.id;

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -15,7 +15,7 @@ async function load(id: string) {
 }
 
 /** Edit your own comment (admins: any). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -34,7 +34,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** Delete your own comment (admins: any). */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -48,3 +48,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "task.comment_delete", entityType: "task", entityId: c.task_id as string, summary: "Deleted a comment" }));
   return ok();
 }
+
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

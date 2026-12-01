@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
@@ -28,7 +28,7 @@ async function guard(params: Promise<{ id: string }>, req: NextRequest) {
 }
 
 /** Pin a task to this meeting. Body: { task_id } */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params, req);
   if ("res" in g) return g.res;
   const { error } = await getSupabase().from("meeting_tasks").upsert({ meeting_id: g.m.id, task_id: g.t.id, added_by: g.u.uid }, { onConflict: "meeting_id,task_id", ignoreDuplicates: true });
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Unpin (admin). Body: { task_id } */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params, req);
   if ("res" in g) return g.res;
   if (g.u.role !== "admin") return fail("Only an admin can remove a task from a meeting", 403);
@@ -47,3 +47,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   after(() => logActivity({ action: "meeting.unpin", entityType: "meeting", entityId: g.m.id, summary: `Removed ${taskRef(g.t.number)} from “${g.m.title}”` }));
   return ok();
 }
+
+export const POST = withErrors(handlePOST);
+export const DELETE = withErrors(handleDELETE);

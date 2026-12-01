@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimited } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/throttle";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 const HOSTS = [/^play-lh\.googleusercontent\.com$/, /(^|\.)mzstatic\.com$/];
 const MAX_BYTES = 2 * 1024 * 1024;
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const raw = new URL(req.url).searchParams.get("u") || "";
   let target: URL;
   try {
@@ -66,3 +67,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Icon unavailable" }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }
+
+export const GET = withErrors(handleGET);

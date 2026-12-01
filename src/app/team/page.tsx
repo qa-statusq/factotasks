@@ -362,7 +362,8 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
         {role === "member" && (
           <Switch checked={meetingsOnly} onChange={setMeetingsOnly} label="Meetings only" description="For someone who joins meetings but works on no app: they see Meetings, Recordings and Inbox — no dashboard, tasks, apps, releases, analytics or people. Add them to a meeting series to give them its meetings." />
         )}
-                <div className="rounded-xl border border-line p-3.5">
+        <PhotoSection member={m} />
+        <div className="rounded-xl border border-line p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-sm font-medium text-ink">Password</div>
@@ -384,6 +385,88 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
         </p>
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * (044) Profile photo from LinkedIn — admins only (this sheet is admin-only, and the URL only
+ * ever reaches admins: /api/users sends it to them alone). Everyone sees the photo itself.
+ */
+function PhotoSection({ member }: { member: TeamMember }) {
+  const { toast } = useToast();
+  const { confirm } = useDialog();
+  const { data } = useCachedFetch<{ users: { id: string; linkedin_url?: string | null; avatar_v?: number | null }[] }>("/api/users");
+  const cur = data?.users.find((u) => u.id === member.id);
+  const saved = cur?.linkedin_url ?? "";
+  const hasPhoto = !!cur?.avatar_v;
+  const [draft, setDraft] = useState<string | null>(null); // null = showing the saved URL
+  const value = draft ?? saved;
+  const [busy, setBusy] = useState<"save" | "remove" | null>(null);
+
+  async function save() {
+    if (busy || !value.trim()) return;
+    setBusy("save");
+    const { ok, data: res } = await postJson(`/api/users/${member.id}/avatar`, { url: value.trim() }, "PUT", 30_000);
+    setBusy(null);
+    if (ok) {
+      toast(hasPhoto ? "Photo updated" : "Photo added");
+      setDraft(null);
+      reloadTeam();
+    } else toast(res?.error || "Couldn't get the photo", "error");
+  }
+  async function remove() {
+    if (busy) return;
+    if (!(await confirm({ title: `Remove ${member.name}'s photo?`, message: "Their initials show again everywhere. You can add a photo again anytime.", confirmLabel: "Remove" }))) return;
+    setBusy("remove");
+    const { ok, data: res } = await deleteJson(`/api/users/${member.id}/avatar`);
+    setBusy(null);
+    if (ok) {
+      toast("Photo removed");
+      setDraft(null);
+      reloadTeam();
+    } else toast(res?.error || "Couldn't remove the photo", "error");
+  }
+
+  return (
+    <div className="rounded-xl border border-line p-3.5">
+      <div className="flex items-center gap-3">
+        <Avatar user={member} size="lg" />
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-ink">Profile photo</div>
+          <div className="text-xs text-ink-subtle">From their LinkedIn profile. Only admins see this link; everyone sees the photo.</div>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <Input
+          value={value}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void save();
+            }
+          }}
+          maxLength={500}
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="linkedin.com/in/name"
+          aria-label="LinkedIn profile URL"
+          className="min-w-0 flex-1"
+        />
+        <div className="flex shrink-0 gap-2">
+          <Button variant="secondary" size="sm" className="h-10 flex-1 sm:flex-none" onClick={save} disabled={!!busy || !value.trim()}>
+            {busy === "save" ? <Spinner /> : hasPhoto ? "Update" : "Add photo"}
+          </Button>
+          {(hasPhoto || !!saved) && (
+            <Button variant="secondary" size="sm" className="h-10 flex-1 sm:flex-none" onClick={remove} disabled={!!busy}>
+              {busy === "remove" ? <Spinner /> : "Remove"}
+            </Button>
+          )}
+        </div>
+      </div>
+      <p className="mt-2 text-[11.5px] leading-relaxed text-ink-subtle">If the profile is private, right-click the photo on LinkedIn, choose Copy image address, and paste that instead.</p>
+    </div>
   );
 }
 

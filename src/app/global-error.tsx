@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
+import { reportClientError } from "@/components/error-reporter";
+
 /**
  * Branded LAST-RESORT error screen: rendered only when the ROOT layout itself
  * throws — the one crash error.tsx cannot catch. Next would otherwise show its
@@ -7,7 +10,9 @@
  * self-contained (own <html>/<body>, no Tailwind, no imports from the UI kit):
  * when this renders, the design pipeline may be part of what just broke.
  */
-export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  // Self-contained reporter (no UI kit): the root layout is what broke, so this is the only trace.
+  useEffect(() => reportClientError(error, "global"), [error]);
   const S = {
     body: {
       margin: 0,

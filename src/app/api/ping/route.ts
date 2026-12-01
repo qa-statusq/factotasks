@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser, AuthUnavailableError } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
  * which signs the tab out. A verification outage answers 503 (ignored by the
  * poll), never 401, so a database blip can't sign anyone out.
  */
-export async function GET() {
+async function handleGET() {
   const [auth, rev] = await Promise.all([
     getAuthenticatedUser().then(
       (u) => (u ? "ok" : "dead"),
@@ -31,3 +32,5 @@ export async function GET() {
   if (auth === "outage" || rev.error) return NextResponse.json({ error: "Temporarily unavailable" }, { status: 503 });
   return NextResponse.json({ rev: Number(rev.data?.value ?? 0) });
 }
+
+export const GET = withErrors(handleGET);

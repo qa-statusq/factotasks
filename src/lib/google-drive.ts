@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto";
+import { fetchWithin, fetchHeadersWithin, isTransientFetchError } from "./fetch-timeout";
 
 /**
  * Google Drive through a SERVICE ACCOUNT — the panel's own robot identity,
@@ -48,22 +49,61 @@ export function driveConfigured(): boolean {
   return !!serviceKey() && !!driveId();
 }
 
+/* Ceilings for each kind of call, so no request ever hangs on Google. */
+const T_SMALL = 20_000; // metadata, permissions, rename, delete, token
+const T_BYTES = 120_000; // a whole upload request (a few tens of MB at most) or one 8 MiB chunk
+const T_HEADERS = 30_000; // file bytes: the answer must START within this; it then streams freely
+const T_CONVERT = 60_000; // Google converting / exporting a document
+
+/**
+ * fetch with a timeout; an IDEMPOTENT call (`retry`) is tried once more after a dropped
+ * connection or a 429/5xx answer. `stream`: only the headers are timed (file bytes).
+ */
+async function gfetch(url: string, init: RequestInit, ms: number, opts: { retry?: boolean; stream?: boolean } = {}): Promise<Response> {
+  const once = () => (opts.stream ? fetchHeadersWithin(url, init, ms) : fetchWithin(url, init, ms));
+  if (!opts.retry) return once();
+  try {
+    const r = await once();
+    if (r.status !== 429 && r.status < 500) return r;
+    await r.body?.cancel().catch(() => undefined);
+  } catch (e) {
+    if (!isTransientFetchError(e)) throw e;
+  }
+  await new Promise((res) => setTimeout(res, 400));
+  return once();
+}
+
 let tokenCache: { token: string; exp: number } | null = null;
+let tokenInflight: Promise<string> | null = null;
 const b64 = (o: unknown) => Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
 
 /** A bearer token for the robot (cached until a minute before it expires). */
 async function driveToken(): Promise<string> {
-  const key = serviceKey();
-  if (!key) throw new Error("Recording storage is not configured");
+  if (!serviceKey()) throw new Error("Recording storage is not configured");
   if (tokenCache && tokenCache.exp - 60_000 > Date.now()) return tokenCache.token;
+  // One refresh at a time: a burst of requests on a cold instance shares one token call.
+  tokenInflight ??= fetchToken().finally(() => {
+    tokenInflight = null;
+  });
+  return tokenInflight;
+}
+
+async function fetchToken(): Promise<string> {
+  const key = serviceKey()!;
   const now = Math.floor(Date.now() / 1000);
   const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iss: key.client_email, scope: SCOPE, aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
   const sig = createSign("RSA-SHA256").update(unsigned).sign(key.private_key, "base64url");
-  const r = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${sig}` }),
-  });
+  // Asking for a token twice is harmless: retried.
+  const r = await gfetch(
+    "https://oauth2.googleapis.com/token",
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${sig}` }),
+    },
+    T_SMALL,
+    { retry: true }
+  );
   const j = (await r.json()) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
   if (!r.ok || !j.access_token) throw new Error(`Google token: ${j.error_description || j.error || r.status}`);
   tokenCache = { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
@@ -101,15 +141,16 @@ export async function ensureFolder(name: string): Promise<string> {
   const cached = folderCache.get(name);
   if (cached) return cached;
   const q = `name = '${name.replace(/'/g, "\\'")}' and '${parent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-  const found = await fetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(parent)}&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id)`, { headers: await authHeaders() });
+  const found = await gfetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(parent)}&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id)`, { headers: await authHeaders() }, T_SMALL, { retry: true });
   if (!found.ok) throw await driveErr(found, "Looking up the folder");
   const files = ((await found.json()) as { files?: { id: string }[] }).files ?? [];
   let id = files[0]?.id;
   if (!id) {
-    const made = await fetch(`${DRIVE}/files?supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parent] }) });
+    const made = await gfetch(`${DRIVE}/files?supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parent] }) }, T_SMALL);
     if (!made.ok) throw await driveErr(made, "Creating the folder");
     id = ((await made.json()) as { id: string }).id;
   }
+  if (folderCache.size > 50) folderCache.clear();
   folderCache.set(name, id);
   return id;
 }
@@ -124,7 +165,7 @@ export async function uploadBytes(name: string, mime: string, bytes: Uint8Array,
   body.set(head, 0);
   body.set(bytes, head.length);
   body.set(tail, head.length + bytes.length);
-  const r = await fetch(`${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": `multipart/related; boundary=${boundary}`, "content-length": String(body.length) }), body });
+  const r = await gfetch(`${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": `multipart/related; boundary=${boundary}`, "content-length": String(body.length) }), body }, T_BYTES);
   if (!r.ok) throw await driveErr(r, "Uploading the file");
   return ((await r.json()) as { id: string }).id;
 }
@@ -138,11 +179,11 @@ export async function uploadBytes(name: string, mime: string, bytes: Uint8Array,
 export async function createUploadSession(name: string, mime: string, totalBytes: number | null, opts: { parent?: string; origin?: string; appProperties?: Record<string, string> } = {}): Promise<string> {
   const parent = opts.parent ?? driveId();
   if (!parent) throw new Error("Recording storage is not configured");
-  const r = await fetch(`${UPLOAD}/files?uploadType=resumable&supportsAllDrives=true`, {
+  const r = await gfetch(`${UPLOAD}/files?uploadType=resumable&supportsAllDrives=true`, {
     method: "POST",
     headers: await authHeaders({ "content-type": "application/json; charset=UTF-8", "x-upload-content-type": mime, ...(totalBytes ? { "x-upload-content-length": String(totalBytes) } : {}), ...(opts.origin ? { origin: opts.origin } : {}) }),
     body: JSON.stringify({ name, parents: [parent], mimeType: mime, ...(opts.appProperties ? { appProperties: opts.appProperties } : {}) }),
-  });
+  }, T_SMALL);
   if (!r.ok) throw await driveErr(r, "Starting the upload");
   const uri = r.headers.get("location");
   if (!uri) throw new DriveError(500, "Google returned no upload session");
@@ -165,11 +206,11 @@ interface ChunkResult {
 export async function uploadChunk(sessionUri: string, body: ArrayBuffer, offset: number, total: number | null): Promise<ChunkResult> {
   const end = offset + body.byteLength - 1;
   const range = body.byteLength ? `bytes ${offset}-${end}/${total ?? "*"}` : `bytes */${total}`;
-  const r = await fetch(sessionUri, {
+  const r = await gfetch(sessionUri, {
     method: "PUT",
     headers: { "content-length": String(body.byteLength), "content-range": range },
     body: body.byteLength ? body : undefined,
-  });
+  }, T_BYTES);
   if (r.status === 308) {
     const range = r.headers.get("range"); // "bytes=0-8388607"
     const received = range ? Number(range.split("-")[1]) + 1 : Math.max(0, end + 1);
@@ -184,7 +225,7 @@ export async function uploadChunk(sessionUri: string, body: ArrayBuffer, offset:
 
 /** Where an interrupted upload stands, so the browser can resume. */
 export async function uploadStatus(sessionUri: string, total: number | null): Promise<ChunkResult> {
-  const r = await fetch(sessionUri, { method: "PUT", headers: { "content-length": "0", "content-range": `bytes */${total ?? "*"}` } });
+  const r = await gfetch(sessionUri, { method: "PUT", headers: { "content-length": "0", "content-range": `bytes */${total ?? "*"}` } }, T_SMALL, { retry: true });
   if (r.status === 308) {
     const range = r.headers.get("range");
     return { done: false, received: range ? Number(range.split("-")[1]) + 1 : 0 };
@@ -204,19 +245,19 @@ export async function uploadStatus(sessionUri: string, total: number | null): Pr
 
 /** The file's bytes, honouring a Range header so <video> can seek. */
 export async function streamFile(fileId: string, range: string | null): Promise<Response> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, { headers: await authHeaders(range ? { range } : {}) });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, { headers: await authHeaders(range ? { range } : {}) }, T_HEADERS, { retry: true, stream: true });
   if (!r.ok && r.status !== 206) throw await driveErr(r, "Streaming the file");
   return r;
 }
 
 export async function renameFile(fileId: string, name: string): Promise<void> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "PATCH", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name }) });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "PATCH", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name }) }, T_SMALL, { retry: true });
   if (!r.ok) throw await driveErr(r, "Renaming");
 }
 
 /** Move to the Shared Drive's bin (the bin empties itself after 30 days). */
 export async function trashFile(fileId: string): Promise<void> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "PATCH", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ trashed: true }) });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "PATCH", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ trashed: true }) }, T_SMALL, { retry: true });
   if (!r.ok && r.status !== 404) throw await driveErr(r, "Deleting");
 }
 
@@ -227,7 +268,7 @@ export async function trashFile(fileId: string): Promise<void> {
  * delete never fails because of the role.
  */
 export async function deleteFile(fileId: string): Promise<"deleted" | "binned"> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "DELETE", headers: await authHeaders() });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "DELETE", headers: await authHeaders() }, T_SMALL, { retry: true });
   if (r.ok || r.status === 404) return "deleted";
   if (r.status === 403) {
     console.warn("[storage] permanent delete refused (robot is not a Manager of the Shared Drive) — binned instead");
@@ -242,7 +283,7 @@ export async function findByAppProperty(key: string, value: string): Promise<{ i
   const parent = driveId();
   if (!parent) throw new Error("Recording storage is not configured");
   const q = `appProperties has { key='${key}' and value='${value.replace(/'/g, "")}' } and trashed = false`;
-  const r = await fetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(parent)}&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id,name,size,mimeType)`, { headers: await authHeaders() });
+  const r = await gfetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(parent)}&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id,name,size,mimeType)`, { headers: await authHeaders() }, T_SMALL, { retry: true });
   if (!r.ok) throw await driveErr(r, "Looking up the upload");
   const f = ((await r.json()) as { files?: { id: string; name: string; size?: string; mimeType: string }[] }).files?.[0];
   return f ? { id: f.id, name: f.name, size: Number(f.size ?? 0), mimeType: f.mimeType } : null;
@@ -250,7 +291,7 @@ export async function findByAppProperty(key: string, value: string): Promise<{ i
 
 /** A file's size in bytes (for answering ranges of a file the panel did not record). */
 export async function fileSize(fileId: string): Promise<number> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=size`, { headers: await authHeaders() });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=size`, { headers: await authHeaders() }, T_SMALL, { retry: true });
   if (!r.ok) throw await driveErr(r, "Reading the file");
   return Number(((await r.json()) as { size?: string }).size ?? 0);
 }
@@ -262,11 +303,11 @@ export async function fileSize(fileId: string): Promise<number> {
  * 10 MB of PDF; a bigger document fails here and is offered as a download instead.
  */
 export async function convertToPdf(fileId: string, googleType: string, name: string, parentId: string): Promise<{ id: string; size: number }> {
-  const c = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name: `${name} (converting)`, mimeType: googleType, parents: [parentId] }) });
+  const c = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name: `${name} (converting)`, mimeType: googleType, parents: [parentId] }) }, T_CONVERT);
   if (!c.ok) throw await driveErr(c, "Converting the document");
   const copyId = ((await c.json()) as { id: string }).id;
   try {
-    const e = await fetch(`${DRIVE}/files/${encodeURIComponent(copyId)}/export?mimeType=application/pdf`, { headers: await authHeaders() });
+    const e = await gfetch(`${DRIVE}/files/${encodeURIComponent(copyId)}/export?mimeType=application/pdf`, { headers: await authHeaders() }, T_CONVERT, { retry: true });
     if (!e.ok) throw await driveErr(e, "Making the preview");
     const pdf = new Uint8Array(await e.arrayBuffer());
     const id = await uploadBytes(`${name}.pdf`, "application/pdf", pdf, parentId);
@@ -280,16 +321,16 @@ export async function convertToPdf(fileId: string, googleType: string, name: str
 export async function shareFile(fileId: string, email: string, message: string | null): Promise<string> {
   const q = new URLSearchParams({ supportsAllDrives: "true", sendNotificationEmail: "true", fields: "id" });
   if (message) q.set("emailMessage", message);
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions?${q}`, {
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions?${q}`, {
     method: "POST",
     headers: await authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify({ role: "reader", type: "user", emailAddress: email }),
-  });
+  }, T_SMALL);
   if (!r.ok) throw await driveErr(r, "Sharing");
   return ((await r.json()) as { id: string }).id;
 }
 
 export async function unshareFile(fileId: string, permissionId: string): Promise<void> {
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(permissionId)}?supportsAllDrives=true`, { method: "DELETE", headers: await authHeaders() });
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(permissionId)}?supportsAllDrives=true`, { method: "DELETE", headers: await authHeaders() }, T_SMALL, { retry: true });
   if (!r.ok && r.status !== 404) throw await driveErr(r, "Removing access");
 }

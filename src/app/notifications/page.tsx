@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PageHeader, EmptyState, LoadError, Spinner } from "@/components/ui/misc";
@@ -49,7 +49,12 @@ export default function InboxPage() {
   const [more, setMore] = useState<Notification[]>([]);
   const [hasMore, setHasMore] = useState<boolean | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const items = [...(data?.notifications ?? []), ...more.filter((m) => !(data?.notifications ?? []).some((n) => n.id === m.id))];
+  // Merged once per change (a Set, not a scan of the first page for every loaded item).
+  const items = useMemo(() => {
+    const first = data?.notifications ?? [];
+    const seen = new Set(first.map((n) => n.id));
+    return [...first, ...more.filter((m) => !seen.has(m.id))];
+  }, [data, more]);
   const unread = data?.unread ?? 0;
   // What was unread when the inbox opened stays highlighted until you leave,
   // even though it is marked read in the background a moment later.

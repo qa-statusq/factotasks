@@ -89,7 +89,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 <div className="break-words text-[13.5px] font-semibold leading-snug">{t.message}</div>
                 {t.detail && <div className="mt-0.5 break-words text-[12.5px] leading-relaxed text-white/65">{t.detail}</div>}
               </div>
-              <button type="button" onClick={() => dismiss(t.id)} className="shrink-0 rounded-md p-1.5 text-white/45 transition-colors hover:bg-white/10 hover:text-white" aria-label="Dismiss">
+              <button type="button" onClick={() => dismiss(t.id)} className="tap shrink-0 rounded-md p-1.5 text-white/45 transition-colors hover:bg-white/10 hover:text-white" aria-label="Dismiss">
                 <IconX size={14} />
               </button>
             </div>

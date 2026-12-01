@@ -4,14 +4,14 @@ import { revokeSessions } from "@/lib/sessions";
 import { resolveUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword, verifyPassword } from "@/lib/password";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { rateLimited } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 /** Change the signed-in user's own password. Invalidates every OTHER session. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const { user: u, outage } = await resolveUser();
   if (outage) return outage;
   if (!u) return fail("Unauthorized", 401);
@@ -58,3 +58,5 @@ export async function POST(req: NextRequest) {
   after(() => logActivity({ action: "auth.password_change", actor: { id: u.uid, email: u.email }, summary: "Changed their password" }));
   return ok();
 }
+
+export const POST = withErrors(handlePOST);

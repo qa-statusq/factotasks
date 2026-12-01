@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAdmin } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject } from "@/lib/api";
+import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { parseUuidList } from "@/lib/validate";
 
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * the order shown. Every list that names apps — Apps, task targets, People,
  * meeting agendas and decks, analytics — follows it.
  */
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
   const b = await readJsonObject(req);
@@ -23,3 +23,5 @@ export async function PATCH(req: NextRequest) {
   after(() => logActivity({ action: "app.reorder", entityType: "app", summary: `Arranged the apps (${ids.length})`, metadata: { count: ids.length } }));
   return NextResponse.json({ ok: true });
 }
+
+export const PATCH = withErrors(handlePATCH);

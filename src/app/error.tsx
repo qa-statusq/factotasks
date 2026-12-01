@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
+import { reportClientError } from "@/components/error-reporter";
 
 /**
  * Branded render-error boundary. Without this file, an uncaught render error
@@ -25,7 +26,10 @@ export default function ErrorBoundary({
     // is not a bug in the screen: one fresh load fixes it. Guarded so a real
     // error never loops.
     const stale = /ChunkLoadError|Loading chunk|dynamically imported module|Failed to fetch/i.test(`${error.name} ${error.message}`);
-    if (!stale) return;
+    if (!stale) {
+      reportClientError(error, "route");
+      return;
+    }
     try {
       // At most one automatic reload per 15 s: the stamp, not a timer, so the
       // reload itself can't leave a stale "already reloaded" flag behind.

@@ -1,6 +1,109 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { logError } from "./error-log";
 
-/** Standard JSON success response. */
+/* ---------------- per-request context (for the error log) ---------------- */
+
+interface RouteContext {
+  /** "METHOD /path" of the request being answered. */
+  route: string;
+  /** The signed-in caller, once a guard has resolved them. */
+  userId: string | null;
+}
+const routeContext = new AsyncLocalStorage<RouteContext>();
+
+/** Remember who is calling, so an error logged later in this request names them (set by lib/guard). */
+export function noteCaller(uid: string) {
+  const ctx = routeContext.getStore();
+  if (ctx) ctx.userId = uid;
+}
+
+/** A JSON body over the cap: answered 413 by withErrors. */
+export class BodyTooLargeError extends Error {
+  constructor() {
+    super("Request body too large");
+    this.name = "BodyTooLargeError";
+  }
+}
+
+/** The useful parts of anything thrown: Error, a Supabase/PostgREST error object, or a string. */
+function describe(e: unknown): { message: string; stack?: string; meta?: Record<string, unknown> } {
+  if (e instanceof Error) {
+    const extra = e as Error & { code?: unknown; status?: unknown };
+    const meta: Record<string, unknown> = { name: e.name };
+    if (extra.code !== undefined) meta.code = extra.code;
+    if (extra.status !== undefined) meta.status = extra.status;
+    return { message: e.message || e.name, stack: e.stack, meta };
+  }
+  if (e && typeof e === "object") {
+    const o = e as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+    return { message: typeof o.message === "string" && o.message ? o.message : "Non-Error thrown", meta: { code: o.code, details: o.details, hint: o.hint } };
+  }
+  return { message: String(e) };
+}
+
+/** Store an unexpected failure in app_errors after the reply is sent (never delays or breaks the reply). */
+function record(e: unknown, extraMeta?: Record<string, unknown>) {
+  const ctx = routeContext.getStore();
+  const d = describe(e);
+  const entry = { route: ctx?.route, message: d.message, stack: d.stack, userId: ctx?.userId ?? null, meta: { ...d.meta, ...extraMeta } };
+  try {
+    after(() => logError("server", entry));
+  } catch {
+    // Outside a request scope (a script, a test): log right away.
+    void logError("server", entry);
+  }
+}
+
+const isTimeout = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+
+/**
+ * Wrap a route handler so NOTHING escapes as an unhandled throw: every failure
+ * becomes a clean JSON answer (never a stack or a provider message), unexpected
+ * ones are logged to app_errors. Never answers 401 — that status means only
+ * "dead session" to the client, and only the guards give it.
+ *
+ *   async function handleGET(req: NextRequest) { ... }
+ *   export const GET = withErrors(handleGET);
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- route handlers' context arg differs per route; the wrapper must keep each one's exact type
+export function withErrors<F extends (...args: any[]) => Promise<Response | undefined>>(handler: F): F {
+  const wrapped = async (...args: unknown[]): Promise<Response> => {
+    const req = args[0] instanceof Request ? args[0] : null;
+    let path = "?";
+    if (req) {
+      try {
+        path = new URL(req.url).pathname;
+      } catch {
+        /* keep "?" */
+      }
+    }
+    const ctx: RouteContext = { route: `${req?.method ?? "?"} ${path}`, userId: null };
+    return routeContext.run(ctx, async () => {
+      try {
+        const res = await handler(...args);
+        if (res) return res;
+        throw new Error("Route handler returned no response");
+      } catch (e) {
+        if (e instanceof BodyTooLargeError) return fail("That request is too large", 413);
+        // The session store didn't answer: 503 (the client keeps the tab and retries), never 401.
+        if (e instanceof Error && e.name === "AuthUnavailableError") return NextResponse.json({ error: "Temporarily unavailable. Please try again." }, { status: 503 });
+        if (isTimeout(e)) {
+          console.error(`[api] ${ctx.route} timed out:`, e);
+          record(e, { kind: "timeout" });
+          return NextResponse.json({ error: "That took too long. Please try again." }, { status: 504 });
+        }
+        console.error(`[api] ${ctx.route} failed:`, e);
+        record(e, { kind: "unhandled" });
+        return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+      }
+    });
+  };
+  return wrapped as unknown as F;
+}
+
+/* ---------------- responses ---------------- */
+
 /** Members never receive teammates' e-mail addresses: every `email` field in
  * a payload (user briefs on cards, assignees, creators, requesters) is
  * blanked before the JSON leaves. Admins get the full payload. */
@@ -17,6 +120,7 @@ export function memberJson(u: { role: string }, data: unknown, init?: ResponseIn
   return NextResponse.json(u.role === "admin" ? data : stripEmails(data), init);
 }
 
+/** Standard JSON success response. */
 export function ok(data: Record<string, unknown> = {}) {
   return NextResponse.json({ ok: true, ...data });
 }
@@ -31,7 +135,8 @@ export function fail(message: string, status = 400) {
  * generic message so we never leak DB schema, stack traces, or secrets.
  */
 export function serverError(e: unknown, fallback = "Something went wrong. Please try again.") {
-  console.error("[api] internal error:", e);
+  console.error(`[api] ${routeContext.getStore()?.route ?? ""} internal error:`, e);
+  record(e, { kind: "server" });
   return NextResponse.json({ error: fallback }, { status: 500 });
 }
 
@@ -42,6 +147,7 @@ export function serverError(e: unknown, fallback = "Something went wrong. Please
  */
 export function storageFail(e: unknown, message: string) {
   console.error("[storage]", e);
+  record(e, { kind: "storage" });
   return fail(message, 502);
 }
 
@@ -50,24 +156,28 @@ export function storageFail(e: unknown, message: string) {
  * happily returns null, a number or an array for a valid JSON body, and every
  * route then did `"x" in b` or destructured it — a 500 from a one-byte body
  * ("null"). Malformed JSON and non-objects both come back as `{}`, so the
- * route's own "x is required" validation answers instead.
+ * route's own "x is required" validation answers 400 instead. A body over the
+ * cap throws BodyTooLargeError, which withErrors answers 413.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- callers validate each field themselves
 export async function readJsonObject(req: Request): Promise<Record<string, any>> {
-  const buf = await readCappedBody(req, MAX_JSON_BYTES);
-  if (!buf) return {};
+  const buf = await readCapped(req, MAX_JSON_BYTES);
+  if (buf === TOO_LARGE) throw new BodyTooLargeError();
+  if (!buf || !buf.byteLength) return {};
   let v: unknown = null;
   try {
     v = JSON.parse(new TextDecoder().decode(buf));
   } catch {
     v = null;
   }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
 }
 
 /** No JSON request of the panel comes near this; anything bigger is refused unread. */
 const MAX_JSON_BYTES = 1024 * 1024;
+
+const TOO_LARGE = Symbol("too-large");
 
 /**
  * The request body, read only up to `max` bytes: null when it is larger (or
@@ -76,8 +186,13 @@ const MAX_JSON_BYTES = 1024 * 1024;
  * request can make the server buffer more than `max`.
  */
 export async function readCappedBody(req: Request, max: number): Promise<ArrayBuffer | null> {
+  const buf = await readCapped(req, max);
+  return buf === TOO_LARGE ? null : buf;
+}
+
+async function readCapped(req: Request, max: number): Promise<ArrayBuffer | null | typeof TOO_LARGE> {
   const declared = Number(req.headers.get("content-length") || "");
-  if (Number.isFinite(declared) && declared > max) return null;
+  if (Number.isFinite(declared) && declared > max) return TOO_LARGE;
   if (!req.body) return new ArrayBuffer(0);
   const reader = req.body.getReader();
   const parts: Uint8Array[] = [];
@@ -89,7 +204,7 @@ export async function readCappedBody(req: Request, max: number): Promise<ArrayBu
       size += value.byteLength;
       if (size > max) {
         await reader.cancel().catch(() => undefined);
-        return null;
+        return TOO_LARGE;
       }
       parts.push(value);
     }
@@ -104,4 +219,3 @@ export async function readCappedBody(req: Request, max: number): Promise<ArrayBu
   }
   return out.buffer;
 }
-

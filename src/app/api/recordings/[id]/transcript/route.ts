@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
-import { fail, memberJson, readJsonObject } from "@/lib/api";
+import { fail, memberJson, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { loadRecording, type RecordingRow } from "@/lib/recordings";
 import { canAccessRecording } from "@/lib/series-access";
@@ -29,7 +29,7 @@ function transcribable(rec: RecordingRow): TranscribableRecording | null {
 }
 
 /** The action items as they stand: { transcript: RecordingTranscript | null, enabled }. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const g = await guard(id);
   if (g.res) return g.res;
@@ -52,7 +52,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  *   next — do ONE unit of work and return { transcript, busy? } (what the runner calls).
  * A free-tier limit answers 429 { error, retry_after_sec, daily }; the job stays where it was.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const g = await guard(id);
   if (g.res) return g.res;
@@ -101,3 +101,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return fail("Something went wrong while transcribing", 500);
   }
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

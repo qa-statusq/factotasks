@@ -41,7 +41,7 @@ export function cleanName(v: unknown): string {
     .slice(0, NAME_MAX)
     // The cap can split a surrogate pair (emoji at the boundary) — drop the
     // dangling half rather than store a lone surrogate.
-    .replace(/[\ud800-\udbff]$/, "")
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "")
     .trim();
   return VISIBLE.test(out) ? out : "";
 }

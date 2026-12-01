@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { taskRef } from "@/lib/domain";
@@ -31,7 +31,7 @@ async function resolveId(idOrNumber: string): Promise<string | null> {
 
 /** Full task: card + description + timeline + comments + attachments + MOM
  * notes, and what THIS caller may do. Five independent reads in parallel. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id: raw } = await params;
@@ -123,7 +123,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Edit fields (admin, creator or assignee). Status changes go via /status. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const limited = await rateLimited(u.uid, "task-edit", 120, 60);
@@ -221,7 +221,7 @@ async function removeStoredFiles(files: StoredFile[], tag: string): Promise<void
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id: raw } = await params;
@@ -247,3 +247,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   );
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

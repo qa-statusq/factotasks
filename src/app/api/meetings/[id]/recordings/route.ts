@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson, storageFail } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUuid, parseNumber } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
@@ -18,7 +18,7 @@ const MAX_BYTES = 4 * 1024 * 1024 * 1024;
 const MIMES = ["video/webm", "video/mp4", "video/x-matroska", "audio/webm", "audio/mp4", "audio/ogg"];
 
 /** The meeting's recordings, newest first — for admins and the people of its series. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -38,7 +38,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  * The size is unknown while the browser records and uploads at the same time;
  * it is given when a kept file is re-sent. Admins, and the people of the meeting's series.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -80,3 +80,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   after(() => logActivity({ action: "meeting.record", entityType: "meeting", entityId: id, summary: `Recording started for “${m.title}”` }));
   return NextResponse.json({ recording: publicRecording(rec), chunk_bytes: DRIVE_CHUNK_BYTES });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

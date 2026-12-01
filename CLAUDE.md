@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-042
+supabase/migrations/     numbered incremental migrations 001-044
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -41,6 +41,7 @@ npm run build / start
 npm run lint                 # eslint .
 npm run typecheck            # tsc -p tsconfig.typecheck.json
 npm run verify               # typecheck + lint + build — run before every deploy
+npm run test                 # vitest unit tests (tests/), also run by .github/workflows/ci.yml
 npm run test-schema          # loads schema.sql into PGlite, exercises RPCs + approval workflow (no Supabase)
 npm run check                # verifies live Supabase setup (.env.local)
 npm run e2e -- <admin-email> <password> [--cleanup]   # API flows against running dev server + live DB
@@ -72,7 +73,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Tables: `users`, `user_sessions`, `auth_throttle`, `apps`, `app_members`, `releases`, `tasks`, `task_assignees`,
   `task_targets` (task<->release), `task_general_apps`, `task_status_log`, `task_comments`, `task_attachments`,
   `meetings`, `meeting_series`, `meeting_series_members`, `meeting_tasks`, `meeting_notes`, `meeting_attachments`,
-  `meeting_recordings`, `recording_shares`, `meeting_members` (038), `notifications`, `push_subscriptions`, `activity_log`, `app_settings`.
+  `meeting_recordings`, `recording_shares`, `meeting_members` (038), `notifications`, `push_subscriptions`, `activity_log`, `app_settings`,
+  `app_errors` (043: server + browser error log, trimmed after 30 days), `user_avatars` (044).
 - Every screen = one aggregate RPC (`dashboard_pack`, `apps_overview`, `team_overview`, `meeting_pack`, `report_pack`);
   lists use keyset pagination. Client SWR cache + sessionStorage snapshot + 45 s change-counter poll (live updates).
 - Status changes are atomic in `task_apply_status`; members' changes park in `requested_status` until admin
@@ -97,6 +99,9 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   `released_at` is the release day, often back-dated), or while it still carries an open task of that meeting.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
+- Profile photos (044): an admin sets a LinkedIn URL on Team; the server fetches only LinkedIn hosts, stores the photo in
+  `user_avatars`, `users.avatar_v` versions it. `users.linkedin_url` is admin-only (never in a member payload).
+- Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.
 - Attachments: up to 500 MB; files > 24 MB go browser -> Shared Drive in pieces; served through the panel
   (`lib/serve-file.ts`, range support); magic-byte sniffing, generated keys. UI must never name the storage service.

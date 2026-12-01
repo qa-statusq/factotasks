@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import type WebPush from "web-push";
 import { createHash } from "node:crypto";
 import { getSupabase } from "./supabase";
 import { notifyPrefKey } from "./notify-kinds";
@@ -10,21 +10,32 @@ import { notifyPrefKey } from "./notify-kinds";
  * depends on it.
  */
 let configured: boolean | null = null;
-function ready(): boolean {
-  if (configured !== null) return configured;
+// web-push (and its crypto / http stack) is loaded on the first send, not with every route that can notify.
+let lib: typeof WebPush | null = null;
+async function ready(): Promise<typeof WebPush | null> {
+  if (configured === false) return null;
+  if (configured && lib) return lib;
   const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
   const subject = process.env.VAPID_SUBJECT || "mailto:admin@example.com";
-  if (!pub || !priv) return (configured = false);
+  if (!pub || !priv) {
+    configured = false;
+    return null;
+  }
   try {
+    const webpush = (await import("web-push")).default;
     webpush.setVapidDetails(subject, pub, priv);
+    lib = webpush;
     configured = true;
   } catch (e) {
     console.error("[push] bad VAPID configuration:", e);
     configured = false;
   }
-  return configured;
+  return lib;
 }
+
+/** One push service request may take this long; a stalled one must not hold the fan-out. */
+const SEND_TIMEOUT_MS = 10_000;
 
 interface PushPayload {
   title: string;
@@ -67,8 +78,10 @@ function topicFor(tag: string): string {
  * itself on its next visit. Successful deliveries stamp last_used. Never throws. */
 export async function pushToUsers(userIds: string[], payload: PushPayload, opts: PushOptions = {}): Promise<PushResult> {
   const result: PushResult = { sent: 0, failed: 0, removed: 0 };
-  if (!userIds.length || !ready()) return result;
+  if (!userIds.length) return result;
   try {
+    const webpush = await ready();
+    if (!webpush) return result;
     const sb = getSupabase();
     // Devices and their owner's choices in one read.
     const { data: rows } = await sb.from("push_subscriptions").select("id, endpoint, p256dh, auth, user:users(prefs)").in("user_id", userIds);
@@ -80,7 +93,7 @@ export async function pushToUsers(userIds: string[], payload: PushPayload, opts:
     });
     if (!subs.length) return result;
     const body = JSON.stringify({ ...payload, ts: Date.now() });
-    const options = { TTL: 60 * 60 * 24, urgency: (opts.urgent === false ? "normal" : "high") as "normal" | "high", ...(payload.tag ? { topic: topicFor(payload.tag) } : {}) };
+    const options = { TTL: 60 * 60 * 24, timeout: SEND_TIMEOUT_MS, urgency: (opts.urgent === false ? "normal" : "high") as "normal" | "high", ...(payload.tag ? { topic: topicFor(payload.tag) } : {}) };
     const dead: string[] = [];
     const delivered: string[] = [];
     // A few at a time: one instance should never hold hundreds of sockets open.

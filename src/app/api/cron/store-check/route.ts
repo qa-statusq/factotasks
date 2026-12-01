@@ -4,6 +4,7 @@ import { safeEqual } from "@/lib/password";
 import { runStoreCheck } from "@/lib/store-check";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
 import { advanceIdle } from "@/lib/transcript/run";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -17,7 +18,7 @@ export const maxDuration = 300;
  * on recording action items nobody's open tab is working on (lib/transcript/run advanceIdle).
  * `?dry=1` reports what it would do and changes nothing.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = req.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!process.env.CRON_SECRET || !safeEqual(token, process.env.CRON_SECRET)) {
@@ -49,3 +50,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });
   }
 }
+
+export const GET = withErrors(handleGET);

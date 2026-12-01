@@ -428,5 +428,220 @@ console.log("\n— migrations match schema.sql —");
   }
   assert(differ.length === 0, `every function's newest migration equals schema.sql${differ.length ? ": " + differ.join(", ") : ""}`);
 }
+console.log("\n— 043: same output before and after (equivalence snapshots) —");
+await (async () => {
+  // The schema as it was before migration 043 (the commit that added 043's parent, or HEAD while
+  // 043 is uncommitted). Seed a varied workspace on it, snapshot every aggregate RPC, apply 043,
+  // snapshot again, apply today's schema.sql on top, snapshot again — all inside ONE transaction,
+  // so now() is the same instant for every snapshot — and require byte-identical JSON text.
+  const { execSync } = await import("node:child_process");
+  const root = new URL("..", import.meta.url);
+  const git = (cmd) => execSync(`git ${cmd}`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let baseSql;
+  try {
+    const added = git("log -1 --format=%H --diff-filter=A -- supabase/migrations/043_performance.sql").trim();
+    baseSql = git(`show ${added ? added + "^" : "HEAD"}:supabase/schema.sql`);
+  } catch {
+    console.log("  (skipped: no git history to load the pre-043 schema from)");
+    return;
+  }
+  const mig = readFileSync(new URL("../supabase/migrations/043_performance.sql", import.meta.url), "utf8")
+    .replace(/^\s*(begin|commit);\s*$/gim, ""); // the test holds its own transaction
+  const pg = new PGlite({ extensions: { pg_trgm, pgcrypto } });
+  await pg.exec("create role anon; create role authenticated; create role service_role;");
+  await pg.exec(baseSql);
+  const q1 = async (sql, params) => (await pg.query(sql, params)).rows[0];
+
+  // ---- deterministic seed (mulberry32) ----
+  let seed = 0x5eed043;
+  const rnd = () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const some = (a, max) => { const c = [...a], out = []; const k = Math.floor(rnd() * (max + 1)); while (out.length < k && c.length) out.push(c.splice(Math.floor(rnd() * c.length), 1)[0]); return out; };
+  const depts = ["android", "ios", "flutter", "design", "qa", "backend"];
+  const names = ["Asha", "Bhavin", "Chirag", "Divya", "Esha", "Farhan", "Gita", "Harsh", "Isha", "Jay", null, "Kiran"];
+  const users = [];
+  for (let i = 0; i < names.length; i++) {
+    const role = i < 2 ? "admin" : "member";
+    const u = await q1(
+      "insert into users (email, password_hash, role, first_name, last_name, department, color, is_active, meetings_only, created_at) values ($1,'h',$2,$3,$4,$5,$6,$7,$8, now() - make_interval(days => $9)) returning id",
+      [`u${i}@x.test`, role, names[i], i % 3 ? `L${i}` : null, depts[i % depts.length], `#0000${(10 + i).toString(16)}`, i !== 9, i === 8, 100 - i]
+    );
+    users.push({ id: u.id, role });
+  }
+  const members = users.filter((u) => u.role === "member");
+  const apps = [];
+  const order = [3, 1, 4, 0, 2];
+  for (let i = 0; i < 5; i++) {
+    const a = await q1(
+      "insert into apps (name, has_android, has_ios, status, sort_order, color) values ($1,$2,$3,$4,$5,'#123456') returning id, has_android, has_ios",
+      [`App ${i}`, i !== 2, i % 2 === 0, i === 4 ? "archived" : i === 3 ? "maintenance" : "active", order[i]]
+    );
+    apps.push({ id: a.id, plats: [a.has_android && "android", a.has_ios && "ios"].filter(Boolean) });
+  }
+  for (const u of users.slice(1)) for (const a of some(apps, 3)) await pg.query("insert into app_members (app_id, user_id, app_role) values ($1,$2,$3)", [a.id, u.id, pick(["lead", "developer", "designer", "qa", "backend"])]);
+  const rels = [];
+  let ri = 0;
+  for (const a of apps) for (const p of a.plats) for (let v = 0; v < 3; v++) {
+    const status = pick(["released", "released", "testing", "planned", "in_progress", "cancelled", "submitted"]);
+    ri++;
+    const r = await q1(
+      `insert into releases (app_id, platform, version_name, status, planned_date, released_at, created_at)
+       values ($1,$2,$3,$4, current_date + $5::int, case when $4 = 'released' then now() - make_interval(hours => $6::int) end, now() - make_interval(hours => $7::int)) returning id, app_id, platform`,
+      [a.id, p, `1.${v}.${ri}`, status, ri * 3 - 60, ri * 29, ri * 41]
+    );
+    rels.push(r);
+  }
+  await pg.query("update releases set marked_released_at = released_at + interval '2 hours' where status = 'released' and (abs(hashtext(id::text)) % 2) = 0");
+  const serA = await q1("insert into meeting_series (name) values ('Weekly A') returning id");
+  const serB = await q1("insert into meeting_series (name, app_ids, app_order) values ('Scoped B', $1, $2) returning id", [[apps[0].id, apps[1].id], [apps[1].id, apps[0].id]]);
+  for (const u of members.slice(0, 5)) await pg.query("insert into meeting_series_members (series_id, user_id) values ($1,$2)", [serA.id, u.id]);
+  for (const u of [members[2], members[5]]) await pg.query("insert into meeting_series_members (series_id, user_id) values ($1,$2)", [serB.id, u.id]);
+
+  const statuses = ["todo", "in_progress", "in_review", "on_hold", "partial", "done", "done", "cancelled"];
+  const tasks = [];
+  for (let i = 1; i <= 160; i++) {
+    const kind = rnd();
+    const status = pick(statuses);
+    const series = kind >= 0.6 && rnd() < 0.5 ? pick([serA.id, serB.id]) : kind < 0.6 && rnd() < 0.08 ? serA.id : null;
+    const req = !["done", "cancelled"].includes(status) && rnd() < 0.15;
+    const t = await q1(
+      `insert into tasks (title, description, type, priority, status, due_date, created_by, labels, series_id, estimate_hours, active_seconds,
+                          created_at, status_since, completed_at, requested_status, requested_by, requested_at, request_note)
+       values ($1, $2, $3, $4, $5, case when $6::int is null then null else current_date + $6::int end, $7, $8, $9, $10, $11,
+               now() - make_interval(mins => $12::int), now() - make_interval(mins => $12::int),
+               case when $5 = 'done' then now() - make_interval(mins => $12::int) + (make_interval(mins => $12::int) * $13::float8) + make_interval(secs => $14::float8 / 1000) end,
+               case when $15 then 'done' end, case when $15 then $7::uuid end, case when $15 then now() - make_interval(mins => $14::int) end, case when $15 then 'please' end)
+       returning id`,
+      [`Task ${i} ${pick(["crash", "login", "share", "deck", "policy"])}`, rnd() < 0.5 ? "x".repeat(700) : null, pick(["feature", "bug", "improvement", "qa", "other"]),
+        pick(["low", "medium", "high", "urgent"]), status, rnd() < 0.3 ? null : Math.floor(rnd() * 41) - 20, pick(users).id, some(["p1", "ux", "api"], 2), series,
+        rnd() < 0.3 ? Math.floor(rnd() * 40) : null, Math.floor(rnd() * 90000), 30 + i * 577, (i % 7 + 1) / 9, i, req]
+    );
+    tasks.push(t.id);
+    if (kind < 0.6) {
+      const targets = some(apps, 2);
+      for (const a of targets) for (const p of some(a.plats, 2)) {
+        const rel = rnd() < 0.6 ? rels.find((r) => r.app_id === a.id && r.platform === p && rnd() < 0.7) : null;
+        await pg.query("insert into task_targets (task_id, app_id, platform, release_id) values ($1,$2,$3,$4)", [t.id, a.id, p, rel?.id ?? null]);
+      }
+      if (targets.length) await pg.query("update tasks set app_id = $2, platform = 'android' where id = $1", [t.id, targets[0].id]);
+    } else if (kind < 0.75) {
+      for (const a of some(apps, 2)) await pg.query("insert into task_general_apps (task_id, app_id) values ($1,$2)", [t.id, a.id]);
+    }
+    for (const u of some(users, 3)) await pg.query("insert into task_assignees (task_id, user_id) values ($1,$2)", [t.id, u.id]);
+    for (let c = Math.floor(rnd() * 3); c > 0; c--) await pg.query("insert into task_comments (task_id, user_id, body) values ($1,$2,'c')", [t.id, pick(users).id]);
+    for (let c = Math.floor(rnd() * 3); c > 0; c--) await pg.query("insert into task_attachments (task_id, file_name, mime, size_bytes, storage_path) values ($1,'f','image/png',1,$2)", [t.id, `k${i}-${c}`]);
+  }
+  // Distinct updated_at per task (lists order by it), without the touch trigger rewriting it.
+  await pg.exec(`alter table tasks disable trigger user;
+    update tasks set updated_at = created_at + ((number * 7919) % 1000) * interval '1 minute' + number * interval '1 millisecond';
+    alter table tasks enable trigger user;`);
+
+  const meetings = [];
+  const mk = async (title, series, heldDays, finalized, appIds = []) => {
+    const m = await q1(
+      `insert into meetings (title, series_id, held_at, status, finalized_at, app_ids) values ($1,$2, now() + make_interval(hours => $3::int), $4,
+        case when $4 = 'finalized' then now() + make_interval(hours => $3::int + 1) end, $5) returning id`,
+      [title, series, heldDays, finalized ? "finalized" : "open", appIds]
+    );
+    meetings.push(m.id);
+    return m.id;
+  };
+  for (const d of [-28, -21, -14, -7]) await mk(`Weekly ${d}`, serA.id, d * 24, true);
+  await mk("Weekly now", serA.id, -2, false);
+  await mk("Scoped old", serB.id, -240, true, [apps[0].id, apps[1].id]);
+  await mk("Scoped now", serB.id, -24, false);
+  const one1 = await mk("One-time past", null, -120, true, [apps[2].id]);
+  const one2 = await mk("One-time next", null, 30, false);
+  for (const u of [members[1], members[6]]) await pg.query("insert into meeting_members (meeting_id, user_id) values ($1,$2)", [one1, u.id]);
+  await pg.query("insert into meeting_members (meeting_id, user_id) values ($1,$2)", [one2, members[3].id]);
+  let ni = 0;
+  for (const m of meetings) {
+    await pg.query("insert into meeting_tasks (meeting_id, task_id) values ($1,$2)", [m, pick(tasks)]);
+    for (let k = 0; k < 3; k++) {
+      ni++;
+      await pg.query(
+        "insert into meeting_notes (meeting_id, task_id, user_id, kind, body, created_by, created_at) values ($1,$2,$3,$4,'n',$5, now() - make_interval(mins => $6::int))",
+        [m, rnd() < 0.6 ? pick(tasks) : null, rnd() < 0.5 ? pick(users).id : null, pick(["note", "decision", "action", "blocker"]), pick(users).id, ni * 13]
+      );
+    }
+    if (rnd() < 0.6) await pg.query("insert into meeting_recordings (meeting_id, name, status, created_at) values ($1,'r','ready', now() - make_interval(mins => $2::int))", [m, ni]);
+  }
+  await pg.exec("analyze;");
+
+  // ---- snapshots ----
+  const snap = async () => {
+    const out = new Map();
+    const put = async (key, sql, params) => out.set(key, (await pg.query(sql, params)).rows[0].v);
+    for (const u of users) await put(`dashboard_pack ${u.id}`, "select dashboard_pack($1, $2)::text v", [u.id, u.role === "admin"]);
+    await put("dashboard_pack admin-as-member", "select dashboard_pack($1, false)::text v", [users[0].id]);
+    await put("apps_overview", "select apps_overview()::text v");
+    await put("team_overview", "select team_overview()::text v");
+    for (const m of meetings) {
+      await put(`meeting_pack ${m}`, "select meeting_pack($1)::text v", [m]);
+      for (const u of members) await put(`meeting_pack ${m} ${u.id}`, "select meeting_pack($1, $2)::text v", [m, u.id]);
+      await put(`meeting_task_ids ${m}`, "select coalesce(array_agg(x order by x), '{}')::text v from meeting_task_ids($1) x", [m]);
+    }
+    for (const u of users) {
+      await put(`member_meetings ${u.id}`, "select coalesce(jsonb_agg(to_jsonb(x) order by x.id), '[]')::text v from member_meetings($1) x", [u.id]);
+      await put(`member_recordings ${u.id}`, "select coalesce(jsonb_agg(to_jsonb(x) order by x.id), '[]')::text v from member_recordings($1) x", [u.id]);
+      await put(`visible_task_ids ${u.id}`, "select coalesce(array_agg(x order by x), '{}')::text v from visible_task_ids($1) x", [u.id]);
+    }
+    for (const [a, b] of [[27, 0], [180, 0], [90, 30], [400, 0]]) {
+      await put(`analytics_pack ${a}-${b}`, "select analytics_pack(ist_today() - $1::int, ist_today() - $2::int)::text v", [a, b]);
+      for (const u of members) await put(`analytics_pack ${a}-${b} ${u.id}`, "select analytics_pack(ist_today() - $1::int, ist_today() - $2::int, $3)::text v", [a, b, u.id]);
+    }
+    await put("task_card *", "select jsonb_agg(task_card(t) order by t.number)::text v from tasks t");
+    await put("task_visible *", "select string_agg(task_visible(t.id, u.id)::text, ',' order by t.number, u.email) v from tasks t, users u");
+    return out;
+  };
+  const compare = (label, a, b) => {
+    const bad = [...a.keys()].filter((k) => a.get(k) !== b.get(k));
+    for (const k of bad.slice(0, 3)) {
+      const x = a.get(k) ?? "", y = b.get(k) ?? "";
+      let i = 0;
+      while (i < x.length && x[i] === y[i]) i++;
+      console.error(`    ${k} differs at ${i}:\n      before …${x.slice(Math.max(0, i - 80), i + 120)}\n      after  …${y.slice(Math.max(0, i - 80), i + 120)}`);
+    }
+    assert(bad.length === 0, `${label}: ${a.size - bad.length}/${a.size} snapshots byte-identical`);
+  };
+  await pg.exec("begin");
+  const before = await snap();
+  const counts = await q1("select (select count(*) from tasks)::int t, (select count(*) from task_targets)::int tt, (select count(*) from meetings)::int m, (select count(*) from releases)::int r");
+  const sizable = JSON.parse(before.get("meeting_pack " + meetings[4])).pending.length > 5 && JSON.parse(before.get(`dashboard_pack ${users[0].id}`)).my_tasks.length > 0;
+  assert(sizable, `seed: ${counts.t} tasks, ${counts.tt} targets, ${counts.r} releases, ${counts.m} meetings — the packs have content`);
+  await pg.exec(mig);
+  compare("043 migration on the old schema", before, await snap());
+  await pg.exec(schema);
+  compare("schema.sql re-run on top", before, await snap());
+  await pg.exec("commit");
+  const idx = (await pg.query("select indexname from pg_indexes where schemaname = 'public'")).rows.map((r) => r.indexname);
+  assert(idx.includes("notifications_user_created_idx") && !idx.includes("notifications_user_idx") && !idx.includes("tasks_created_idx") && idx.includes("app_errors_at_idx"), "043 indexes in place (and the redundant ones gone)");
+  const ae = await q1("select relrowsecurity r, has_table_privilege('anon', 'app_errors', 'select') a, has_table_privilege('service_role', 'app_errors', 'insert') s from pg_class where relname = 'app_errors'");
+  assert(ae.r === true && ae.a === false && ae.s === true, "app_errors: RLS on, anon locked out, service_role can write");
+  try {
+    await pg.query("insert into app_errors (source, message) values ('browser', 'x')");
+    fail("app_errors.source should be server/client only");
+  } catch {
+    ok("app_errors.source is 'server' | 'client'");
+  }
+  try {
+    await pg.query("update meeting_recordings set size_bytes = -1 where id = (select id from meeting_recordings limit 1)");
+    fail("a negative recording size should be rejected");
+  } catch (e) {
+    assert(/meeting_recordings_size_chk/.test(String(e.message)), "043 check constraints are enforced");
+  }
+  const t0 = tasks[0];
+  const before2 = await q1("select updated_at::text u, (select value from app_settings where key = 'rev')::text r from tasks where id = $1", [t0]);
+  await pg.query("update task_assignees set assigned_by = assigned_by where task_id = $1", [t0]);
+  const after2 = await q1("select updated_at::text u from tasks where id = $1", [t0]);
+  assert(before2.u === after2.u, "assignee_ids trigger leaves a task alone when its list did not change (043)");
+  await pg.close();
+})();
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

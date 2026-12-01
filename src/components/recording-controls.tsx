@@ -5,8 +5,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
-import { PlayerSheet } from "@/components/recordings";
-import { RecordCheck } from "@/components/record-check";
+import dynamic from "next/dynamic";
+import { SectionBoundary } from "@/components/section-boundary";
 import { useRecorder, screenRecordingSupported, audioRecordingSupported, type RecordMode, type RecLevels } from "@/lib/use-recorder";
 import { fmtClock, fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
@@ -15,6 +15,40 @@ import { cn } from "@/lib/cn";
 import { useLatest } from "@/lib/use-latest";
 import { anchorRect } from "@/lib/viewport";
 import { IconCircleDot, IconDownload, IconX, IconMic, IconVideo, IconChevronDown, IconPlay, IconCheck, IconPresentation, IconAlert, IconMonitor } from "@/components/ui/icons";
+
+// This overlay sits in every page's shell, but the check dialog (screen / mic test) and the
+// player are only needed when a recording starts or is played back: their code loads then.
+const loadRecordCheck = () => import("@/components/record-check");
+const RecordCheck = dynamic(() => loadRecordCheck().then((m) => m.RecordCheck));
+const PlayerSheet = dynamic(() => import("@/components/recordings").then((m) => m.PlayerSheet));
+
+/** Fetch the check dialog's code in idle time on the meeting screens, so Record opens it at once. */
+function useRecordCheckPreload(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    const go = () => void loadRecordCheck().catch(() => {});
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(go, { timeout: 5000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(go, 2000);
+    return () => window.clearTimeout(t);
+  }, [on]);
+}
+
+/** The check dialog failed to draw: say so and leave the check, instead of a stuck invisible step. */
+function CheckFailed({ onCancel }: { onCancel: () => void }) {
+  const { toast } = useToast();
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current) return;
+    done.current = true;
+    toast("Couldn't open the recording check", "error");
+    onCancel();
+  }, [toast, onCancel]);
+  return null;
+}
 
 /** True on the meeting's day in India and any day after, while the meeting is still open. */
 export function canRecordMeeting(m: { status: "open" | "finalized"; held_at: string }): boolean {
@@ -109,7 +143,7 @@ function RecordingChip({ seconds, mode, onStop, className }: { seconds: number; 
       {fmtClock(seconds)}
       {mode === "audio" && <IconMic size={12} className="opacity-70" />}
       {onStop && (
-        <button type="button" onClick={onStop} className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-full hover:bg-rose-100" aria-label="Stop recording" title="Stop recording">
+        <button type="button" onClick={onStop} className="tap ml-0.5 flex h-6 w-6 [--tap:36px] items-center justify-center rounded-full hover:bg-rose-100" aria-label="Stop recording" title="Stop recording">
           <span className="block h-2.5 w-2.5 rounded-[2px] bg-rose-600" aria-hidden />
         </button>
       )}
@@ -217,6 +251,7 @@ export function RecorderOverlay() {
   const { state, stop, retry, dismiss, begin, cancelCheck, levels } = useRecorder();
   const pathname = usePathname();
   const presenting = /^\/meetings\/[^/]+\/present$/.test(pathname ?? "");
+  useRecordCheckPreload(/^\/meetings\/[^/]+/.test(pathname ?? ""));
   const { phase } = state;
   const { toast } = useToast();
   const [player, setPlayer] = useState(false);
@@ -243,7 +278,12 @@ export function RecorderOverlay() {
     return () => window.clearTimeout(t);
   }, [phase, hold, player, dismiss]);
 
-  if (phase === "checking") return <RecordCheck key={`${state.meetingId}:${state.mode}`} mode={state.mode} title={state.title} onCancel={cancelCheck} onStart={begin} />;
+  if (phase === "checking")
+    return (
+      <SectionBoundary name="record-check" fallback={<CheckFailed onCancel={cancelCheck} />}>
+        <RecordCheck key={`${state.meetingId}:${state.mode}`} mode={state.mode} title={state.title} onCancel={cancelCheck} onStart={begin} />
+      </SectionBoundary>
+    );
   if (phase === "idle" || phase === "starting" || startFailure) return null;
   const pct = Math.round(bar * 100);
   const label = state.saved ? recordingLabel(state.saved) : state.title;
@@ -257,7 +297,7 @@ export function RecorderOverlay() {
         </div>
       ) : null;
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4">
         {state.warning && <SoundWarning text={state.warning.text} soft={state.warning.soft} className="max-w-[36rem]" />}
         <div role="status" aria-live="polite" className="pointer-events-auto flex h-10 max-w-full items-center gap-3 rounded-full border border-line bg-surface pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-[0_6px_24px_rgba(0,0,0,0.12)]">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" aria-hidden />
@@ -268,7 +308,7 @@ export function RecorderOverlay() {
           </span>
           <LevelDots levels={levels} />
           <span className="hidden w-[4.5rem] shrink-0 text-right tabular-nums text-ink-subtle md:inline">{fmtBytes(state.recordedBytes)}</span>
-          <button type="button" onClick={stop} className="ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] font-medium text-ink hover:bg-rose-50 hover:text-rose-700">
+          <button type="button" onClick={stop} className="tap ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] font-medium text-ink hover:bg-rose-50 hover:text-rose-700">
             <span className="block h-2 w-2 rounded-[2px] bg-rose-500" aria-hidden /> Stop
           </button>
         </div>
@@ -278,7 +318,7 @@ export function RecorderOverlay() {
 
   return (
     <>
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)]">
+      <div className="pointer-events-none fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)]">
         <div
           role="dialog"
           aria-live="polite"
@@ -317,7 +357,7 @@ export function RecorderOverlay() {
                   </p>
                   {state.note && <p className="mt-1 text-[11.5px] text-ink-subtle">{state.note}</p>}
                 </div>
-                <button type="button" onClick={dismiss} className="-mr-1 -mt-1 rounded-md p-1 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Dismiss" title="Dismiss">
+                <button type="button" onClick={dismiss} className="tap -mr-1 -mt-1 rounded-md p-1 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Dismiss" title="Dismiss">
                   <IconX size={14} />
                 </button>
               </div>
@@ -345,7 +385,7 @@ export function RecorderOverlay() {
                   <p className="text-[13px] font-semibold leading-tight">{state.blob ? "Couldn't save the recording" : "Recording didn't start"}</p>
                   <p className="text-[11.5px] text-ink-subtle">{state.error}</p>
                 </div>
-                <button type="button" onClick={dismiss} className="-mr-1 -mt-1 rounded-md p-1 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Dismiss" title="Dismiss">
+                <button type="button" onClick={dismiss} className="tap -mr-1 -mt-1 rounded-md p-1 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Dismiss" title="Dismiss">
                   <IconX size={14} />
                 </button>
               </div>

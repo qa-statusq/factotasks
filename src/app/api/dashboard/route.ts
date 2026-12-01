@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, memberJson } from "@/lib/api";
+import { serverError, memberJson, withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 /** The whole dashboard in ONE round trip (dashboard_pack RPC). */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -17,3 +17,5 @@ export async function GET() {
   // their apps) in SQL, so one round trip is the whole dashboard.
   return memberJson(u, data);
 }
+
+export const GET = withErrors(handleGET);

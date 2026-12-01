@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
-import { fail } from "@/lib/api";
 import type { Recording, RecordingShare } from "@/lib/types";
 
 export const RECORDING_SELECT = `id, meeting_id, name, mime, size_bytes, duration_sec, status, drive_file_id, upload_uri, recorded_by, created_at, updated_at, recorder:users!meeting_recordings_recorded_by_fkey(${USER_BRIEF_COLS}), meeting:meetings(id, title, held_at, status, series:meeting_series(id, name, color)), transcript:recording_transcripts(status)`;
@@ -91,7 +90,9 @@ export function canUpload(u: { uid: string; role: string }, r: RecordingRow): bo
 }
 
 export function notConfigured(): NextResponse {
-  return fail("Recording isn't set up on this server yet", 503);
+  // Built here, not with lib/api's fail(): client components import this file's formatters,
+  // and lib/api pulls in server-only modules (the error log, request context).
+  return NextResponse.json({ error: "Recording isn't set up on this server yet" }, { status: 503 });
 }
 
 /** Seconds → "00:12:34" (always hours, for the live recording clock). */

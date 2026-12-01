@@ -1,0 +1,47 @@
+import type { useToast } from "@/components/ui/toast";
+import { mutate, mutatePrefix, mutateWhere, revalidatePrefix } from "@/lib/client-cache";
+import type { Release } from "@/lib/types";
+
+/** Paint a fresh release into every cached list/detail immediately (optimistic),
+ * then let the lists revalidate in the background. */
+export function applyRelease(rel: Release) {
+  mutateWhere("/api/releases", (data) => {
+    const d = data as { releases?: Release[]; release?: Release } | null;
+    if (!d) return undefined;
+    if (Array.isArray(d.releases)) return { ...d, releases: d.releases.map((x) => (x.id === rel.id ? rel : x)) };
+    if (d.release?.id === rel.id) return { ...d, release: rel };
+    return undefined;
+  });
+  revalidatePrefix("/api/releases");
+  mutate("/api/apps");
+  mutate("/api/dashboard");
+  if (rel.app_id) mutate(`/api/apps/${rel.app_id}`);
+  mutatePrefix("/api/tasks");
+  mutate("/api/notifications?limit=1");
+}
+
+/** Invalidate everything a release change can be painted on. */
+export function invalidateReleases(appId?: string) {
+  mutatePrefix("/api/releases");
+  mutatePrefix("/api/tasks");
+  mutate("/api/apps");
+  mutate("/api/dashboard");
+  mutate("/api/notifications?limit=1");
+  if (appId) mutate(`/api/apps/${appId}`);
+}
+
+/** What a save that ships the version did, as one toast. */
+export function reportSave(toast: ReturnType<typeof useToast>["toast"], res: { mode?: string; closed?: number; asked?: number; skipped?: string[] } | null, version: string, fallback: string) {
+  // Tasks a member added to a version that is already out: they wait for an admin.
+  if (res?.asked || res?.skipped?.length) {
+    const parts = [
+      res.asked ? `${res.asked} task${res.asked === 1 ? "" : "s"} sent to an admin for approval — ${res.asked === 1 ? "it is" : "they are"} marked done once approved.` : "",
+      res.skipped?.length ? `Not added (already waiting for approval): ${res.skipped.join(", ")}.` : "",
+    ].filter(Boolean);
+    toast(res.asked ? `v${version} — sent for approval` : `v${version} saved`, "info", parts.join(" "));
+    return;
+  }
+  if (res?.mode === "requested") toast(`v${version} sent for approval`, "info", "An admin will confirm the release; its open tasks are closed at that moment.");
+  else if (res?.mode === "applied") toast(`v${version} released`, "success", res.closed ? `${res.closed} task${res.closed === 1 ? "" : "s"} marked done.` : undefined);
+  else toast(fallback);
+}

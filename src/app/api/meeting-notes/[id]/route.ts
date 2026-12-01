@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { cleanText, isUuid, oneOf } from "@/lib/validate";
 import { LIMITS, NOTE_KINDS } from "@/lib/domain";
 import { parseLink } from "@/app/api/meetings/[id]/notes/route";
@@ -24,7 +24,7 @@ async function mayChange(u: SessionUser, n: { meeting_id: string; created_by: st
 }
 
 /** Edit a minute line (admins: any, open or closed; members of the series: their own). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -56,7 +56,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return ok();
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -71,3 +71,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (!data?.length) return fail("Note not found", 404);
   return ok();
 }
+
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

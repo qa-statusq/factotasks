@@ -21,6 +21,10 @@ interface Entry {
   ts: number;
   /** When an optimistic edit last painted this entry (it keeps `ts`, so it still revalidates). */
   optAt?: number;
+  /** Fingerprint of the response body this data was parsed from (only while `data` is exactly
+   * that parse): lets a background revalidation tell "nothing changed" with one pass over the
+   * text instead of re-serializing both payloads on the main thread. Never persisted. */
+  sig?: string;
 }
 
 const cache = new Map<string, Entry>();
@@ -58,7 +62,7 @@ function schedulePersist() {
       const snap: Record<string, Entry> = {};
       for (const k of PERSIST_KEYS) {
         const e = cache.get(k);
-        if (e) snap[k] = e;
+        if (e) snap[k] = { data: e.data, ts: e.ts, ...(e.optAt ? { optAt: e.optAt } : {}) };
       }
       sessionStorage.setItem(PERSIST_STORAGE_KEY, JSON.stringify(snap));
     } catch {
@@ -350,14 +354,32 @@ function isTransient(e: unknown): boolean {
 // focus/online revalidation is the real safety net beyond this.
 const READ_RETRY_PAUSE_MS = 600;
 
-async function fetchOnce(url: string): Promise<unknown> {
+interface Fetched {
+  data: unknown;
+  raw: string;
+}
+
+/** Two independent 32-bit hashes plus the length: a fingerprint of a response body. */
+function bodySig(s: string): string {
+  let a = 0x811c9dc5;
+  let b = 5381;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = (Math.imul(b, 33) + c) | 0;
+  }
+  return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+}
+
+async function fetchOnce(url: string): Promise<Fetched> {
   // Timeout so a request the network silently drops can never leave its
   // `inflight` slot occupied forever (which would pin every consumer of that
   // key on a loader until a full page reload). On timeout it rejects, the
   // slot clears, and the next mount/focus revalidation retries cleanly.
   const r = await fetch(url, { signal: timeoutSignal(15_000) });
   if (!r.ok) throw new HttpError(r.status);
-  return r.json();
+  const raw = await r.text();
+  return { data: JSON.parse(raw) as unknown, raw };
 }
 
 /**
@@ -374,7 +396,7 @@ async function fetchOnce(url: string): Promise<unknown> {
  * of these failures are a blip, and the right response to a blip is to ask
  * again rather than to make the user do it.
  */
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson(url: string): Promise<Fetched> {
   try {
     return await fetchOnce(url);
   } catch (e) {
@@ -401,7 +423,9 @@ function revalidate(key: string, force = false): Promise<unknown> {
   const startedEpoch = epoch;
   const startedAt = Date.now();
   p = fetchJson(key)
-    .then((d) => {
+    .then(({ data: fetched, raw }) => {
+      let d = fetched;
+      let sig: string | undefined = bodySig(raw);
       inflight.delete(key);
       // Logout happened while this was in flight — the response belongs to the
       // previous session and must never repopulate the cleared cache.
@@ -413,7 +437,13 @@ function revalidate(key: string, force = false): Promise<unknown> {
         return d;
       }
       // A list loaded while a delete is still on its way must not bring the item back.
-      if (pendingDeletes.size) d = stripPending(d) as typeof d;
+      if (pendingDeletes.size) {
+        const kept = stripPending(d);
+        if (kept !== d) {
+          d = kept;
+          sig = undefined; // no longer the parse of that body
+        }
+      }
       const prev = cache.get(key);
       // An optimistic mutate(key, data) landed AFTER this fetch started — the
       // fetch carries pre-write data; committing it would visibly revert the
@@ -424,9 +454,15 @@ function revalidate(key: string, force = false): Promise<unknown> {
       // subscriber (payloads here are small, so the stringify is cheap).
       // Unchanged entries are refreshed IN PLACE (same object) so the snapshot
       // identity useSyncExternalStore compares stays stable without a notify.
-      const unchanged = prev !== undefined && JSON.stringify(prev.data) === JSON.stringify(d);
-      if (unchanged) prev.ts = Date.now();
-      else cache.set(key, { data: d, ts: Date.now() });
+      // Compared by body fingerprint when both sides have one (the common case: no
+      // serialization at all); otherwise serialized as before.
+      const unchanged =
+        prev !== undefined &&
+        (prev.sig !== undefined && sig !== undefined ? prev.sig === sig : JSON.stringify(prev.data) === (sig !== undefined ? raw : JSON.stringify(d)));
+      if (unchanged) {
+        prev.ts = Date.now();
+        if (sig !== undefined && prev.sig === undefined && !prev.optAt) prev.sig = sig;
+      } else cache.set(key, { data: d, ts: Date.now(), sig });
       if (!unchanged) notify(key);
       // Persist either way — the refreshed ts matters too (it's what lets the
       // next reload skip an immediate revalidation of still-fresh data).

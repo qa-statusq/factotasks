@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError } from "@/lib/api";
+import { serverError, withErrors } from "@/lib/api";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * up to 200 whole task cards on every Dashboard and Releases visit.
  * Members: only targets on their own apps.
  */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -39,3 +39,5 @@ export async function GET() {
   }
   return NextResponse.json({ groups: [...groups.values()].sort((a, b) => b.tasks.length - a.tasks.length) });
 }
+
+export const GET = withErrors(handleGET);

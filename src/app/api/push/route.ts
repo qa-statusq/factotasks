@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 /** Is push configured, and does THIS browser have a subscription on file? */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const endpoint = new URL(req.url).searchParams.get("endpoint");
@@ -25,7 +25,7 @@ const PUSH_HOSTS = [/(^|\.)push\.apple\.com$/i, /^fcm\.googleapis\.com$/i, /^and
 const MAX_DEVICES = 10;
 
 /** Save this browser's subscription: { endpoint, keys: { p256dh, auth } }. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const b = await readJsonObject(req);
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
 }
 
 /** Remove this browser's subscription: { endpoint }. */
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const b = await readJsonObject(req);
@@ -60,3 +60,7 @@ export async function DELETE(req: NextRequest) {
   if (error) return serverError(error);
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);
+export const DELETE = withErrors(handleDELETE);

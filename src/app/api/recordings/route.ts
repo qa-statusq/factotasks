@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, memberJson } from "@/lib/api";
+import { serverError, memberJson, withErrors } from "@/lib/api";
 import { driveConfigured } from "@/lib/google-drive";
 import { RECORDING_SELECT, shapeRecording, publicRecording } from "@/lib/recordings";
 import { expireStaleUploads } from "@/lib/recording-uploads";
@@ -10,7 +10,7 @@ import { memberSeriesIds, memberMeetingIds } from "@/lib/series-access";
 export const dynamic = "force-dynamic";
 
 /** Every meeting recording, newest first (the Recordings screen). Anyone signed in. */
-export async function GET(_req: NextRequest) {
+async function handleGET(_req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   after(() => expireStaleUploads());
@@ -34,3 +34,5 @@ export async function GET(_req: NextRequest) {
   if (error) return serverError(error);
   return NextResponse.json({ recordings: ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => publicRecording(shapeRecording(r))), enabled: driveConfigured() });
 }
+
+export const GET = withErrors(handleGET);

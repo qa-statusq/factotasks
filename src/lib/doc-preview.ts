@@ -18,7 +18,7 @@ const GOOGLE_TYPE: Record<string, string> = {
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "application/vnd.google-apps.presentation",
   "application/vnd.ms-powerpoint": "application/vnd.google-apps.presentation",
 };
-export const isOfficeDoc = (mime: string) => mime in GOOGLE_TYPE;
+export const isOfficeDoc = (mime: string) => Object.hasOwn(GOOGLE_TYPE, mime);
 
 /** Preview sizes, so serving a range doesn't ask Drive every time. */
 const sizes = new Map<string, number>();

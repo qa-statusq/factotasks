@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { readJsonObject } from "@/lib/api";
+import { readJsonObject, withErrors } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword, verifyPassword, safeEqual } from "@/lib/password";
 import { createSession, setSessionCookie } from "@/lib/auth";
@@ -25,7 +25,7 @@ const tooMany = (sec: number) => {
   );
 };
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const { email, password } = await readJsonObject(req);
   const mail = String(email || "").trim().toLowerCase();
   const pass = String(password || "");
@@ -137,3 +137,5 @@ export async function POST(req: NextRequest) {
   await recordFailure();
   return NextResponse.json({ error: GENERIC }, { status: 401 });
 }
+
+export const POST = withErrors(handlePOST);

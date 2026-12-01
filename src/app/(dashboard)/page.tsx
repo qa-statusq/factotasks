@@ -1,6 +1,6 @@
 "use client";
 
-import { UnreleasedWorkBanner } from "@/components/release-ui";
+import { UnreleasedWorkBanner } from "@/components/release-banners";
 
 import Link from "next/link";
 import { useState } from "react";

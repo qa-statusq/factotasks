@@ -104,7 +104,9 @@ export function PeoplePicker({
       const menuH = 320;
       const spaceBelow = b.vh - b.bottom;
       const up = spaceBelow < menuH + 12 && b.top > spaceBelow;
-      setPos({ left: b.left, width: Math.max(b.width, 280), top: up ? b.top - 6 : b.bottom + 6, up, vw: b.vw, vh: b.vh });
+      // Never past either screen edge: a narrow trigger near the right of a phone used to push the 280px list off-screen.
+      const width = Math.min(Math.max(b.width, 280), b.vw - 16);
+      setPos({ left: Math.max(8, Math.min(b.left, b.vw - width - 8)), width, top: up ? b.top - 6 : b.bottom + 6, up, vw: b.vw, vh: b.vh });
     };
     place();
     // Focus the search box once the portal has painted.
@@ -171,7 +173,7 @@ export function PeoplePicker({
               <span key={u.id} className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-canvas py-0.5 pl-0.5 pr-1 text-xs font-medium text-ink ring-1 ring-inset ring-line" title={u.name ?? undefined}>
                 <Avatar user={u} size="xs" />
                 <span data-nowrap className="min-w-0 max-w-[140px] truncate">{u.name}</span>
-                <button type="button" onClick={() => toggle(u.id)} className="shrink-0 rounded-full p-0.5 text-ink-subtle hover:bg-surface hover:text-ink" aria-label={`Remove ${u.name}`}>
+                <button type="button" onClick={() => toggle(u.id)} className="tap shrink-0 rounded-full p-0.5 [--tap:28px] text-ink-subtle hover:bg-surface hover:text-ink" aria-label={`Remove ${u.name}`}>
                   <IconX size={12} />
                 </button>
               </span>

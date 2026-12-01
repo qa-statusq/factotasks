@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, memberJson } from "@/lib/api";
+import { serverError, memberJson, withErrors } from "@/lib/api";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * calls this with limit=1 as its ONE badge feed (inbox dot, approvals badge,
  * tab-title prefix); the Inbox screen uses limit=30 (+ ?before= cursor).
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const sp = new URL(req.url).searchParams;
@@ -59,3 +59,5 @@ export async function GET(req: NextRequest) {
     hasMore,
   });
 }
+
+export const GET = withErrors(handleGET);

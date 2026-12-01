@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, storageFail, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, storageFail, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS, taskRef } from "@/lib/domain";
@@ -39,7 +39,7 @@ function sameOrigin(req: NextRequest): string | null {
  * itself, in pieces, with real progress — nothing big passes through the panel.
  * Replies { url, token, chunk }: the session, the ticket for finishing, the piece size.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -84,7 +84,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
  * like a normal upload; a file that fails is deleted. Then it is recorded on the task.
  * Replies { attachment } (the same shape as a normal upload). Safe to repeat.
  */
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -155,3 +155,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   });
   return memberJson(u, { attachment: shape(data as Record<string, unknown>) });
 }
+
+export const POST = withErrors(handlePOST);
+export const PUT = withErrors(handlePUT);

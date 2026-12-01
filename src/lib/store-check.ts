@@ -2,6 +2,7 @@ import { getSupabase } from "./supabase";
 import { applyReleased, AlreadyReleased } from "./releases";
 import { adminIds, notifyUsers } from "./notify";
 import { logActivity } from "./activity";
+import { logError } from "./error-log";
 import { PLATFORM_META, taskRef } from "./domain";
 import { appStoreListing, compareVersions, normVersion, playListing, type StoreListing } from "./store-listing";
 
@@ -115,8 +116,17 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
     await notifyUsers({ userIds: await adminIds(), kind: "release.store_ahead", message, url: `/apps/${app_id}` });
   });
   // Two stores, a handful of apps: three at a time keeps a run to a few seconds.
+  // One app failing (a database blip mid-release, a notification error) never stops the others:
+  // it is logged and simply tried again on the next run (every step is idempotent).
   const worker = async () => {
-    for (let j = jobs.shift(); j; j = jobs.shift()) await j();
+    for (let j = jobs.shift(); j; j = jobs.shift()) {
+      try {
+        await j();
+      } catch (e) {
+        console.error("[store-check] one app failed:", e);
+        await logError("server", { route: "cron store-check", message: e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e), stack: e instanceof Error ? e.stack : undefined });
+      }
+    }
   };
   await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker));
   return result;

@@ -21,10 +21,11 @@ import { StickyAside } from "@/components/ui/sticky-aside";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
 import { AddTaskSheet } from "@/components/add-task-sheet";
 import { MeetingFollowUp } from "@/components/meeting-given";
+import { SectionBoundary } from "@/components/section-boundary";
 import { SeriesBadge, ScopeLabel, MeetingStatusBadge } from "@/components/meeting-series";
 import { useToast } from "@/components/ui/toast";
 import { ClampedText } from "@/components/ui/clamped-text";
-import { prettyDate } from "@/components/release-ui";
+import { prettyDate } from "@/components/release-format";
 import { tabMemSet } from "@/lib/compat";
 import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
@@ -288,7 +289,9 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
 
           <MeetingFilesCard meetingId={m.id} />
 
-          <MeetingRecordingsCard meetingId={m.id} />
+          <SectionBoundary name="meeting-recordings">
+            <MeetingRecordingsCard meetingId={m.id} />
+          </SectionBoundary>
 
           {pack.people.length > 0 && (
             <section className="overflow-hidden rounded-xl border border-line bg-surface">

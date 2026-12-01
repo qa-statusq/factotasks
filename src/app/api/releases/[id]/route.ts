@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUniqueViolation, isUuid } from "@/lib/validate";
 import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, settleShippedTasks, applyReleased, AlreadyReleased, openReleaseTasks, RELEASE_SELECT, shapeRelease } from "@/lib/releases";
@@ -13,7 +13,7 @@ import { LIMITS, PLATFORM_META, taskRef } from "@/lib/domain";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -31,7 +31,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  * when no approval is needed); otherwise it parks a request for an admin.
  * Response: { release, mode: "applied" | "requested" | "saved", closed }.
  */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -219,7 +219,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** Delete (admin only). Linked tasks keep existing — their release link is cleared. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return fail("Admin access required", 403);
@@ -234,3 +234,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "release.delete", entityType: "release", entityId: id, summary: `Deleted ${app?.name ?? "App"} ${cur.platform} v${cur.version_name}` }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

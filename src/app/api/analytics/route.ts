@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, memberJson } from "@/lib/api";
+import { serverError, memberJson, withErrors } from "@/lib/api";
 import { istToday, isYmd, shiftYmd } from "@/lib/ist";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ const MAX_DAYS = 400;
  * last six months). Throughput by period, cycle time, aging, per app, per
  * person, releases, meetings — one RPC.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -33,3 +33,5 @@ export async function GET(req: NextRequest) {
   if (u.role !== "admin" && data && typeof data === "object") delete (data as Record<string, unknown>).by_person;
   return memberJson(u, data);
 }
+
+export const GET = withErrors(handleGET);

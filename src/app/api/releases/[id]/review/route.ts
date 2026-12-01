@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUuid } from "@/lib/validate";
 import { LIMITS, PLATFORM_META, taskRef } from "@/lib/domain";
@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
  *  reject  — admin: request cleared with the note.
  *  withdraw — the member who asked (or an admin).
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -83,3 +83,5 @@ async function respond(u: { role: string }, id: string, mode: string, closed = 0
   const { data } = await getSupabase().from("releases").select(RELEASE_SELECT).eq("id", id).maybeSingle();
   return memberJson(u, { release: data ? shapeRelease(data as unknown as Record<string, unknown>) : null, mode, closed });
 }
+
+export const POST = withErrors(handlePOST);

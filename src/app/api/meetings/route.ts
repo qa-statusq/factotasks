@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -13,7 +13,7 @@ import { visibleAppIds } from "@/lib/visibility";
 export const dynamic = "force-dynamic";
 
 /** Meetings, newest first: every one for admins; for members, those of their series and the one-time meetings they were added to. */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   await closeOverdueMeetings();
@@ -52,7 +52,7 @@ export async function GET() {
  * series name plus the date unless given; the scope is the series' scope.
  * (038) { one_time: true, title?, held_at?, app_ids?, member_ids? } makes a ONE-TIME
  * meeting instead: no series, its own scope (default: no apps) and its own people. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
@@ -120,3 +120,6 @@ async function createOneTime(uid: string, b: Record<string, unknown>, heldAt: Da
   after(() => logActivity({ action: "meeting.create", entityType: "meeting", entityId: m.id, summary: `Created one-time meeting “${m.title}”` }));
   return NextResponse.json({ meeting: { ...m, member_ids } });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

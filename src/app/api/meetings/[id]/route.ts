@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, isUniqueViolation, isUuid, parseUuidList } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -14,7 +14,7 @@ import { canAccessMeeting, closeOverdueMeetings } from "@/lib/series-access";
 export const dynamic = "force-dynamic";
 
 /** The whole MOM in one call (meeting_pack RPC) + workspace name for the deck. Admins, and the people of its series. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -45,7 +45,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 /** Edit title / time / general minutes, close or reopen (admin). The people of
  * the meeting's series may edit the agenda & remarks text (`notes`) only. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -176,7 +176,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return ok();
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
@@ -203,3 +203,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "meeting.delete", entityType: "meeting", entityId: id, summary: `Deleted meeting “${gone.title}”` }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

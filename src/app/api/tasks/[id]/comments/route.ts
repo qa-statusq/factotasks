@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUuid } from "@/lib/validate";
 import { LIMITS, taskRef } from "@/lib/domain";
@@ -15,7 +15,7 @@ import { USER_BRIEF_COLS, embeddedUser } from "@/lib/users";
 export const dynamic = "force-dynamic";
 
 /** Just this task's comments, oldest first (the presentation's comment icon) — one round trip. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -32,7 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Add a comment (any signed-in user). Everyone involved is notified. */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -63,3 +63,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     comment: { id: data.id, body: data.body, created_at: data.created_at, edited_at: data.edited_at ?? null, author: embeddedUser(data.author) },
   });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

@@ -13,6 +13,7 @@ import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
 import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
 import { kickTranscripts } from "@/components/transcript-runner";
+import { SectionBoundary } from "@/components/section-boundary";
 import { postJson, deleteJson } from "@/lib/http";
 import { istTime, istDate } from "@/lib/time";
 import { When } from "@/components/ui/live-time";
@@ -240,7 +241,29 @@ function MediaPlayer({ r }: { r: Recording }) {
   );
 }
 
+/** A sheet that failed to draw: say so and close it (the page and the list stay usable). */
+function SheetFailed({ text, onClose }: { text: string; onClose: () => void }) {
+  const { toast } = useToast();
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current) return;
+    done.current = true;
+    toast(text, "error");
+    onClose();
+  }, [text, toast, onClose]);
+  return null;
+}
+
+/** The player, fenced: a recording that breaks it closes with a message instead of blanking the page. */
 export function PlayerSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
+  return (
+    <SectionBoundary name="recording-player" fallback={<SheetFailed text="Couldn't play this recording" onClose={onClose} />}>
+      <PlayerSheetView r={r} onClose={onClose} />
+    </SectionBoundary>
+  );
+}
+
+function PlayerSheetView({ r, onClose }: { r: Recording; onClose: () => void }) {
   const { isAdmin } = useSession();
   return (
     <Sheet title={r.meeting ? r.meeting.title : recordingLabel(r)} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} wide
@@ -372,6 +395,14 @@ const pointLine = (a: Point) => `${a.app ? `[${a.app}] ` : ""}${a.text}${a.owner
  * panel tab moves it on, the server's cron when none is): close this, come back, see the progress.
  */
 export function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
+  return (
+    <SectionBoundary name="recording-action-items" fallback={<SheetFailed text="Couldn't show the action items" onClose={onClose} />}>
+      <TranscriptSheetView r={r} onClose={onClose} />
+    </SectionBoundary>
+  );
+}
+
+function TranscriptSheetView({ r, onClose }: { r: Recording; onClose: () => void }) {
   const { isAdmin } = useSession();
   const { toast } = useToast();
   const { confirm } = useDialog();

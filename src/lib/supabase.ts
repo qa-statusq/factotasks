@@ -7,6 +7,25 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 let cached: SupabaseClient | null = null;
 
 /**
+ * Ceiling for ONE database call. Every screen is a single RPC that answers in
+ * well under a second; a call still waiting after this is a stuck connection,
+ * and without a ceiling it would hold the request (and its instance slot) until
+ * the platform kills it. The timeout surfaces as a normal `error` on the result
+ * (supabase-js turns a rejected fetch into one), so every caller's existing
+ * error path answers. A caller's own abortSignal() still works alongside.
+ */
+const DB_TIMEOUT_MS = 25_000;
+/** Legacy file-bucket calls move whole files (up to the 24 MB inline limit). */
+const STORAGE_TIMEOUT_MS = 120_000;
+
+const timedFetch: typeof fetch = (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const timeout = AbortSignal.timeout(url.includes("/storage/v1/") ? STORAGE_TIMEOUT_MS : DB_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
+};
+
+/**
  * Server-side Supabase client using the service-role key.
  * Never import this into a Client Component.
  */
@@ -23,6 +42,7 @@ export function getSupabase(): SupabaseClient {
 
   cached = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: timedFetch },
   });
   return cached;
 }

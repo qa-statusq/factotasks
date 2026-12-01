@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError } from "@/lib/api";
+import { serverError, withErrors } from "@/lib/api";
 import { decodeCursor, encodeCursor, tsIdKeysetDesc } from "@/lib/keyset";
 import { isUuid } from "@/lib/validate";
 import { displayName } from "@/lib/name";
@@ -12,7 +12,7 @@ const PAGE_SIZE = 40;
 
 /** Paginated audit feed (admin only). Filters: ?userId= ?action= ?entity=task:<id>.
  * Keyset (cursor) pagination — pass the previous response's nextCursor. */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
   const sp = new URL(req.url).searchParams;
@@ -47,3 +47,5 @@ export async function GET(req: NextRequest) {
   const nextCursor = hasMore && last ? encodeCursor({ c: String(last.created_at), i: String(last.id) }) : null;
   return NextResponse.json({ activity: rows, hasMore, nextCursor });
 }
+
+export const GET = withErrors(handleGET);

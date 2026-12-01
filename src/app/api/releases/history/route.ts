@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, memberJson } from "@/lib/api";
+import { serverError, memberJson, withErrors } from "@/lib/api";
 import { isUuid, oneOf, parseDate } from "@/lib/validate";
 import { RELEASE_SELECT_FULL, shapeRelease } from "@/lib/releases";
 import { releaseDay } from "@/lib/release-day";
@@ -28,7 +28,7 @@ export interface ReleaseEvent {
  * The date window matches a release by its released date, else its planned
  * date, else when it was created — so a planned version is never invisible.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -68,3 +68,5 @@ export async function GET(req: NextRequest) {
   }
   return memberJson(u, { releases, events });
 }
+
+export const GET = withErrors(handleGET);

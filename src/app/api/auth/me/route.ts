@@ -5,7 +5,7 @@ import { passwordChangeRequired, resolveUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { logActivity } from "@/lib/activity";
 import { rateLimited } from "@/lib/rate-limit";
-import { serverError, readJsonObject } from "@/lib/api";
+import { serverError, readJsonObject, withErrors } from "@/lib/api";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, isHexColor } from "@/lib/validate";
 import { LIMITS, USER_COLORS } from "@/lib/domain";
@@ -29,7 +29,7 @@ const publicMe = (u: SessionUser) => ({
   meetings_only: !!u.meetingsOnly,
 });
 
-export async function GET() {
+async function handleGET() {
   // A verification OUTAGE is a 503, never a 401: /me runs on every page load,
   // and the client treats a 401 as proof the session is dead.
   const { user: u, outage } = await resolveUser();
@@ -71,7 +71,7 @@ export async function GET() {
  * row is ALWAYS the verified session's own uid; the update object is a fixed
  * allowlist (role/email/department/password are unreachable here).
  */
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const { user: u, outage } = await resolveUser();
   if (outage) return outage;
   if (!u) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -131,11 +131,15 @@ export async function PATCH(req: NextRequest) {
     prefs: patch ? Object.fromEntries(Object.entries({ ...(u.prefs ?? {}), ...patch }).filter(([, v]) => v !== null)) as Record<string, string | number | boolean> : u.prefs,
   };
   const onlyPrefs = !!patch && Object.keys(update).length === 0;
-  if (!onlyPrefs) await logActivity({
+  // Logged after the reply: never on the latency path of a save.
+  if (!onlyPrefs) after(() => logActivity({
     action: "user.profile",
     entityType: "user",
     entityId: u.uid,
     summary: `Updated their profile${update.first_name ? ` (${displayName(merged.firstName, merged.lastName)})` : ""}`,
-  });
+  }));
   return NextResponse.json({ user: publicMe(merged) });
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);

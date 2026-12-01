@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError } from "@/lib/api";
+import { serverError, withErrors } from "@/lib/api";
 import { visibleAppIds } from "@/lib/visibility";
 
 export const dynamic = "force-dynamic";
 
 /** Team directory with live workload per person (one RPC). Members see the
  * same roster; only admins see account-management facts (must-change flag). */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -31,3 +31,5 @@ export async function GET() {
   }));
   return NextResponse.json({ members });
 }
+
+export const GET = withErrors(handleGET);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isNoData, isUuid } from "@/lib/validate";
 import { STATUS_META, isTaskStatus, taskRef, LIMITS } from "@/lib/domain";
@@ -24,7 +24,7 @@ export const dynamic = "force-dynamic";
  * Approval back-dates completion to the REQUEST time: the work finished when
  * the member said so, not when the admin got to the queue.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -113,3 +113,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
   return memberJson(u, { task: card, mode: "rejected" });
 }
+
+export const POST = withErrors(handlePOST);

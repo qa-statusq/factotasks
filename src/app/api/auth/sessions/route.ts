@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { createSession, setSessionCookie, invalidateAuthCache } from "@/lib/auth";
-import { fail, ok, serverError, readJsonObject } from "@/lib/api";
+import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { logActivity } from "@/lib/activity";
@@ -11,7 +11,7 @@ import { SESSION_DAYS, deviceLabel, openSession, revokeSessions } from "@/lib/se
 export const dynamic = "force-dynamic";
 
 /** Where the signed-in person is signed in: their own live sign-ins, newest activity first. */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const since = new Date(Date.now() - SESSION_DAYS * 86_400_000).toISOString();
@@ -34,7 +34,7 @@ export async function GET() {
 }
 
 /** End one of your own sign-ins: ?id=<session>. */
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const limited = await rateLimited(u.uid, "sessions", 30, 60);
@@ -54,7 +54,7 @@ export async function DELETE(req: NextRequest) {
 }
 
 /** { others: true, keep_endpoint? } — sign out every other device, including ones from before sign-ins were recorded. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const limited = await rateLimited(u.uid, "sessions", 30, 60);
@@ -93,3 +93,7 @@ export async function POST(req: NextRequest) {
   after(() => logActivity({ action: "auth.session_revoke_others", actor: { id: u.uid, email: u.email }, summary: "Signed out all other devices" }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const DELETE = withErrors(handleDELETE);
+export const POST = withErrors(handlePOST);

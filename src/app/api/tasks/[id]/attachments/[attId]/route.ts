@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, storageFail } from "@/lib/api";
+import { ok, fail, serverError, storageFail, withErrors } from "@/lib/api";
+import { fetchHeadersWithin } from "@/lib/fetch-timeout";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { canSeeTask } from "@/lib/visibility";
@@ -26,7 +27,7 @@ async function load(taskId: string, attId: string) {
  * name; `?preview=1` (Word / Excel / PowerPoint) is its PDF; `?json=1` returns a URL
  * for scripted use.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id, attId } = await params;
@@ -73,7 +74,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // Older files kept in the bucket (each under 15 MB) come through the panel too, by range — the
   // same address as everything else, so a thumbnail, the viewer and a preload share one browser cache
   // entry (and the page's CSP never has to reach the bucket).
-  const up = await fetch(data.signedUrl, { headers: req.headers.get("range") ? { range: req.headers.get("range") as string } : {} });
+  // The answer must start within 30 s (then the bytes stream at the viewer's pace); a stalled bucket is a 502, not a hang.
+  let up: Response;
+  try {
+    up = await fetchHeadersWithin(data.signedUrl, { headers: req.headers.get("range") ? { range: req.headers.get("range") as string } : {} }, 30_000);
+  } catch (e) {
+    return storageFail(e, "Couldn't read the file");
+  }
   const headers = new Headers();
   headers.set("content-type", (att.mime as string) || up.headers.get("content-type") || "application/octet-stream");
   for (const h of ["content-length", "content-range", "accept-ranges"]) {
@@ -88,7 +95,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** Remove (uploader or admin). Storage first, then the row. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id, attId } = await params;
@@ -114,3 +121,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "task.detach", entityType: "task", entityId: id, summary: `Removed attachment “${att.file_name}”` }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const DELETE = withErrors(handleDELETE);

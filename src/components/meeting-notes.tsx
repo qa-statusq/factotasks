@@ -79,7 +79,7 @@ export function NoteComposer({
           <span className="shrink-0 font-semibold">{taskRef(task.number)}</span>
           <span className="min-w-0 truncate" title={task.title}>{task.title}</span>
           {onClear && (
-            <button type="button" onClick={onClear} className="ml-auto shrink-0 rounded p-0.5 hover:text-brand-900" aria-label="Clear task">
+            <button type="button" onClick={onClear} className="tap ml-auto shrink-0 rounded p-0.5 [--tap:32px] hover:text-brand-900" aria-label="Clear task">
               <IconX size={13} />
             </button>
           )}
@@ -102,7 +102,7 @@ export function NoteComposer({
         className="text-[13px]"
       />
       {link && <LinkFields link={link} onChange={setLink} onRemove={() => setLink(null)} />}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="w-36">
           <Dropdown value={kind} onChange={(v) => setKind(v as NoteKind)} options={KIND_OPTIONS} className="[&>button]:h-9 [&>button]:text-[13px]" />
         </div>
@@ -126,7 +126,7 @@ function LinkFields({ link, onChange, onRemove }: { link: { url: string; label: 
       <Input value={link.url} onChange={(e) => onChange({ ...link, url: e.target.value })} placeholder="https://… (finding, document, ticket)" inputMode="url" maxLength={LIMITS.noteLink} autoFocus className="h-8 w-full text-[12.5px]" aria-label="Link URL" />
       <div className="flex items-center gap-1.5">
         <Input value={link.label} onChange={(e) => onChange({ ...link, label: e.target.value })} placeholder={`Button text · ${NOTE_LINK_DEFAULT_LABEL}`} maxLength={LIMITS.noteLinkLabel} className="h-8 min-w-0 flex-1 text-[12.5px]" aria-label="Link button text" />
-        <button type="button" onClick={onRemove} className="shrink-0 rounded-md p-1 text-ink-subtle hover:bg-surface hover:text-ink" aria-label="Remove link" title="Remove link">
+        <button type="button" onClick={onRemove} className="tap shrink-0 rounded-md p-1 [--tap:36px] text-ink-subtle hover:bg-surface hover:text-ink" aria-label="Remove link" title="Remove link">
           <IconX size={14} />
         </button>
       </div>
@@ -213,7 +213,7 @@ function NoteRow({ note: n, cacheKey, compact, canEdit }: { note: MeetingNote; c
           className="text-[13px]"
         />
         {link && <LinkFields link={link} onChange={setLink} onRemove={() => setLink(null)} />}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="w-36">
             <Dropdown value={kind} onChange={(v) => setKind(v as NoteKind)} options={KIND_OPTIONS} className="[&>button]:h-8 [&>button]:text-[12.5px]" />
           </div>

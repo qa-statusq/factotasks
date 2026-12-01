@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/misc";
@@ -18,7 +18,8 @@ import { cn } from "@/lib/cn";
 import { IconPaperclip, IconUpload, IconFile, IconTrash, IconVideo, IconMic, IconX } from "@/components/ui/icons";
 import { DownloadButton } from "@/components/ui/download-button";
 import type { MeetingFile, TaskAttachment, TaskDetail } from "@/lib/types";
-import { AttachmentViewer, kindOf, fileLabel } from "@/components/attachment-viewer";
+import { kindOf, fileLabel } from "@/components/attachment-kind";
+import { AttachmentViewer, preloadAttachmentViewer } from "@/components/attachment-viewer-lazy";
 
 interface UploadRow {
   /** Stable per row: dismissing one must not shift the others' progress onto the wrong line. */
@@ -286,6 +287,11 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
   /** A narrow column (the meeting page's side): fewer picture columns. */
   compact?: boolean;
 }) {
+  const hasItems = items.length > 0;
+  // The viewer's code is fetched in idle time once there is something to open.
+  useEffect(() => {
+    if (hasItems) preloadAttachmentViewer();
+  }, [hasItems]);
   const { toast } = useToast();
   const { confirm } = useDialog();
   const { me, isAdmin } = useSession();
@@ -377,7 +383,7 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
                   {a.file_name}
                 </span>
                 {canRemove(a) && (
-                  <button type="button" onClick={() => remove(a)} className="shrink-0 rounded p-0.5 text-ink-subtle hover:text-red-600" aria-label={`Remove ${a.file_name}`}>
+                  <button type="button" onClick={() => remove(a)} className="tap shrink-0 rounded p-0.5 [--tap:32px] text-ink-subtle hover:text-red-600" aria-label={`Remove ${a.file_name}`}>
                     <IconTrash size={13} />
                   </button>
                 )}
@@ -462,6 +468,10 @@ export function MeetingFilesCard({ meetingId }: { meetingId: string }) {
   const key = `/api/meetings/${meetingId}/attachments`;
   const { data } = useCachedFetch<{ attachments: MeetingFile[]; enabled: boolean }>(key);
   const files = data?.attachments ?? [];
+  const hasFiles = files.length > 0;
+  useEffect(() => {
+    if (hasFiles) preloadAttachmentViewer();
+  }, [hasFiles]);
   const { toast } = useToast();
   const { confirm, prompt } = useDialog();
   const { me, isAdmin } = useSession();

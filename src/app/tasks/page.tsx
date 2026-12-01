@@ -218,7 +218,7 @@ function TasksScreen() {
           <IconSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-subtle" />
           <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search or T-12…" className={cn(controlClass, "h-9 pl-8 pr-8")} aria-label="Search tasks" />
           {q && (
-            <button type="button" onClick={() => setQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink" aria-label="Clear search">
+            <button type="button" onClick={() => setQ("")} className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-2 text-ink-subtle hover:text-ink" aria-label="Clear search">
               <IconX size={14} />
             </button>
           )}

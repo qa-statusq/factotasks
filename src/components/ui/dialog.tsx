@@ -169,13 +169,13 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
             // both edges. Capped at 384px it sat 3px shy of a 390px phone, leaving
             // a sliver of scrim down each side under the rounded top corners. The
             // cap still applies from sm up, where it is a centred card.
-            className="w-full animate-slide-up rounded-t-2xl border border-line/80 bg-surface p-6 shadow-pop ring-1 ring-ink/5 sm:max-w-sm sm:animate-scale-in sm:rounded-2xl"
+            className="max-h-[92svh] w-full animate-slide-up overflow-y-auto overscroll-contain rounded-t-2xl border border-line/80 bg-surface p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-pop ring-1 ring-ink/5 sm:max-w-sm sm:animate-scale-in sm:rounded-2xl"
             role="dialog"
             aria-modal="true"
             aria-label={state.opts.title}
           >
             <h3 className="break-words text-base font-semibold tracking-[-0.01em] text-ink">{state.opts.title}</h3>
-            {state.opts.message && <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{state.opts.message}</p>}
+            {state.opts.message && <p className="mt-1.5 break-words text-sm leading-relaxed text-ink-muted">{state.opts.message}</p>}
 
             {state.kind === "prompt" && (
               <Input

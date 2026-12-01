@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
-import { fail, readJsonObject, storageFail } from "@/lib/api";
+import { fail, readJsonObject, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid, parseNumber } from "@/lib/validate";
 import { loadRecording, canUpload, publicRecording } from "@/lib/recordings";
@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  * simply returned.
  *   body: { duration_sec? }
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -37,3 +37,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return storageFail(e, "Couldn't close the recording");
   }
 }
+
+export const POST = withErrors(handlePOST);

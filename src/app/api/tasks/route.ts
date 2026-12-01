@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, readJsonObject, fail, memberJson } from "@/lib/api";
+import { serverError, readJsonObject, fail, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { decodeCursor, encodeCursor, tsIdKeysetDesc } from "@/lib/keyset";
 import { isUuid, oneOf } from "@/lib/validate";
@@ -33,7 +33,7 @@ const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
  * due/priority sorts (nullable, non-unique keys) use range paging over the
  * already-filtered, bounded set.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const sp = new URL(req.url).searchParams;
@@ -178,7 +178,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** Create a task (any signed-in user). */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const limited = await rateLimited(u.uid, "task", 60, 60);
@@ -243,3 +243,6 @@ export async function POST(req: NextRequest) {
   });
   return memberJson(u, { task: card });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

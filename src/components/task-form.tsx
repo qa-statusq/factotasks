@@ -9,7 +9,7 @@ import { Dropdown } from "@/components/ui/dropdown";
 import { Sheet } from "@/components/ui/sheet";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import { DateInput } from "@/components/ui/date-input";
-import { prettyDate } from "@/components/release-ui";
+import { prettyDate } from "@/components/release-format";
 import { LabelChip, AppTile } from "@/components/ui/task-chips";
 import { Spinner, LoadError } from "@/components/ui/misc";
 import { useSession } from "@/components/providers/session-provider";

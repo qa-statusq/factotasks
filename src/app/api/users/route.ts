@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { requireAdmin, requireAuth } from "@/lib/guard";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { requireAdmin, requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
-import { serverError, readJsonObject } from "@/lib/api";
+import { serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, oneOf, EMAIL_RE, isUniqueViolation } from "@/lib/validate";
@@ -14,24 +13,41 @@ import { brief } from "@/lib/users";
 export const dynamic = "force-dynamic";
 
 /** Team directory (every signed-in user): who can be assigned, who is who. */
-export async function GET() {
-  const denied = await requireAuth();
-  if (denied) return denied;
-  const { data, error } = await getSupabase()
-    .from("users")
-    .select("id, email, first_name, last_name, color, department, is_active, role, title")
-    .order("first_name", { ascending: true, nullsFirst: false })
-    .order("email", { ascending: true });
+async function handleGET() {
+  const me = await requireAccessUser();
+  if (me instanceof NextResponse) return me;
+  const admin = me.role === "admin";
+  const sb = getSupabase();
+  const [{ data, error }, photos] = await Promise.all([
+    sb
+      .from("users")
+      .select("id, email, first_name, last_name, color, department, is_active, role, title")
+      .order("first_name", { ascending: true, nullsFirst: false })
+      .order("email", { ascending: true }),
+    // (044) Read on its own and allowed to fail: the directory keeps working before migration 044 runs.
+    sb.from("users").select(admin ? "id, avatar_v, linkedin_url" : "id, avatar_v"),
+  ]);
   if (error) return serverError(error);
-  const me = await getAuthenticatedUser();
-  const users = (data || []).map((u) => ({ ...brief(u), role: u.role, title: u.title ?? null }));
+  const photoOf = new Map<string, { avatar_v: number | null; linkedin_url?: string | null }>();
+  if (!photos.error) for (const p of (photos.data || []) as unknown as { id: string; avatar_v: number | null; linkedin_url?: string | null }[]) photoOf.set(p.id, p);
+  const users = (data || []).map((u) => {
+    const p = photoOf.get(String(u.id));
+    return {
+      ...brief(u),
+      role: u.role,
+      title: u.title ?? null,
+      avatar_v: p?.avatar_v ?? null,
+      // The LinkedIn URL is for admins only — never in a member's payload, not even their own.
+      ...(admin ? { linkedin_url: p?.linkedin_url ?? null } : {}),
+    };
+  });
   // Members get names and teams, never addresses.
-  return NextResponse.json({ users: me?.role === "admin" ? users : users.map((u) => ({ ...u, email: "" })) });
+  return NextResponse.json({ users: admin ? users : users.map((u) => ({ ...u, email: "" })) });
 }
 
 /** Invite a teammate (admin only). They sign in with the temporary password
  * and must set their own before using the panel. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
@@ -83,3 +99,6 @@ export async function POST(req: NextRequest) {
   }));
   return NextResponse.json({ user: { ...brief(data), role: data.role, title: data.title ?? null } });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

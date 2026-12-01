@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, cleanText, cleanUrl, isUuid, oneOf } from "@/lib/validate";
 import { LIMITS, NOTE_KINDS, taskRef } from "@/lib/domain";
@@ -29,7 +29,7 @@ export function parseLink(b: Record<string, unknown>): { url: string | null; lab
 }
 
 /** Add a minute line: { body, kind?, task_id?, user_id?, link_url?, link_label? } — admins and the people of the meeting's series. */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -95,3 +95,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     },
   });
 }
+
+export const POST = withErrors(handlePOST);

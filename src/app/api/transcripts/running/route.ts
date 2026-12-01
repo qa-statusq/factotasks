@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
  * The unfinished action-item jobs this person's open tab should keep moving (components/transcript-runner):
  * admins only (they make action items). Ids only — one small read.
  */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   // Only admins make (and so drive) action items.
@@ -18,3 +19,5 @@ export async function GET() {
   if (error) return NextResponse.json({ running: [] });
   return NextResponse.json({ running: (data ?? []).map((r) => r.recording_id as string) });
 }
+
+export const GET = withErrors(handleGET);

@@ -72,7 +72,7 @@ export function Sheet({
             <IconX size={18} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4", !footer && "pb-[max(1rem,env(safe-area-inset-bottom))]")}>{children}</div>
         {footer && (
           <div className="shrink-0 border-t border-line bg-surface px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}

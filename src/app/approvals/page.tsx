@@ -17,7 +17,7 @@ import { useLatest } from "@/lib/use-latest";
 import { When } from "@/components/ui/live-time";
 import { taskRef } from "@/lib/domain";
 import { cn } from "@/lib/cn";
-import { prettyDate } from "@/components/release-ui";
+import { prettyDate } from "@/components/release-format";
 import { IconUserCheck, IconRocket, IconCheck } from "@/components/ui/icons";
 import type { Release, TaskCard } from "@/lib/types";
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
-import { fail, storageFail } from "@/lib/api";
+import { fail, storageFail, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { loadRecording } from "@/lib/recordings";
 import { canAccessRecording } from "@/lib/series-access";
@@ -19,7 +19,7 @@ const building = new Map<string, Promise<unknown>>();
  * again. Replies { ready, built }: `built` = it was made just now, so an open
  * player reloads the video to pick it up. The video plays meanwhile.
  */
-export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -42,3 +42,5 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     return storageFail(e, "Couldn't prepare the recording");
   }
 }
+
+export const POST = withErrors(handlePOST);

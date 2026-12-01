@@ -1,9 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { closeForNavigation } from "@/components/ui/use-modal-chrome";
-import { TaskFormSheet, type TaskFormValues, type TargetRef } from "@/components/task-form";
+import type { TaskFormValues, TargetRef } from "@/components/task-form";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
 import { mutate, mutatePrefix } from "@/lib/client-cache";
@@ -37,6 +38,11 @@ interface ComposerDefaults {
   onCreated?: (task: TaskCard) => void;
 }
 
+// The form is in every page's shell but opened on demand: its code is fetched in idle time
+// after the page has loaded (so "New task" still opens at once) instead of with the first paint.
+const loadTaskForm = () => import("@/components/task-form");
+const TaskFormSheet = dynamic(() => loadTaskForm().then((m) => m.TaskFormSheet));
+
 const Ctx = createContext<{ open: (d?: ComposerDefaults) => void }>({ open: () => {} });
 
 /** Open the global "New task" sheet from anywhere (sidebar, pages, the `c` key). */
@@ -48,6 +54,16 @@ export function TaskComposerProvider({ children }: { children: React.ReactNode }
   const [state, setState] = useState<{ key: number; defaults: ComposerDefaults } | null>(null);
   const open = useCallback((defaults: ComposerDefaults = {}) => setState((s) => ({ key: (s?.key ?? 0) + 1, defaults })), []);
   const value = useMemo(() => ({ open }), [open]);
+  useEffect(() => {
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    const go = () => void loadTaskForm().catch(() => {});
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(go, { timeout: 5000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(go, 2500);
+    return () => window.clearTimeout(t);
+  }, []);
   return (
     <Ctx.Provider value={value}>
       {children}

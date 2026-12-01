@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -14,17 +14,15 @@ import { ThemeSync } from "@/lib/theme";
 import { ThemeQuick } from "@/components/theme-picker";
 import { RecorderProvider } from "@/lib/use-recorder";
 import { TranscriptRunner } from "@/components/transcript-runner";
+import { ErrorReporter } from "@/components/error-reporter";
 import { RecorderOverlay } from "@/components/recording-controls";
 import { ClockProvider } from "@/components/providers/clock-provider";
 import { TaskComposerProvider, useTaskComposer } from "@/components/task-composer";
 import { useCachedFetch, prefetch } from "@/lib/client-cache";
 import { useLiveUpdates } from "@/lib/use-live-updates";
-import { holdCvRender } from "@/lib/cv-restore";
-import { tabMemGet, tabMemSet } from "@/lib/compat";
 import { signOut } from "@/lib/signout";
 import { displayName } from "@/lib/name";
 import { compactCount } from "@/lib/format";
-import { OFFLINE_FAVICON } from "@/lib/offline-favicon";
 import { Avatar } from "@/components/ui/avatar";
 import { Spinner } from "@/components/ui/misc";
 import DocumentTitle from "@/components/document-title";
@@ -35,26 +33,9 @@ import { ScrollToTop } from "@/components/ui/scroll-to-top";
 import { StickyContextBar } from "@/components/ui/context-bar";
 import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
-import {
-  IconApps,
-  IconDashboard,
-  IconTasks,
-  IconRocket,
-  IconPresentation,
-  IconUserCheck,
-  IconAnalytics,
-  IconUsers,
-  IconActivity,
-  IconSettings,
-  IconHelp,
-  IconKeyboard,
-  IconLogout,
-  IconUser,
-  IconPlus,
-  IconBell,
-  IconChevronDown,
-  IconPlay,
-} from "@/components/ui/icons";
+import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay } from "@/components/ui/icons";
+import { ScrollManager } from "@/components/app-shell-scroll";
+import { NetworkStrip } from "@/components/app-shell-network";
 
 /** Which-screen-am-I context for the fixed bar that appears on scroll. Detail
  * pages (a task, an app, a meeting) show their own identity bar instead. */
@@ -92,143 +73,6 @@ function ScreenContextBar() {
   );
 }
 
-const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-const bodyScrollLocked = () => document.body.style.overflow === "hidden";
-const readScrollMap = (): Record<string, number> => {
-  try {
-    return JSON.parse(tabMemGet("ft:scroll") || "{}") || {};
-  } catch {
-    return {};
-  }
-};
-
-/**
- * Owns the window scroll across route changes — replacing BOTH Next's
- * unreliable scroll-to-top and the browser's native Back/Forward restoration
- * (which re-applies the target offset while the OUTGOING screen is still
- * mounted, flashing it). Forward navigations start at the top; Back/Forward and
- * reloads land exactly where the user left — applied after commit, re-applied
- * while async data below the fold is still growing the page.
- */
-function ScrollManager() {
-  const pathname = usePathname();
-  const pathRef = useRef(pathname);
-  const fromHistoryRef = useRef(false);
-  const firstRef = useRef(true);
-  const restoringRef = useRef(false);
-
-  useEffect(() => {
-    window.history.scrollRestoration = "manual";
-    let raf = 0;
-    let flushTimer = 0;
-    let pendingY: number | null = null;
-    // The position is noted per frame in memory and written to storage on a trailing
-    // timer (and on hide): one synchronous storage write per scroll, not per frame.
-    const flush = () => {
-      flushTimer = 0;
-      if (pendingY === null) return;
-      const map = readScrollMap();
-      map[pathRef.current] = pendingY;
-      pendingY = null;
-      tabMemSet("ft:scroll", JSON.stringify(map));
-    };
-    const save = () => {
-      if (restoringRef.current || bodyScrollLocked()) return;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        if (restoringRef.current || bodyScrollLocked()) return;
-        pendingY = window.scrollY;
-        if (!flushTimer) flushTimer = window.setTimeout(flush, 250);
-      });
-    };
-    const onHide = () => {
-      if (document.visibilityState === "hidden") flush();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", flush);
-    const onPop = () => {
-      if (window.location.pathname !== pathRef.current) fromHistoryRef.current = true;
-    };
-    window.addEventListener("scroll", save, { passive: true });
-    window.addEventListener("popstate", onPop);
-    return () => {
-      window.removeEventListener("scroll", save);
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", flush);
-      window.clearTimeout(flushTimer);
-      flush();
-      window.removeEventListener("popstate", onPop);
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-
-  useIsoLayoutEffect(() => {
-    pathRef.current = pathname;
-    window.history.scrollRestoration = "manual";
-    const restore = fromHistoryRef.current || firstRef.current;
-    fromHistoryRef.current = false;
-    firstRef.current = false;
-    let target = 0;
-    if (restore) target = Number(readScrollMap()[pathname]) || 0;
-    if (target <= 8) {
-      window.scrollTo(0, target);
-      return;
-    }
-    restoringRef.current = true;
-    const releaseCv = holdCvRender();
-    let done = false;
-    let iv = 0;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      restoringRef.current = false;
-      releaseCv();
-      window.clearInterval(iv);
-      window.removeEventListener("wheel", cancel);
-      window.removeEventListener("touchstart", cancel);
-      window.removeEventListener("pointerdown", cancel);
-      window.removeEventListener("keydown", cancel);
-    };
-    const cancel = () => {
-      if (!bodyScrollLocked()) finish();
-    };
-    const started = Date.now();
-    let deadline = started + 6000;
-    let lastHeight = -1;
-    const apply = () => {
-      if (bodyScrollLocked()) {
-        if (Date.now() - started > 60_000) {
-          finish();
-          return;
-        }
-        deadline = Date.now() + 6000;
-        return;
-      }
-      const h = document.documentElement.scrollHeight;
-      if (h !== lastHeight) {
-        lastHeight = h;
-        deadline = Date.now() + 6000;
-      }
-      const max = Math.max(0, h - window.innerHeight);
-      window.scrollTo(0, Math.min(target, max));
-      if (max >= target) {
-        finish();
-        return;
-      }
-      if (Date.now() > deadline || Date.now() - started > 60_000) finish();
-    };
-    apply();
-    if (!done) {
-      iv = window.setInterval(apply, 120);
-      window.addEventListener("wheel", cancel, { passive: true });
-      window.addEventListener("touchstart", cancel, { passive: true });
-      window.addEventListener("pointerdown", cancel);
-      window.addEventListener("keydown", cancel);
-    }
-    return finish;
-  }, [pathname]);
-  return null;
-}
 
 /** (037) Screens a meetings-only member may open. A task opened from a meeting
  * (/tasks/<id>) stays reachable; the task lists, apps, releases, analytics,
@@ -302,119 +146,6 @@ function GlobalShortcuts({ isAdmin, meetings, meetingsOnly }: { isAdmin: boolean
   return null;
 }
 
-/* ------------------------------ connectivity ------------------------------ */
-
-function subscribeOnline(cb: () => void): () => void {
-  window.addEventListener("online", cb);
-  window.addEventListener("offline", cb);
-  document.addEventListener("visibilitychange", cb);
-  window.addEventListener("pageshow", cb);
-  return () => {
-    window.removeEventListener("online", cb);
-    window.removeEventListener("offline", cb);
-    document.removeEventListener("visibilitychange", cb);
-    window.removeEventListener("pageshow", cb);
-  };
-}
-
-/** Connection-status strip. Participates in LAYOUT (publishes --offline-h on
- * <html>); on reconnect flips green for a beat while caches revalidate. */
-function NetworkStrip() {
-  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
-  const [reconnected, setReconnected] = useState(false);
-  useOnChange(online, () => setReconnected(online));
-  useEffect(() => {
-    if (!reconnected) return;
-    const t = window.setTimeout(() => setReconnected(false), 2500);
-    return () => window.clearTimeout(t);
-  }, [reconnected]);
-  const state: "online" | "offline" | "reconnected" = !online ? "offline" : reconnected ? "reconnected" : "online";
-  useEffect(() => {
-    const links = document.querySelectorAll<HTMLLinkElement>('link[rel*="icon"]');
-    if (!links.length) return;
-    if (state === "offline") {
-      links.forEach((l) => {
-        if (!l.dataset.onlineHref) l.dataset.onlineHref = l.href;
-        l.href = OFFLINE_FAVICON;
-      });
-    } else {
-      links.forEach((l) => {
-        if (l.dataset.onlineHref) {
-          l.href = l.dataset.onlineHref;
-          delete l.dataset.onlineHref;
-        }
-      });
-    }
-  }, [state]);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--offline-h", state === "online" ? "0px" : "36px");
-    return () => {
-      document.documentElement.style.setProperty("--offline-h", "0px");
-    };
-  }, [state]);
-  if (state === "online") return null;
-  const offline = state === "offline";
-  return (
-    <div
-      role="status"
-      className={cn("fixed inset-x-0 top-0 z-30 flex h-9 items-center px-4 text-xs font-semibold text-white lg:left-64", offline ? "bg-amber-500" : "bg-emerald-500")}
-    >
-      <StripMessage
-        icon={
-          offline ? (
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
-            </svg>
-          ) : (
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
-          )
-        }
-        text={offline ? "You’re offline — changes won’t save until you reconnect, and data may be out of date." : "Back online — refreshing your data."}
-      />
-    </div>
-  );
-}
-
-function StripMessage({ icon, text }: { icon: React.ReactNode; text: string }) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const measureRef = useRef<HTMLSpanElement | null>(null);
-  const [rolling, setRolling] = useState(false);
-  useEffect(() => {
-    const check = () => {
-      const w = wrapRef.current;
-      const m = measureRef.current;
-      if (!w || !m) return;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      setRolling(!reduced && m.offsetWidth > w.clientWidth + 1);
-    };
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, [text]);
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <span className="shrink-0">{icon}</span>
-      <div ref={wrapRef} className="relative min-w-0 flex-1 overflow-hidden">
-        {rolling ? (
-          <div className="flex w-max animate-offline-marquee whitespace-nowrap">
-            <span className="pr-16">{text}</span>
-            <span className="pr-16" aria-hidden>
-              {text}
-            </span>
-          </div>
-        ) : (
-          <span className="block truncate text-center">{text}</span>
-        )}
-        <span ref={measureRef} aria-hidden className="invisible absolute left-0 top-0 whitespace-nowrap">
-          {text}
-        </span>
-      </div>
-      <span className="w-[14px] shrink-0" aria-hidden />
-    </div>
-  );
-}
 
 /* ------------------------------- profile ---------------------------------- */
 
@@ -568,6 +299,8 @@ export default function AppShell({ children, navHint }: { children: React.ReactN
               <TaskComposerProvider>{presenting ? children : <Shell navHint={navHint}>{children}</Shell>}</TaskComposerProvider>
               <RecorderOverlay />
               <SignedInRunner />
+              {/* Uncaught browser errors reach the server's error log (signed-in pages only). */}
+              <ErrorReporter />
               {/* Remembers the pages visited in this tab, so a page that has to close returns to where you came from. */}
               <Suspense fallback={null}>
                 <NavTracker />

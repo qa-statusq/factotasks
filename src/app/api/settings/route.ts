@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAdmin, requireAuth } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { getSettings, invalidateSettingsCache } from "@/lib/settings";
 import { cleanLine } from "@/lib/validate";
@@ -10,13 +10,13 @@ export const dynamic = "force-dynamic";
 
 /** Workspace settings. Readable by everyone (the UI explains the approval
  * policy to members); writable by admins only. */
-export async function GET() {
+async function handleGET() {
   const denied = await requireAuth();
   if (denied) return denied;
   return NextResponse.json({ settings: await getSettings() });
 }
 
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
   const b = await readJsonObject(req);
@@ -43,3 +43,6 @@ export async function PATCH(req: NextRequest) {
   after(() => logActivity({ action: "settings.update", entityType: "settings", summary: `Updated settings (${changes.join(", ")})` }));
   return ok({ settings: await getSettings() });
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);

@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/misc";
 import { cn } from "@/lib/cn";
+import { useLatest } from "@/lib/use-latest";
 import { IconZoomIn, IconZoomOut } from "@/components/ui/icons";
 
 /**
@@ -46,6 +47,8 @@ export function PdfDocument({ data, name }: { data: Blob; name: string }) {
       try {
         const pdfjs = await loadPdfJs();
         const bytes = new Uint8Array(await data.arrayBuffer());
+        // Closed while PDF.js / the bytes were still loading: open nothing (cleanup has already run).
+        if (!alive) return;
         task = pdfjs.getDocument({ data: bytes, cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/", wasmUrl: "/pdfjs/wasm/" });
         const loaded = await task.promise;
         // Every page's size at 100% (points) — the column's layout before anything is drawn.
@@ -122,6 +125,9 @@ function Pages({ doc, sizes }: { doc: Doc; sizes: { w: number; h: number }[] }) 
     box.scrollTop = a.cy * scale + PAD - a.by;
   }, [scale]);
 
+  // The listeners below are bound once and always call the current zoomAround (it reads `fit`).
+  const zoomAroundRef = useLatest(zoomAround);
+
   // Ctrl / ⌘ + wheel and a trackpad pinch zoom; a plain wheel scrolls the pages.
   useEffect(() => {
     const box = boxRef.current;
@@ -131,7 +137,7 @@ function Pages({ doc, sizes }: { doc: Doc; sizes: { w: number; h: number }[] }) 
       e.preventDefault();
       const r = box.getBoundingClientRect();
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      zoomAround(zoomRef.current * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)), e.clientX - r.left, e.clientY - r.top);
+      zoomAroundRef.current(zoomRef.current * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)), e.clientX - r.left, e.clientY - r.top);
     };
     // Two fingers pinch; one finger scrolls as usual (the browser does that).
     let pinch: { d: number; z: number } | null = null;
@@ -148,7 +154,7 @@ function Pages({ doc, sizes }: { doc: Doc; sizes: { w: number; h: number }[] }) 
       const [a, b] = pts(e);
       const r = box.getBoundingClientRect();
       const d = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
-      zoomAround(pinch.z * (d / pinch.d), (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+      zoomAroundRef.current(pinch.z * (d / pinch.d), (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
     };
     const onEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) pinch = null;
@@ -165,8 +171,7 @@ function Pages({ doc, sizes }: { doc: Doc; sizes: { w: number; h: number }[] }) 
       box.removeEventListener("touchend", onEnd);
       box.removeEventListener("touchcancel", onEnd);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- zoomAround reads refs and `fit`, re-bound below when fit changes
-  }, [fit]);
+  }, [zoomAroundRef]);
 
   // Which page is in view (for the "3 / 12" counter).
   const onScroll = () => {

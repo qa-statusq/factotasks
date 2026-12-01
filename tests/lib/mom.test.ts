@@ -1,0 +1,416 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeSupabase, has, type Call, type Handler } from "../helpers/fake-supabase";
+import { app, target, task } from "../helpers/fixtures";
+import type { TaskCard } from "@/lib/types";
+
+const env = vi.hoisted(() => ({ sb: null as null | { client: unknown; calls: unknown[] } }));
+vi.mock("@/lib/supabase", () => ({ getSupabase: () => env.sb!.client }));
+vi.mock("@/lib/gemini", async (orig) => {
+  const real = await orig<typeof import("@/lib/gemini")>();
+  return { ...real, geminiConfigured: vi.fn(() => true), generateJson: vi.fn() };
+});
+
+import { GeminiError, generateJson, geminiConfigured } from "@/lib/gemini";
+import { buildMom, defaultDeadline, longDate, meetingBaseName, momEditorIds, readMom, saveDraft, setFinal, slashDate, type MomDraft, type MomView } from "@/lib/mom";
+
+describe("date words", () => {
+  it("longDate: 10-December-2025", () => {
+    expect(longDate("2025-12-10")).toBe("10-December-2025");
+    expect(longDate("2026-01-01")).toBe("1-January-2026");
+  });
+  it("slashDate: 18/12/2025 (Thursday)", () => {
+    expect(slashDate("2025-12-18")).toBe("18/12/2025 (Thursday)");
+    expect(slashDate("2026-03-01")).toBe("01/03/2026 (Sunday)");
+  });
+});
+
+describe("defaultDeadline", () => {
+  // 2026-11-26 is a Thursday.
+  it("the series' next meeting weekday after this meeting", () => {
+    expect(defaultDeadline("2026-11-26", 4)).toBe("2026-12-03"); // next Thursday, never the same day
+    expect(defaultDeadline("2026-11-26", 1)).toBe("2026-11-30"); // Monday
+    expect(defaultDeadline("2026-11-26", 5)).toBe("2026-11-27"); // Friday
+    expect(defaultDeadline("2026-11-26", 7)).toBe("2026-11-29"); // Sunday
+  });
+  it("a week later without a schedule", () => {
+    expect(defaultDeadline("2026-11-26", null)).toBe("2026-12-03");
+    expect(defaultDeadline("2026-12-28", 0)).toBe("2027-01-04");
+  });
+});
+
+describe("meetingBaseName", () => {
+  it("the series name wins", () => {
+    expect(meetingBaseName("Weekly sync · 10 Dec 2025", "Mobile Weekly")).toBe("Mobile Weekly");
+  });
+  it("else the title without its ' · date' tail", () => {
+    expect(meetingBaseName("Weekly sync · 10 Dec 2025", null)).toBe("Weekly sync");
+    expect(meetingBaseName("A · B · 10 Dec 2025", null)).toBe("A · B");
+    expect(meetingBaseName("Plain title", null)).toBe("Plain title");
+  });
+  it("never empty", () => {
+    expect(meetingBaseName(" · 10 Dec", null)).toBe(" · 10 Dec");
+  });
+});
+
+/* ------------------------------ buildMom ------------------------------ */
+
+const MID = "meeting-1";
+const DEADLINE = "2026-12-10";
+const WINDOW_FROM = "2026-11-19T05:30:00Z";
+const A = app("app-a", "Alpha");
+const B = app("app-b", "Beta");
+
+type Db = { mom: unknown; cards: TaskCard[]; given: string[]; pending: string[]; series: { name: string; recur_weekday: number | null } | null; packError?: boolean };
+let state: Db;
+let saved: unknown;
+
+const handler: Handler = (c: Call) => {
+  if (c.rpc === "meeting_pack") return state.packError ? { error: { message: "x" } } : { data: { pending: state.pending.map((id) => ({ id })), window: { from: WINDOW_FROM } } };
+  if (c.table === "meetings" && c.ops[0][0] === "select" && String(c.ops[0][1][0]).includes("mom_editor_ids")) return { data: { mom_editor_ids: ["e1", "", "e2"] } };
+  if (c.table === "meetings" && c.ops[0][0] === "select") {
+    return { data: { id: MID, title: "Weekly sync · 26 Nov 2026", held_at: "2026-11-26T05:30:00Z", series_id: state.series ? "s1" : null, mom: state.mom, series: state.series } };
+  }
+  if (c.table === "meetings" && c.ops[0][0] === "update") {
+    saved = (c.ops[0][1][0] as { mom: unknown }).mom;
+    state.mom = saved;
+    return {};
+  }
+  if (c.table === "meeting_series" && c.ops[0][0] === "select") return { data: { mom_editor_ids: ["s-editor"] } };
+  if (c.table === "tasks" && c.ops[0][1][0] === "id") return { data: state.given.map((id) => ({ id })) };
+  if (c.table === "tasks") {
+    const ids = c.ops.find((o) => o[0] === "in")![1][1] as string[];
+    return { data: state.cards.filter((t) => ids.includes(t.id)).map((t) => ({ task_card: t })) };
+  }
+  if (c.table === "meeting_series_members" || c.table === "meeting_members") {
+    return {
+      data: [
+        { user: { first_name: "Ravi", last_name: "Shah", email: "ravi@x.test", is_active: true } },
+        { user: [{ first_name: "Asha", last_name: null, email: "asha@x.test", is_active: true }] },
+        { user: { first_name: "Gone", last_name: null, email: "gone@x.test", is_active: false } },
+        { user: { first_name: "NoMail", last_name: null, email: "", is_active: true } },
+        { user: null },
+      ],
+    };
+  }
+  return undefined;
+};
+
+const ok = (r: MomView | { error: string; status: number }) => {
+  if ("error" in r) throw new Error(`unexpected failure: ${r.error}`);
+  return r;
+};
+const sectionKeys = (d: MomDraft) => d.groups.map((g) => [g.app, g.sections.map((s) => [s.key, s.lines.map((l) => l.number)])]);
+
+beforeEach(() => {
+  saved = undefined;
+  state = { mom: null, cards: [], given: [], pending: [], series: { name: "Mobile Weekly", recur_weekday: 4 } };
+  env.sb = fakeSupabase(handler);
+  vi.mocked(geminiConfigured).mockReturnValue(true);
+  vi.mocked(generateJson).mockReset();
+  vi.mocked(generateJson).mockImplementation(async (parts) => {
+    // Echo: "<title> (worded)." for each numbered task in the prompt.
+    const text = (parts[0] as { text: string }).text;
+    const lines = [...text.matchAll(/^(\d+)\. Title: (.*)$/gm)].map((m) => ({ i: Number(m[1]), t: `${m[2]} (worded).` }));
+    return { lines } as never;
+  });
+});
+
+describe("buildMom", () => {
+  const mk = (number: number, extra: Partial<TaskCard>) => task({ id: `k${number}`, number, title: `T${number}`, targets: [target(A)], ...extra });
+
+  it("places every task by its real state", async () => {
+    const released = { id: "r", version_name: "1.0", status: "released" } as never;
+    const planned = { id: "r2", version_name: "1.1", status: "testing" } as never;
+    const cards = [
+      mk(1, { status: "done", completed_at: "2026-11-20T00:00:00Z" }), // completed
+      mk(2, { status: "done", completed_at: "2026-11-01T00:00:00Z" }), // done before the window -> out
+      mk(3, { status: "cancelled" }), // out
+      mk(4, { status: "on_hold", due_date: "2026-12-01" }), // hold beats due
+      mk(5, { status: "todo", due_date: "2026-12-10" }), // due (on the deadline)
+      mk(6, { status: "in_progress", due_date: "2026-12-20" }), // progress
+      mk(7, { status: "in_review" }), // progress
+      mk(8, { status: "todo", targets: [target(A, "android", { release: planned })] }), // release
+      mk(9, { status: "todo", targets: [target(A, "android", { release: released })] }), // unknown (release already out)
+      mk(10, { status: "todo", due_date: "2026-12-11" }), // pending
+      mk(11, { status: "todo" }), // unknown
+      mk(12, { status: "partial", due_date: "2026-11-01" }), // due (overdue)
+    ];
+    state.cards = cards;
+    state.given = cards.map((t) => t.id);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, includeDone: true, signer: "Admin" }));
+    expect(sectionKeys(v.draft!)).toEqual([
+      [
+        null,
+        [
+          ["completed", [1]],
+          ["due", [12, 5]], // earlier due date first
+          ["progress", [6, 7]],
+          ["pending", [10]],
+          ["hold", [4]],
+          ["unknown", [9, 11]],
+          ["release", [8]],
+        ],
+      ],
+    ]);
+    const headings = v.draft!.groups[0].sections.map((s) => s.heading);
+    expect(headings).toContain("Tasks for Completion by 10/12/2026 (Thursday):");
+    expect(headings).toContain("Tasks Completed:");
+  });
+
+  it("leaves completed work out unless asked", async () => {
+    state.cards = [mk(1, { status: "done", completed_at: "2026-11-20T00:00:00Z" }), mk(2, { status: "todo" })];
+    state.given = ["k1", "k2"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "Admin" }));
+    expect(sectionKeys(v.draft!)).toEqual([[null, [["unknown", [2]]]]]);
+  });
+
+  it("includeOpen adds the meeting's other open tasks", async () => {
+    state.cards = [mk(1, { status: "todo" }), mk(2, { status: "todo" })];
+    state.given = ["k1"];
+    state.pending = ["k2", "k1"];
+    const without = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(without.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([1]);
+    state.mom = null;
+    const withOpen = ok(await buildMom(MID, { deadline: DEADLINE, includeOpen: true, signer: "A" }));
+    expect(withOpen.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([1, 2]);
+  });
+
+  it("sorts lines by priority, then due date, then number", async () => {
+    state.cards = [
+      mk(1, { status: "in_progress", priority: "low" }),
+      mk(2, { status: "in_progress", priority: "urgent", due_date: "2026-12-30" }),
+      mk(3, { status: "in_progress", priority: "urgent", due_date: "2026-12-20" }),
+      mk(4, { status: "in_progress", priority: "high" }),
+      mk(5, { status: "in_progress", priority: "urgent" }),
+    ];
+    state.given = state.cards.map((t) => t.id);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([3, 2, 5, 4, 1]);
+  });
+
+  it("groups by app when several apps are involved (General last; multi-app tasks under each)", async () => {
+    state.cards = [
+      mk(1, { status: "todo", targets: [target(B)] }),
+      mk(2, { status: "todo", targets: [] }),
+      mk(3, { status: "todo", targets: [target(A), target(B)] }),
+      mk(4, { status: "todo", targets: [], general_apps: [A] }),
+    ];
+    state.given = state.cards.map((t) => t.id);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(sectionKeys(v.draft!)).toEqual([
+      ["Alpha", [["unknown", [3, 4]]]],
+      ["Beta", [["unknown", [1, 3]]]],
+      ["General", [["unknown", [2]]]],
+    ]);
+  });
+
+  it("writes subject, intro, recipients (active with e-mail only) and signer", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "Admin Person" }));
+    const d = v.draft!;
+    expect(d.subject).toBe("MOM - Mobile Weekly - 26-November-2026");
+    expect(d.intro).toBe("Please check the MOM - Mobile Weekly for 26-November-2026 Thursday.");
+    expect(d.greeting).toBe("Dear Sir,");
+    expect(d.signature).toBe("Admin Person");
+    expect(d.recipients).toEqual([
+      { name: "Ravi Shah", email: "ravi@x.test" },
+      { name: "Asha", email: "asha@x.test" },
+    ]);
+    expect(v.status).toBe("draft");
+    expect(v.deadline).toBe(DEADLINE);
+  });
+
+  it("one-time meeting: recipients from meeting_members, title-based name", async () => {
+    state.series = null;
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    const v = ok(await buildMom(MID, { signer: "A" }));
+    expect(v.draft!.subject).toBe("MOM - Weekly sync - 26-November-2026");
+    expect(v.deadline).toBe("2026-12-03"); // a week after, with no schedule
+    expect((env.sb!.calls as Call[]).some((c) => c.table === "meeting_members")).toBe(true);
+  });
+
+  it("an invalid deadline falls back to the series' next meeting day", async () => {
+    const v = ok(await buildMom(MID, { deadline: "10/12/2026", signer: "A" }));
+    expect(v.deadline).toBe("2026-12-03");
+  });
+
+  it("uses AI wording and caches it per task text", async () => {
+    state.cards = [mk(1, { status: "todo", title: "Fix login" })];
+    state.given = ["k1"];
+    let v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.groups[0].sections[0].lines[0].text).toBe("Fix login (worded).");
+    expect(v.draft!.warning).toBeNull();
+    expect(generateJson).toHaveBeenCalledTimes(1);
+    // Again: cached, no AI call.
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(generateJson).toHaveBeenCalledTimes(1);
+    expect(v.draft!.groups[0].sections[0].lines[0].text).toBe("Fix login (worded).");
+    // Title changed -> worded again.
+    state.cards = [mk(1, { status: "todo", title: "Fix login on iOS" })];
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(generateJson).toHaveBeenCalledTimes(2);
+    expect(v.draft!.groups[0].sections[0].lines[0].text).toBe("Fix login on iOS (worded).");
+  });
+
+  it("keeps the edited greeting / signature of an earlier draft", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    (state.mom as { draft: MomDraft }).draft.greeting = "Hello team,";
+    (state.mom as { draft: MomDraft }).draft.signature = "Boss";
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.greeting).toBe("Hello team,");
+    expect(v.draft!.signature).toBe("Boss");
+  });
+
+  it("sanitises AI output (control chars, whitespace, 400-char cap)", async () => {
+    vi.mocked(generateJson).mockResolvedValue({ lines: [{ i: 1, t: "  Do\u0000 the\n\nthing " + "x".repeat(600) }, { i: 99, t: "nobody" }] } as never);
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    const text = v.draft!.groups[0].sections[0].lines[0].text;
+    expect(text.startsWith("Do the thing ")).toBe(true);
+    expect(text).toHaveLength(400);
+  });
+
+  it("falls back to titles with a warning when AI is off, partial or failing", async () => {
+    state.cards = [mk(1, { status: "todo", title: "One" }), mk(2, { status: "todo", title: "Two" })];
+    state.given = ["k1", "k2"];
+
+    vi.mocked(geminiConfigured).mockReturnValue(false);
+    let v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.warning).toMatch(/AI isn't set up/);
+    expect(v.draft!.groups[0].sections[0].lines.map((l) => l.text)).toEqual(["One", "Two"]);
+    expect(generateJson).not.toHaveBeenCalled();
+
+    vi.mocked(geminiConfigured).mockReturnValue(true);
+    state.mom = null;
+    vi.mocked(generateJson).mockResolvedValue({ lines: [{ i: 2, t: "Two, worded." }] } as never);
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.warning).toMatch(/couldn't be shortened/);
+    expect(v.draft!.groups[0].sections[0].lines.map((l) => l.text)).toEqual(["One", "Two, worded."]);
+
+    state.mom = null;
+    vi.mocked(generateJson).mockRejectedValue(new GeminiError("Quota used up", 429));
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.warning).toBe("Quota used up — task titles are used as written for now.");
+
+    state.mom = null;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(generateJson).mockRejectedValue(new TypeError("fetch failed"));
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.warning).toMatch(/^The AI couldn't be reached/);
+  });
+
+  it("batches the AI in groups of 60", async () => {
+    state.cards = Array.from({ length: 125 }, (_, i) => mk(i + 1, { status: "todo" }));
+    state.given = state.cards.map((t) => t.id);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(generateJson).toHaveBeenCalledTimes(3);
+    expect(v.draft!.warning).toBeNull();
+    expect(v.draft!.groups[0].sections[0].lines.at(-1)!.text).toBe("T125 (worded).");
+  });
+
+  it("refuses while final; 404 for a missing meeting; 500 when tasks can't be read", async () => {
+    state.mom = { status: "final", draft: {} };
+    expect(await buildMom(MID, { signer: "A" })).toMatchObject({ status: 409 });
+    env.sb = fakeSupabase(() => ({ data: null }));
+    expect(await buildMom(MID, { signer: "A" })).toEqual({ error: "Meeting not found", status: 404 });
+    env.sb = fakeSupabase(handler);
+    state.mom = null;
+    state.packError = true;
+    expect(await buildMom(MID, { includeOpen: true, signer: "A" })).toMatchObject({ status: 500 });
+  });
+
+  it("the saved cache keeps only lines of tasks still in the mail", async () => {
+    state.mom = { lines: { gone: { h: "x", t: "old" } } };
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    await buildMom(MID, { deadline: DEADLINE, signer: "A" });
+    expect(Object.keys((saved as { lines: object }).lines)).toEqual(["k1"]);
+  });
+});
+
+describe("readMom / saveDraft / setFinal / momEditorIds", () => {
+  beforeEach(async () => {
+    state.cards = [task({ id: "k1", number: 1, title: "T1", status: "todo" })];
+    state.given = ["k1"];
+    ok(await buildMom(MID, { deadline: DEADLINE, signer: "Admin" }));
+  });
+
+  it("readMom returns the saved draft and settings, or defaults", async () => {
+    const v = await readMom(MID);
+    expect(v).toMatchObject({ status: "draft", deadline: DEADLINE, include_done: false });
+    state.mom = null;
+    expect(await readMom(MID)).toMatchObject({ draft: null, status: null, deadline: "2026-12-03" });
+    env.sb = fakeSupabase(() => ({ data: null }));
+    expect(await readMom(MID)).toBeNull();
+  });
+
+  it("saveDraft keeps only known shapes, cleans and caps text", async () => {
+    const v = ok(
+      await saveDraft(MID, {
+        subject: "  New\u0000 subject ",
+        greeting: "",
+        signature: "x".repeat(500),
+        extra: "dropped",
+        groups: [
+          {
+            app: "Alpha",
+            sections: [
+              { key: "due", heading: "", lines: [{ task_id: "k1", number: "1", text: "Line one" }, { text: "   " }] },
+              { key: "evil", heading: "x", lines: [{ text: "nope" }] },
+            ],
+          },
+          { app: 5, sections: [] },
+          null,
+        ],
+      }),
+    );
+    const d = v.draft!;
+    expect(d.subject).toBe("New subject");
+    expect(d.greeting).toBe("Dear Sir,");
+    expect(d.signature).toHaveLength(120);
+    expect(d).not.toHaveProperty("extra");
+    expect(d.groups).toEqual([{ app: "Alpha", sections: [{ key: "due", heading: "Tasks for Completion by 10/12/2026 (Thursday):", lines: [{ task_id: "k1", number: 1, text: "Line one" }] }] }]);
+    expect(d.warning).toBeNull();
+  });
+
+  it("saveDraft refuses junk, a missing draft and a final MOM", async () => {
+    expect(await saveDraft(MID, null)).toMatchObject({ status: 400 });
+    expect(await saveDraft(MID, { groups: "x" })).toMatchObject({ status: 400 });
+    ok(await setFinal(MID, true, "admin-1"));
+    expect(await saveDraft(MID, { groups: [] })).toMatchObject({ status: 409 });
+    state.mom = {};
+    expect(await saveDraft(MID, { groups: [] })).toMatchObject({ status: 409, error: "Make the MOM first" });
+  });
+
+  it("setFinal finalizes and takes back", async () => {
+    const f = ok(await setFinal(MID, true, "admin-1"));
+    expect(f).toMatchObject({ status: "final", finalized_by: "admin-1" });
+    expect(f.finalized_at).toBeTruthy();
+    const d = ok(await setFinal(MID, false, "admin-1"));
+    expect(d).toMatchObject({ status: "draft", finalized_by: null, finalized_at: null });
+    state.mom = {};
+    expect(await setFinal(MID, true, "x")).toMatchObject({ status: 409 });
+  });
+
+  it("a failed save is a 500", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    env.sb = fakeSupabase((c) => (c.ops[0]?.[0] === "update" ? { error: { message: "x" } } : handler(c)));
+    expect(await setFinal(MID, true, "x")).toEqual({ error: "Couldn't save the MOM", status: 500 });
+  });
+
+  it("momEditorIds: the series' list, or the one-time meeting's; empty on error", async () => {
+    expect(await momEditorIds({ id: MID, series_id: "s1" })).toEqual(["s-editor"]);
+    expect(await momEditorIds({ id: MID })).toEqual(["e1", "e2"]);
+    env.sb = fakeSupabase(() => ({ error: { message: "column does not exist" } }));
+    expect(await momEditorIds({ id: MID })).toEqual([]);
+    const s = fakeSupabase(() => ({ data: { mom_editor_ids: null } }));
+    env.sb = s;
+    expect(await momEditorIds({ id: MID, series_id: "s1" })).toEqual([]);
+    expect(has(s.calls[0], "eq", "id", "s1")).toBe(true);
+  });
+});

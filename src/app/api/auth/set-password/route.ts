@@ -4,7 +4,7 @@ import { revokeSessions } from "@/lib/sessions";
 import { resolveUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { rateLimited } from "@/lib/rate-limit";
 
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * first-login / post-reset flow (the session, issued against the temporary
  * password, is the proof of identity). A normal change goes via /password.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const { user: u, outage } = await resolveUser();
   if (outage) return outage;
   if (!u) return fail("Unauthorized", 401);
@@ -51,3 +51,5 @@ export async function POST(req: NextRequest) {
   after(() => logActivity({ action: "auth.password_set", actor: { id: u.uid, email: u.email }, summary: "Set a new password (first login)" }));
   return ok();
 }
+
+export const POST = withErrors(handlePOST);

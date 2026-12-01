@@ -2,6 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { clearSessionCookieOn, getSessionUser } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
 import { revokeSessions } from "@/lib/sessions";
+import { withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ async function endSession<T extends NextResponse>(res: T): Promise<T> {
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export async function POST() {
+async function handlePOST() {
   return endSession(NextResponse.json({ ok: true }, { headers: NO_STORE }));
 }
 
@@ -38,7 +39,7 @@ export async function POST() {
  * a non-issue — the cookie is SameSite=Strict — so only a PROVEN cross-site
  * initiator is rejected; a missing header is allowed.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   if (req.headers.get("sec-fetch-site") === "cross-site") {
     return NextResponse.json({ error: "Not allowed" }, { status: 403, headers: NO_STORE });
   }
@@ -50,3 +51,6 @@ export async function GET(req: NextRequest) {
   res.headers.set("Cache-Control", "no-store");
   return endSession(res);
 }
+
+export const POST = withErrors(handlePOST);
+export const GET = withErrors(handleGET);

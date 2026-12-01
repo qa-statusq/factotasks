@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { invalidateAuthCache } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
-import { ok, fail, serverError, readJsonObject } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, isHexColor, isUuid, oneOf } from "@/lib/validate";
@@ -18,7 +18,7 @@ async function adminCount(sb: ReturnType<typeof getSupabase>): Promise<number> {
 
 /** Admin edits a teammate: role, department, title, name, colour, active flag, meetings-only access,
  * or a password reset (which revokes their sessions and forces a new password). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   // The verified caller itself (never a second, unguarded lookup that could come back null and
   // quietly skip the "not yourself" checks below).
   const me = await requireAccessUser();
@@ -125,7 +125,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 /** Remove a teammate entirely (admin only). History keeps their name via the
  * denormalised activity email; task rows keep working (FKs set null). Prefer
  * deactivation — it keeps the person visible on old tasks. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   // The verified caller itself (never a second, unguarded lookup that could come back null and
   // quietly skip the "not yourself" checks below).
   const me = await requireAccessUser();
@@ -136,7 +136,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (me.uid === id) return fail("You can't remove your own account");
 
   const sb = getSupabase();
-  const { data: target } = await sb.from("users").select("*").eq("id", id).maybeSingle();
+  const { data: target } = await sb.from("users").select("role, is_active, first_name, last_name, email").eq("id", id).maybeSingle();
   if (!target) return fail("User not found", 404);
   if (target.role === "admin" && target.is_active && (await adminCount(sb)) <= 1) return fail("At least one active admin is required");
 
@@ -149,3 +149,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "user.remove", entityType: "user", entityId: id, summary: `Removed ${displayName(target.first_name, target.last_name) || target.email}` }));
   return ok();
 }
+
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject } from "@/lib/api";
+import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUniqueViolation, parseUuidList } from "@/lib/validate";
 import { pickDistinctColor, SERIES_COLORS } from "@/lib/colors";
@@ -13,7 +13,7 @@ import { visibleAppIds } from "@/lib/visibility";
 export const dynamic = "force-dynamic";
 
 /** Every series with its rollups: how many meetings, when the last one was, which one is open. */
-export async function GET() {
+async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const sb = getSupabase();
@@ -52,7 +52,7 @@ export async function GET() {
 }
 
 /** Create a series (admin). Body: { name, app_ids?, app_order?, member_ids?, auto_close? }. The colour is assigned automatically. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   if (u.role !== "admin") return NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 });
@@ -88,3 +88,6 @@ export async function POST(req: NextRequest) {
   after(() => logActivity({ action: "meeting.series.create", entityType: "meeting_series", entityId: s.id, summary: `Created meeting series “${s.name}”` }));
   return NextResponse.json({ series: { ...s, member_ids } });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

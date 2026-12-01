@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
@@ -39,7 +39,7 @@ async function guard(params: Promise<{ id: string }>) {
 }
 
 /** (041) The tasks given in a meeting, for the "did everyone add their tasks?" check. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
   const { u, m } = g;
@@ -95,7 +95,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Admin: mark the list checked (every task is in) or open it again. Body: { checked: boolean }. */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
   const { u, m } = g;
@@ -115,3 +115,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   after(() => logActivity({ action: b.checked ? "meeting.tasks_checked" : "meeting.tasks_unchecked", entityType: "meeting", entityId: m.id, summary: `${b.checked ? "Checked" : "Re-opened"} the tasks given in “${m.title}”` }));
   return NextResponse.json({ ok: true, checked: b.checked ? { at: new Date().toISOString(), by: brief({ id: u.uid, email: u.email, first_name: u.firstName, last_name: u.lastName }) } : null });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { serverError, readJsonObject } from "@/lib/api";
+import { serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
 /** Mark notifications read: { task_id } (opening a task reads what was about it)
  * or { all: true }. Always scoped to the caller's own rows; answers how many changed. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const b = await readJsonObject(req);
@@ -22,3 +22,5 @@ export async function POST(req: NextRequest) {
   if (error) return serverError(error);
   return NextResponse.json({ ok: true, updated: data?.length ?? 0 });
 }
+
+export const POST = withErrors(handlePOST);

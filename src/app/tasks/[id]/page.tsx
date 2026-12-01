@@ -31,7 +31,7 @@ import { postJson, deleteJson } from "@/lib/http";
 import { closeSystemNotifications } from "@/lib/push-client";
 import { fmtDateTime } from "@/lib/time";
 import { AddToMeetingSheet } from "@/components/add-task-sheet";
-import { PendingReleaseBanner } from "@/components/release-ui";
+import { PendingReleaseBanner } from "@/components/release-banners";
 import { same } from "@/lib/use-discard-guard";
 import { When } from "@/components/ui/live-time";
 import { cn } from "@/lib/cn";
@@ -222,7 +222,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
       {pending && <RequestBanner task={task} isAdmin={isAdmin} iRequested={iRequested} cacheKey={cacheKey} />}
       <PendingReleaseBanner task={task} />
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-w-0 flex-col gap-5">
           <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
             {task.description ? <RichText text={task.description} /> : <p className="text-sm text-ink-subtle">No description.{task.can.edit ? " Click Edit to add one." : ""}</p>}
@@ -278,7 +278,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
         </div>
 
         {/* Phones: the details (status, people, approval) come first, not below every comment and the history. */}
-        <div className="order-first min-w-0 lg:order-none">
+        <div className="order-first min-w-0 xl:order-none">
           <Details task={task} />
         </div>
       </div>
@@ -369,7 +369,7 @@ function Details({ task }: { task: TaskDetail }) {
   const waited = task.requested_at && !task.completed_at ? workSeconds(task.requested_at, now) : task.approved_at && task.completed_at ? workSeconds(task.completed_at, task.approved_at) : null;
 
   return (
-    <StickyAside>
+    <StickyAside from="xl">
       {(task.targets?.length ?? 0) === 0 && (task.general_apps?.length ?? 0) > 0 && (
         <section className="rounded-xl border border-line bg-surface px-4 py-3">
           <div className="mb-1.5 text-[12px] font-medium text-ink-muted">General task · about</div>

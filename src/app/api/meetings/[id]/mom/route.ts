@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
-import { fail, readJsonObject, memberJson } from "@/lib/api";
+import { fail, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { isUuid, parseDate } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { displayName } from "@/lib/name";
@@ -31,7 +31,7 @@ const send = (u: { role: string }, v: MomView, canEdit: boolean) => memberJson(u
  * (041) The meeting's MOM. Admins and MOM editors get the draft; everyone else on the meeting
  * gets it once it is FINALIZED (never a draft). Members never get the recipients' addresses.
  */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
   const v = await readMom(g.m.id);
@@ -51,7 +51,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  *   { action: "finalize" }                                        admins and MOM editors
  *   { action: "unfinalize" }                                      admins
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
   const { u, m, canEdit } = g;
@@ -76,3 +76,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (u.role !== "admin" && r.draft) r = { ...r, draft: { ...r.draft, recipients: [], warning: null } };
   return send(u, r, canEdit);
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

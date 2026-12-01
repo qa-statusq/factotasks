@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { ok, fail, serverError, readJsonObject, memberJson, storageFail } from "@/lib/api";
+import { ok, fail, serverError, readJsonObject, memberJson, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanLine, isUuid } from "@/lib/validate";
 import { renameFile, deleteFile, unshareFile } from "@/lib/google-drive";
@@ -11,7 +11,7 @@ import { canAccessRecording, canKeepUploading } from "@/lib/series-access";
 export const dynamic = "force-dynamic";
 
 /** One recording with who it has been shared with. */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -23,7 +23,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Rename: { name } (the Drive file follows). Admins or the recorder. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -49,7 +49,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** Remove: the Drive file is deleted for good (not binned), the row disappears. */
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -62,7 +62,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     try {
       // Shares first, so nobody keeps access even if the delete falls back to the bin.
       const { data: shares } = await getSupabase().from("recording_shares").select("permission_id").eq("recording_id", id);
-      for (const s of shares ?? []) if (s.permission_id) await unshareFile(rec.drive_file_id, s.permission_id as string).catch(() => undefined);
+      const fileId = rec.drive_file_id;
+      await Promise.all((shares ?? []).filter((s) => s.permission_id).map((s) => unshareFile(fileId, s.permission_id as string).catch(() => undefined)));
       await deleteFile(rec.drive_file_id);
     } catch (e) {
       return storageFail(e, "Couldn't delete the recording");
@@ -73,3 +74,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   after(() => logActivity({ action: "meeting.record", entityType: "meeting", entityId: rec.meeting_id, summary: `Recording deleted: “${rec.name}”` }));
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);
+export const DELETE = withErrors(handleDELETE);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser, AuthUnavailableError, type SessionUser } from "./auth";
+import { noteCaller } from "./api";
 
 /**
  * 503, NOT 401. The client treats a 401 as proof the session is dead and tears
@@ -14,7 +15,9 @@ const authUnavailable = () =>
  * while leaving a genuinely absent/invalid session as `null` (→ 401). */
 export async function resolveUser() {
   try {
-    return { user: await getAuthenticatedUser(), outage: null as NextResponse | null };
+    const user = await getAuthenticatedUser();
+    if (user) noteCaller(user.uid);
+    return { user, outage: null as NextResponse | null };
   } catch (e) {
     if (e instanceof AuthUnavailableError) return { user: null, outage: authUnavailable() };
     throw e;

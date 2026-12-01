@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readCappedBody, storageFail } from "@/lib/api";
+import { fail, serverError, readCappedBody, storageFail, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { uploadChunk, uploadStatus, DriveError, DRIVE_CHUNK_BYTES } from "@/lib/google-drive";
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
  * Google has the whole file. GET returns where the upload stands, so a
  * browser that lost its connection can resume.
  */
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -42,7 +42,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (total != null && (!Number.isInteger(total) || total <= 0 || offset > total)) return fail("Bad total size");
   // Never buffer more than one chunk, whatever the request declares.
   const body = await readCappedBody(req, DRIVE_CHUNK_BYTES);
-  if (!body) return fail("Chunk too large");
+  if (!body) return fail("Chunk too large", 413);
   const last = total != null && offset + body.byteLength === total;
   if (!body.byteLength && !last) return fail("Empty chunk");
   if (total != null && offset + body.byteLength > total) return fail("Chunk runs past the end of the file");
@@ -87,7 +87,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -104,3 +104,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     return storageFail(e, "Couldn't check the upload");
   }
 }
+
+export const PUT = withErrors(handlePUT);
+export const GET = withErrors(handleGET);

@@ -16,16 +16,17 @@ export function compactCount(n: number | null | undefined): string {
     return (k < 10 ? k.toFixed(1).replace(/\.0$/, "") : String(Math.round(k))) + "k";
   }
   const m = v / 1_000_000;
-  if (Math.round(m) >= 1000) return "1B";
-  return (m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m))) + "M";
+  if (Math.round(m) < 1000) return (m < 10 ? m.toFixed(1).replace(/\.0$/, "") : String(Math.round(m))) + "M";
+  const b = v / 1_000_000_000;
+  return (b < 10 ? b.toFixed(1).replace(/\.0$/, "") : String(Math.round(b))) + "B";
 }
 
 /** "812 KB", "4.2 MB", "1.3 GB" — one byte formatter for attachments and recordings. */
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "";
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  if (Math.round(n / 1024) < 1024) return `${Math.round(n / 1024)} KB`;
+  if (Number((n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)) < 1024) return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 

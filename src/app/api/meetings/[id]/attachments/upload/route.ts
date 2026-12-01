@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, storageFail, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, storageFail, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -33,7 +33,7 @@ function sameOrigin(req: NextRequest): string | null {
  * session in the Shared Drive the browser sends the bytes to itself, and a signed
  * ticket to finish with. Replies { url, token, chunk }.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Finish a large upload: find the stamped file, check its size and real type, record it. Body {token}. Safe to repeat. */
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -111,3 +111,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   after(() => logActivity({ action: "meeting.attach", entityType: "meeting", entityId: id, summary: `Added “${ticket.f}” to ${m.title}`, metadata: { bytes: file.size } }));
   return memberJson(u, { attachment: shapeMeetingFile(data as Record<string, unknown>) });
 }
+
+export const POST = withErrors(handlePOST);
+export const PUT = withErrors(handlePUT);

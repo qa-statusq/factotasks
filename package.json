@@ -17,7 +17,10 @@
     "create-admin": "node --env-file=.env.local scripts/create-admin.mjs",
     "favicon": "node scripts/make-icons.mjs",
     "test-schema": "node scripts/test-schema.mjs",
-    "e2e": "node --env-file=.env.local scripts/e2e-api.mjs http://localhost:3000"
+    "e2e": "node --env-file=.env.local scripts/e2e-api.mjs http://localhost:3000",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.109.0",
@@ -38,12 +41,15 @@
     "@types/react-dom": "^19.2.7",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
+    "jsdom": "31.0.1",
     "postcss": "^8.5.28",
     "sharp": "^0.35.3",
     "tailwindcss": "^4.3.3",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vitest": "5.1.2"
   },
   "overrides": {
     "postcss": "$postcss",

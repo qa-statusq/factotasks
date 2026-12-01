@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, serverError, readJsonObject, memberJson } from "@/lib/api";
+import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUniqueViolation, isUuid, oneOf } from "@/lib/validate";
 import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, applyReleased, RELEASE_SELECT as SELECT, shapeRelease } from "@/lib/releases";
@@ -14,7 +14,7 @@ import { PLATFORM_META } from "@/lib/domain";
 export const dynamic = "force-dynamic";
 
 /** ?app=<uuid> ?platform=android|ios ?scope=open|released|requests|all (default all, newest first). */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const blocked = meetingsOnlyBlocked(u);
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
  * Creating it straight as "released" closes those tasks — or, for a member
  * under an approval policy, parks a request for an admin instead.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const b = await readJsonObject(req);
@@ -104,3 +104,6 @@ export async function POST(req: NextRequest) {
   });
   return memberJson(u, { release: rel, mode, closed });
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);

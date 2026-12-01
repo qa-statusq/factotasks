@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail, memberJson } from "@/lib/api";
+import { fail, ok, serverError, readCappedBody, readJsonObject, storageFail, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
@@ -17,7 +17,7 @@ export const maxDuration = 60;
 const MB = 1024 * 1024;
 
 /** The meeting's files, in the order they were added (or arranged). */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
  * ./upload), with `note` (the item's title) and `group` (the upload it is part
  * of). The type is sniffed from the bytes, never taken from the name.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
  * upload several at a time and are recorded as they finish). Their own files
  * from the last hour only — the same rule as task files.
  */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
@@ -110,3 +110,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (failed) return serverError(failed.error);
   return ok();
 }
+
+export const GET = withErrors(handleGET);
+export const POST = withErrors(handlePOST);
+export const PATCH = withErrors(handlePATCH);

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePref } from "@/lib/use-pref";
 import { LoadError, EmptyState, PageHeader } from "@/components/ui/misc";
+import { SectionBoundary } from "@/components/section-boundary";
 import { Dropdown } from "@/components/ui/dropdown";
 import { DateRangeInput, type DateRange } from "@/components/ui/date-range";
 import { PanelSkeleton } from "@/components/ui/skeleton";
@@ -154,7 +155,9 @@ export default function AnalyticsPage() {
       ) : error && !data ? (
         <LoadError title="Couldn't load analytics" onRetry={refresh} />
       ) : data ? (
-        <AnalyticsView data={data} />
+        <SectionBoundary name="analytics">
+          <AnalyticsView data={data} />
+        </SectionBoundary>
       ) : null}
     </div>
   );
@@ -415,7 +418,8 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
         <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
         {hint && <span className="text-[11.5px] text-ink-subtle">{hint}</span>}
       </header>
-      {children}
+      {/* One chart that fails to draw leaves the rest of the screen standing. */}
+      <SectionBoundary name={`analytics: ${title}`}>{children}</SectionBoundary>
     </section>
   );
 }

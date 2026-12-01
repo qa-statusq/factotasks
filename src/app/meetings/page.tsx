@@ -105,7 +105,7 @@ export default function MeetingsPage() {
           <IconSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-subtle" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search meetings…" className="h-9 pl-8 pr-8" aria-label="Search meetings" />
           {q && (
-            <button type="button" onClick={() => setQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink" aria-label="Clear search">
+            <button type="button" onClick={() => setQ("")} className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-2 text-ink-subtle hover:text-ink" aria-label="Clear search">
               <IconX size={14} />
             </button>
           )}

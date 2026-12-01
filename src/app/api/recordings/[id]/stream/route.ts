@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
-import { fail, storageFail } from "@/lib/api";
+import { fail, storageFail, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { loadRecording } from "@/lib/recordings";
 import { canAccessRecording } from "@/lib/series-access";
@@ -17,18 +17,20 @@ export const dynamic = "force-dynamic";
  * recorder gets its Duration and seek index written into the header on the
  * way out. `?download=1` sends it as a file with its real name (admins).
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
   if (!rec || rec.status !== "ready" || !rec.drive_file_id) return fail("Recording not found", 404);
-  if (!(await canAccessRecording(u, rec.meeting))) return fail("Recording not found", 404);
+  // The access check and the seek-index read side by side (every seek is a request): the index
+  // is only used once access is confirmed.
+  const [allowed, { index }] = await Promise.all([canAccessRecording(u, rec.meeting), readSeekIndex(id)]);
+  if (!allowed) return fail("Recording not found", 404);
   const download = !!new URL(req.url).searchParams.get("download");
   if (download && u.role !== "admin") return fail("Only admins download recordings", 403);
   try {
-    const { index } = await readSeekIndex(id);
     const head = await recordingHead({ id, drive_file_id: rec.drive_file_id, mime: rec.mime, duration_sec: rec.duration_sec }, index);
     return await serveDriveFile(req.headers.get("range"), {
       fileId: rec.drive_file_id,
@@ -43,3 +45,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return storageFail(e, "Couldn't read the recording");
   }
 }
+
+export const GET = withErrors(handleGET);

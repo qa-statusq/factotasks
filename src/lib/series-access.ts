@@ -99,8 +99,8 @@ export async function closeOverdueMeetings(force = false): Promise<number> {
     const s = Array.isArray(m.series) ? m.series[0] : m.series;
     const wants = m.auto_close ?? s?.auto_close ?? true;
     if (!wants) continue;
-    const { error: e } = await finalizeMeeting(m.id);
-    if (e) continue;
+    const { error: e, skipped } = await finalizeMeeting(m.id);
+    if (e || skipped) continue; // failed, or another run closed it first
     closed++;
     await logActivity({ action: "meeting.update", entityType: "meeting", entityId: m.id, summary: `Closed meeting “${m.title}” automatically at the end of its day` });
   }

@@ -1,47 +1,35 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Spinner } from "@/components/ui/misc";
 import { DownloadButton } from "@/components/ui/download-button";
 import { useModalChrome } from "@/components/ui/use-modal-chrome";
 import { ZoomableImage, type ZoomHandle } from "@/components/zoom-image";
-import { PdfDocument } from "@/components/pdf-document";
 import { fmtBytes } from "@/lib/format";
 import { cachedFile, loadFile, preloadFile, releaseFile } from "@/lib/file-cache";
-import { parseCsv, parseXlsx, type Sheet } from "@/lib/spreadsheet";
-import { SheetView } from "@/components/sheet-view";
+import type { Sheet } from "@/lib/spreadsheet";
 import { useLatest } from "@/lib/use-latest";
 import { cn } from "@/lib/cn";
 import { IconFile, IconImage, IconMic, IconChevronLeft, IconChevronRight, IconX, IconZoomIn, IconZoomOut, IconMaximize, IconMinimize } from "@/components/ui/icons";
 import type { TaskAttachment } from "@/lib/types";
+import { kindOf, fileLabel } from "@/components/attachment-kind";
 import { timeoutSignal } from "@/lib/compat";
 
-export type Kind = "image" | "pdf" | "office" | "sheet" | "video" | "audio" | "text" | "other";
-/** Spreadsheets shown as a grid in the browser (lib/spreadsheet): Excel 2007+ and CSV / TSV. */
-const SHEET = /^(application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv|text\/tab-separated-values)$/;
-/** Word, Excel and PowerPoint: shown as the PDF Google makes of them (see lib/doc-preview). */
-const OFFICE = /^application\/(vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|msword|vnd\.ms-excel|vnd\.ms-powerpoint)$/;
-export function kindOf(mime: string, name: string): Kind {
-  if (/^image\/(png|jpeg|webp|gif)$/.test(mime)) return "image";
-  if (mime === "application/pdf") return "pdf";
-  if (SHEET.test(mime) || (/\.(csv|tsv)$/i.test(name) && mime.startsWith("text/"))) return "sheet";
-  if (OFFICE.test(mime)) return "office";
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("audio/")) return "audio";
-  if (mime.startsWith("text/") || mime === "application/json" || /\.(md|log|txt|csv|json)$/i.test(name)) return "text";
-  return "other";
+// Loaded only when a PDF / spreadsheet is actually opened (PDF.js glue, the grid and the xlsx reader).
+const PdfDocument = dynamic(() => import("@/components/pdf-document").then((m) => m.PdfDocument), { loading: () => <ViewerSpinner /> });
+const SheetView = dynamic(() => import("@/components/sheet-view").then((m) => m.SheetView), { loading: () => <ViewerSpinner /> });
+function ViewerSpinner() {
+  return (
+    <div className="flex h-full items-center justify-center">
+      <Spinner />
+    </div>
+  );
 }
-const KIND_LABEL: Record<Kind, string> = { image: "image", pdf: "PDF", office: "document", sheet: "spreadsheet", video: "video", audio: "audio", text: "text", other: "file" };
-export function fileLabel(a: TaskAttachment): string {
-  const ext = a.file_name.split(".").pop()?.toUpperCase();
-  if (/apk|aab|ipa/i.test(ext ?? "")) return `${ext} build`;
-  if (/^(xlsx?|csv|tsv)$/i.test(ext ?? "")) return `${ext} spreadsheet`;
-  if (/^pptx?$/i.test(ext ?? "")) return `${ext} presentation`;
-  if (/^docx?$/i.test(ext ?? "")) return `${ext} document`;
-  if (ext === "ZIP") return "archive";
-  return KIND_LABEL[kindOf(a.mime, a.file_name)];
-}
+
+// File-kind helpers live in a tiny module of their own, so lists can label files without loading this viewer.
+export { kindOf, fileLabel, type Kind } from "@/components/attachment-kind";
 
 const subscribeNever = () => () => {};
 
@@ -410,8 +398,15 @@ function TextView({ src, a }: { src: string; a: TaskAttachment }) {
   );
 }
 
-/** Parsed spreadsheets by address, so going back to one shows it at once. */
+/** Parsed spreadsheets by address, so going back to one shows it at once. Only the last
+ * few are kept: a big workbook is tens of MB of cells, and the map lives for the whole tab. */
 const parsedSheets = new Map<string, Sheet[]>();
+const PARSED_SHEETS_MAX = 4;
+function rememberSheets(src: string, out: Sheet[]) {
+  parsedSheets.delete(src);
+  parsedSheets.set(src, out);
+  while (parsedSheets.size > PARSED_SHEETS_MAX) parsedSheets.delete(parsedSheets.keys().next().value as string);
+}
 
 /** A spreadsheet (xlsx / csv) as a grid with sheet tabs; anything it can't read falls back to the document preview. */
 function SheetFile({ src, a }: { src: string; a: TaskAttachment }) {
@@ -425,8 +420,9 @@ function SheetFile({ src, a }: { src: string; a: TaskAttachment }) {
     (async () => {
       try {
         const csv = /csv|tab-separated/.test(a.mime) || /\.(csv|tsv)$/i.test(a.file_name);
+        const { parseCsv, parseXlsx } = await import("@/lib/spreadsheet");
         const out = csv ? [parseCsv(await blob.text())] : parseXlsx(new Uint8Array(await blob.arrayBuffer()));
-        parsedSheets.set(src, out);
+        rememberSheets(src, out);
         if (alive) setSheets(out);
       } catch {
         if (alive) setBad(true);
