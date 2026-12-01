@@ -8,7 +8,7 @@ function IconTile({ children, className }: { children: React.ReactNode; classNam
   return (
     <span
       className={cn(
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas text-ink-muted ring-1 ring-inset ring-line",
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600",
         className
       )}
     >
@@ -109,7 +109,7 @@ export function EmptyState({
   return (
     <div className="flex animate-rise flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
-        <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-canvas text-ink-muted ring-1 ring-inset ring-line">
+        <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
           {icon}
         </div>
       )}

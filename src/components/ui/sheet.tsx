@@ -40,7 +40,7 @@ export function Sheet({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-end bg-black/40 animate-fade-in sm:items-stretch"
+      className="fixed inset-0 z-[100] flex items-end justify-end bg-black/40 backdrop-blur-[2px] animate-fade-in sm:items-stretch"
       {...backdrop}
     >
       <div
@@ -53,7 +53,7 @@ export function Sheet({
         className={cn(
           // Phone: bottom sheet that can reach the top of the screen. Desktop:
           // a right-hand column the full height of the viewport.
-          "flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up will-change-transform",
+          "flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up",
           "sm:max-h-none sm:h-full sm:animate-slide-in-right sm:rounded-none sm:rounded-l-2xl sm:border-l sm:border-line",
           wide ? "sm:w-[720px] sm:max-w-[92vw]" : "sm:w-[520px] sm:max-w-[92vw]"
         )}

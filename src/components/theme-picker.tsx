@@ -68,7 +68,7 @@ export function ThemeTiles() {
                 <Preview dark={o.value === "dark"} />
               )}
               {on && (
-                <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-ink text-on-ink shadow-xs">
+                <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-white shadow-xs">
                   <IconCheck size={12} strokeWidth={3} />
                 </span>
               )}

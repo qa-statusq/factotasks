@@ -82,7 +82,7 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
 
   return (
     <li className="group flex items-start gap-3 py-2.5">
-      <button type="button" onClick={onPlay} disabled={!ready} className={cn("mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", ready ? "bg-ink text-on-ink hover:bg-ink-hover" : "bg-canvas text-ink-subtle")} aria-label={ready ? "Play" : r.status === "uploading" ? "Still being recorded" : "Upload failed"} title={ready ? "Play" : r.status === "uploading" ? "Still being recorded — it can be played once it is saved" : "Upload failed"}>
+      <button type="button" onClick={onPlay} disabled={!ready} className={cn("mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", ready ? "bg-brand-600 text-white hover:bg-brand-700" : "bg-canvas text-ink-subtle")} aria-label={ready ? "Play" : r.status === "uploading" ? "Still being recorded" : "Upload failed"} title={ready ? "Play" : r.status === "uploading" ? "Still being recorded — it can be played once it is saved" : "Upload failed"}>
         {ready ? <IconPlay size={15} /> : r.status === "uploading" ? <Spinner className="h-4 w-4" /> : <IconX size={15} />}
       </button>
       <div className="min-w-0 flex-1">
@@ -223,7 +223,7 @@ function MediaPlayer({ r }: { r: Recording }) {
     <div className="flex flex-col gap-2">
       {isAudioRecording(r) ? (
         <div className="flex flex-col items-center gap-4 rounded-lg bg-canvas px-4 py-8">
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ink text-on-ink">
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-600 text-white">
             <IconMic size={24} />
           </span>
           <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onLoadedMetadata={onLoaded} className="w-full" />
