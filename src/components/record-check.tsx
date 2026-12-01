@@ -332,11 +332,11 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
         aria-labelledby="rec-check-title"
         className={cn(
           "flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up sm:rounded-2xl",
-          screen ? "sm:max-w-[60rem] md:flex-row" : "sm:max-w-[30rem]"
+          screen ? "sm:max-w-[60rem] md:h-[min(38rem,92svh)] md:flex-row" : "sm:max-w-[30rem]"
         )}
       >
         {/* LEFT: exactly what will be recorded (dark in both themes, like a video player). */}
-        <section aria-label="What will be recorded" className={cn("flex shrink-0 flex-col gap-3 bg-[#0f0f11] p-4 sm:p-5", screen && "md:min-w-0 md:flex-1")}>
+        <section aria-label="What will be recorded" className={cn("flex shrink-0 flex-col gap-3 bg-[#0f0f11] p-4 sm:p-5", screen && "md:min-h-0 md:min-w-0 md:flex-1")}>
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-zinc-200">
             <span className={cn("h-2 w-2 shrink-0 rounded-full", (screen ? !!display : !!mic) ? "bg-emerald-400" : "bg-zinc-500")} aria-hidden />
             What will be recorded
@@ -347,26 +347,28 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
           </div>
 
           {screen ? (
-            <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-gradient-to-b from-zinc-800 to-zinc-900 md:flex-1">
+            <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-gradient-to-b from-zinc-800 to-zinc-900 md:min-h-0 md:flex-1">
               {display ? (
                 <>
-                  <video ref={videoRef} muted playsInline autoPlay className="aspect-video max-h-[28svh] w-full object-contain md:h-full md:max-h-none" aria-label="Preview of the shared screen" />
+                  <video ref={videoRef} muted playsInline autoPlay className="block aspect-video max-h-[26svh] w-full object-contain md:absolute md:inset-0 md:h-full md:max-h-none md:aspect-auto" aria-label="Preview of the shared screen" />
                   {!screenOk && (
                     <span className="absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-zinc-300">
                       <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden /> Waiting for the picture…
                     </span>
                   )}
-                  {/* Voice + call-sound levels over the preview. */}
-                  <div className="absolute inset-x-2 bottom-2 flex gap-2">
-                    <LevelChip label="Your voice" barRef={micBar2} ok={micHeard} />
-                    <LevelChip label="Call's sound" barRef={sysBar} ok={sysHeard} missing={!sysPresent} />
-                  </div>
                 </>
               ) : (
-                <div className="flex aspect-video max-h-[30svh] w-full flex-col items-center justify-center gap-3 px-6 text-center md:h-full md:max-h-none">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-300">
-                    <IconMonitor size={20} />
-                  </span>
+                <div className="flex min-h-[13rem] w-full flex-col items-center justify-center gap-3.5 px-5 py-6 text-center md:h-full">
+                  <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-300">Step 1</span>
+                  <button
+                    type="button"
+                    onClick={() => void share()}
+                    disabled={sharing}
+                    autoFocus
+                    className="inline-flex h-12 items-center gap-2.5 rounded-xl bg-white px-6 text-[15px] font-semibold text-zinc-900 shadow-[0_0_0_6px_rgba(255,255,255,0.12)] transition hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60 disabled:opacity-70"
+                  >
+                    <IconMonitor size={18} /> {sharing ? "Choosing…" : "Choose what to share"}
+                  </button>
                   <p className="max-w-sm text-[12.5px] leading-relaxed text-zinc-300">
                     {guide.canShare ? (
                       <>
@@ -376,9 +378,6 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                       "Pick what to share. This browser can't record the call's sound — only your microphone."
                     )}
                   </p>
-                  <Button size="sm" onClick={() => void share()} disabled={sharing}>
-                    <IconMonitor size={13} /> {sharing ? "Choosing…" : "Choose what to share"}
-                  </Button>
                 </div>
               )}
             </div>
@@ -394,8 +393,15 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
             </div>
           )}
 
+          {screen && (
+            <div className="grid shrink-0 grid-cols-2 gap-2">
+              <LevelChip label="Your voice" barRef={micBar2} ok={micHeard} />
+              <LevelChip label="Call's sound" barRef={sysBar} ok={sysHeard} missing={!!display && !sysPresent} waiting={!display} />
+            </div>
+          )}
+
           {screen && display && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5">
               <button type="button" onClick={() => void share()} disabled={sharing} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-[12.5px] font-medium text-zinc-200 hover:bg-zinc-800">
                 <IconRefresh size={12} /> Change what&apos;s shared
               </button>
@@ -425,7 +431,9 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-5">
             {/* Screen */}
             {screen && (
-              <CheckCard icon={<IconMonitor size={16} />} label="Screen" state={screenState} status={screenOk ? "Shared" : display ? "Starting…" : "Not shared yet"} />
+              <CheckCard icon={<IconMonitor size={16} />} label="Screen" state={screenState} status={screenOk ? "Shared" : display ? "Starting…" : "Not shared yet"}>
+                {!display && <p className="text-[12px] leading-relaxed text-ink-muted">Start with the white <b className="font-semibold text-ink">Choose what to share</b> button{" "}<span className="md:hidden">above</span><span className="hidden md:inline">on the left</span>.</p>}
+              </CheckCard>
             )}
 
             {/* Microphone */}
@@ -494,11 +502,13 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                 status={sysPresent ? (sysHeard ? "Heard" : "Shared") : waiveSys ? "Skipped" : display ? "Not shared" : "Comes with the share"}
               >
                 {sysPresent ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="secondary" onClick={testTone} className="h-7 px-2.5 text-[12px]">
+                  <div className="flex items-center gap-2.5">
+                    <Button size="sm" variant="secondary" onClick={testTone} className="h-8 shrink-0 px-2.5 text-[12px]">
                       <IconPlay size={11} /> Test sound
                     </Button>
-                    <span className="text-[11.5px] text-ink-subtle">{sysHeard ? "Heard ✓" : "Play a sound — the “Call's sound” bar should jump."}</span>
+                    <span className={cn("min-h-[2.4em] min-w-0 flex-1 text-[11.5px] leading-snug", sysHeard ? "font-medium text-emerald-700" : "text-ink-subtle")}>
+                      {sysHeard ? "Heard ✓ — the call's sound will be in the recording." : "Plays a short chime — the “Call's sound” bar should jump."}
+                    </span>
                   </div>
                 ) : waiveSys ? (
                   <p className="text-[12px] text-ink-muted">
@@ -583,13 +593,13 @@ function CheckCard({ icon, label, state, status, children }: { icon: React.React
 }
 
 /** A level shown over the preview (dark): label + live bar, or "not shared". */
-function LevelChip({ label, barRef, ok, missing }: { label: string; barRef: React.RefObject<HTMLSpanElement | null>; ok: boolean; missing?: boolean }) {
+function LevelChip({ label, barRef, ok, missing, waiting }: { label: string; barRef: React.RefObject<HTMLSpanElement | null>; ok: boolean; missing?: boolean; waiting?: boolean }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-black/70 px-2.5 py-1.5 backdrop-blur">
+    <span className="flex h-9 min-w-0 items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5">
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", missing ? "bg-orange-400" : ok ? "bg-emerald-400" : "bg-zinc-500")} aria-hidden />
-      <span className="shrink-0 text-[11.5px] text-zinc-200">{label}</span>
-      {missing ? (
-        <span className="ml-auto truncate text-[11px] text-orange-300">not shared</span>
+      <span className="shrink-0 text-[11.5px] font-medium text-zinc-200">{label}</span>
+      {missing || waiting ? (
+        <span className={cn("ml-auto truncate text-[11px]", missing ? "text-orange-300" : "text-zinc-500")}>{missing ? "not shared" : "after sharing"}</span>
       ) : (
         <span className="relative block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-700" aria-hidden>
           <span ref={barRef} className="absolute inset-y-0 left-0 w-0 rounded-full bg-emerald-400 transition-[width] duration-100 ease-out" />
