@@ -82,7 +82,7 @@ export function AppScopePicker({ apps, value, onChange, allowNone = false }: { a
   const none = isNoApps(value.app_ids);
   const all = value.app_ids.length === 0;
   const chip = "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium ring-1 ring-inset transition-colors";
-  const on = "bg-ink text-on-ink ring-ink";
+  const on = "bg-brand-600 text-white ring-brand-600";
   const off = "bg-surface text-ink-muted ring-line hover:text-ink";
   const toggleApp = (id: string) => {
     const cur = none ? [] : value.app_ids;
@@ -231,7 +231,7 @@ export function NewMeetingSheet({ onClose, defaultSeriesId }: { onClose: () => v
         className="flex flex-col gap-4"
       >
         <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3 py-2.5 hover:bg-canvas/60">
-          <input type="checkbox" checked={inSeries} onChange={(e) => setInSeries(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-ink" />
+          <input type="checkbox" checked={inSeries} onChange={(e) => setInSeries(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600" />
           <span className="flex flex-col gap-0.5">
             <span className="text-sm font-medium text-ink">Add to a meeting series</span>
             <span className="text-xs text-ink-subtle">{inSeries ? "A recurring meeting: it follows its series' apps and people, and open work carries forward." : "A one-time meeting — not part of any series. Pick who takes part; leave it on No apps for a meeting held for its recording, minutes or files."}</span>

@@ -322,7 +322,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
   const what = !screen ? "Sound only" : !display ? "Nothing yet" : surface === "browser" ? "A browser tab" : surface === "window" ? "A window" : "Entire screen";
   const guide = soundGuide(platform, surface);
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/50 backdrop-blur-[2px] sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4">
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -442,7 +442,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                     </Button>
                     {screen && (
                       <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
-                        <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without a microphone
+                        <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-brand-600" /> Record without a microphone
                       </label>
                     )}
                   </div>
@@ -472,7 +472,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                   )}
                   {!micHeard && screen && (
                     <label className="flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
-                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Can&apos;t speak now — it&apos;s fine
+                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-brand-600" /> Can&apos;t speak now — it&apos;s fine
                     </label>
                   )}
                 </div>

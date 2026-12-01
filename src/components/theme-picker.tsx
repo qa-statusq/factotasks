@@ -13,8 +13,8 @@ const OPTIONS: { value: Theme; label: string; hint: string; icon: typeof IconSun
 /** A miniature of the panel in one palette — fixed colours, so each tile shows its theme whatever is active. */
 function Preview({ dark }: { dark: boolean }) {
   const c = dark
-    ? { canvas: "#121211", surface: "#1d1d1c", line: "#31312e", ink: "#ecebe7", muted: "#4f4f4b", chip: "color-mix(in oklab, #10b981 22%, #1d1d1c)", chipInk: "#6ee7b7" }
-    : { canvas: "#f7f7f5", surface: "#ffffff", line: "#e7e6e2", ink: "#1c1c1a", muted: "#d3d3cc", chip: "#ecfdf5", chipInk: "#047857" };
+    ? { canvas: "#0f1014", surface: "#17191e", line: "#2a2d34", ink: "#e9ebef", muted: "#3a3e47", chip: "color-mix(in oklab, #10b981 22%, #17191e)", chipInk: "#6ee7b7" }
+    : { canvas: "#f4f5f7", surface: "#ffffff", line: "#e4e6eb", ink: "#15171c", muted: "#d5d9e0", chip: "#ecfdf5", chipInk: "#047857" };
   return (
     <div className="flex h-full w-full gap-1.5 p-2" style={{ background: c.canvas }}>
       <div className="flex w-[22%] flex-col gap-1 rounded-[5px] p-1" style={{ background: c.surface, boxShadow: `inset 0 0 0 1px ${c.line}` }}>
@@ -68,7 +68,7 @@ export function ThemeTiles() {
                 <Preview dark={o.value === "dark"} />
               )}
               {on && (
-                <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-ink text-on-ink shadow-xs">
+                <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-white shadow-xs">
                   <IconCheck size={12} strokeWidth={3} />
                 </span>
               )}
@@ -93,7 +93,7 @@ export function ThemeQuick() {
   return (
     <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
       <span className="text-sm font-medium text-ink-muted">Theme</span>
-      <div role="radiogroup" aria-label="Theme" className="inline-flex items-center rounded-lg bg-brand-100/80 p-[3px]">
+      <div role="radiogroup" aria-label="Theme" className="inline-flex items-center rounded-lg bg-ink/[0.055] p-[3px]">
         {OPTIONS.map((o) => {
           const on = theme === o.value;
           const Icon = o.icon;

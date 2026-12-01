@@ -40,7 +40,7 @@ export function Sheet({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-end bg-ink/50 sm:items-stretch"
+      className="fixed inset-0 z-[100] flex items-end justify-end bg-black/40 backdrop-blur-[2px] animate-fade-in sm:items-stretch"
       {...backdrop}
     >
       <div
@@ -60,7 +60,7 @@ export function Sheet({
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
-            <h2 className="break-words text-[17px] font-semibold leading-tight tracking-[-0.01em] text-ink">{title}</h2>
+            <h2 className="break-words text-[18px] font-semibold leading-tight tracking-[-0.015em] text-ink">{title}</h2>
             {description && <p className="mt-0.5 break-words text-xs text-ink-subtle">{description}</p>}
           </div>
           <button

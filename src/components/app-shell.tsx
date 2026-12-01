@@ -526,7 +526,7 @@ function MobileDrawer({ onClose, children }: { onClose: () => void; children: Re
   useModalChrome(onClose);
   return (
     <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
-      <div className="absolute inset-0 bg-ink/55" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/50 animate-fade-in" onClick={onClose} />
       <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-slide-in-left rounded-r-2xl border-r border-line/80 bg-surface shadow-pop ring-1 ring-ink/5">{children}</aside>
     </div>
   );
@@ -673,12 +673,11 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           setDrawerOpen(false);
         }}
         className={cn(
-          "group relative flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13.5px] font-medium transition-colors duration-150 [@media(min-height:54rem)]:py-[7px]",
-          isActive ? "bg-brand-100/70 font-semibold text-ink" : "text-ink-muted hover:bg-ink/[0.04] hover:text-ink active:bg-ink/[0.07]"
+          "group relative flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13.5px] font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.98] [@media(min-height:54rem)]:py-[7px]",
+          isActive ? "bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-ink/[0.045] hover:text-ink"
         )}
       >
-        {isActive && <span className="absolute -left-3 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-ink" />}
-        <span className={cn("transition-colors", isActive ? "text-ink" : "text-ink-subtle group-hover:text-ink-muted")}>{icon}</span>
+        <span className={cn("transition-colors", isActive ? "text-brand-600" : "text-ink-subtle group-hover:text-ink-muted")}>{icon}</span>
         <span className="flex-1 truncate">{label}</span>
         {trailing}
       </Link>
@@ -695,7 +694,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
         title={String(n)}
         className={cn(
           "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ring-1 ring-inset",
-          tone === "amber" ? "bg-amber-100 text-amber-800 ring-amber-600/15" : "bg-ink text-on-ink ring-ink"
+          tone === "amber" ? "bg-amber-100 text-amber-800 ring-amber-600/15" : "bg-brand-600 text-white ring-brand-600"
         )}
       >
         {compactCount(n)}
@@ -785,7 +784,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ScrollToTop />
       <ScrollManager />
       <GlobalShortcuts isAdmin={!!isAdmin} meetings={navMeetings} meetingsOnly={meetingsOnly} />
-      <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
+      <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface/80 backdrop-blur lg:block">{Nav}</aside>
 
       {drawerOpen && <MobileDrawer onClose={() => setDrawerOpen(false)}>{Nav}</MobileDrawer>}
 

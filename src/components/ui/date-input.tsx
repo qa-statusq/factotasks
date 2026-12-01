@@ -315,7 +315,7 @@ export function DateInput({ value, onChange, min, max, withTime, placeholder, cl
 
 export function Quick({ label, onClick, active }: { label: string; onClick: () => void; active?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className={cn("rounded-md px-2 py-1 text-[11.5px] font-medium ring-1 ring-inset", active ? "bg-ink text-on-ink ring-ink" : "bg-canvas text-ink-muted ring-line hover:text-ink")}>
+    <button type="button" onClick={onClick} className={cn("rounded-md px-2 py-1 text-[11.5px] font-medium ring-1 ring-inset", active ? "bg-brand-600 text-white ring-brand-600" : "bg-canvas text-ink-muted ring-line hover:text-ink")}>
       {label}
     </button>
   );

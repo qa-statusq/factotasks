@@ -8,7 +8,7 @@ function IconTile({ children, className }: { children: React.ReactNode; classNam
   return (
     <span
       className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-canvas text-ink-muted ring-1 ring-inset ring-line",
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600",
         className
       )}
     >
@@ -59,8 +59,8 @@ export function PageHeader({
       <div className="min-w-0 sm:flex-1 sm:basis-[24rem]">
         {/* 2.0: a touch more presence on the page title — larger on desktop,
             tighter tracking — so each screen opens with a clear anchor. */}
-        <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink [text-wrap:balance] sm:text-[24px]">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">{description}</p>}
+        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.025em] text-ink [text-wrap:balance] sm:text-[28px]">{title}</h1>
+        {description && <p className="mt-1.5 max-w-3xl text-[13.5px] text-ink-muted">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
@@ -80,7 +80,7 @@ export function StatCard({
 }) {
   return (
     // Phones: the icon steps aside so the label keeps one line, and the hint may take two.
-    <div className="min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3 sm:px-4 sm:py-3.5">
+    <div className="min-w-0 rounded-xl border border-line/80 bg-surface px-3.5 py-3 shadow-card sm:px-4 sm:py-4">
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate text-[12px] font-medium text-ink-muted">{label}</span>
         {icon && (
@@ -89,7 +89,7 @@ export function StatCard({
           </span>
         )}
       </div>
-      <div className="mt-2 text-[24px] font-bold leading-none tracking-[-0.02em] text-ink tabular-nums sm:text-[26px]">{value}</div>
+      <div className="mt-2.5 text-[26px] font-semibold leading-none tracking-[-0.03em] text-ink tabular-nums sm:text-[30px]">{value}</div>
       {hint && <div className="mt-1.5 line-clamp-2 text-[11.5px] leading-snug text-ink-subtle sm:truncate">{hint}</div>}
     </div>
   );
@@ -107,9 +107,9 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+    <div className="flex animate-rise flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-canvas text-ink-muted ring-1 ring-inset ring-line">
+        <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
           {icon}
         </div>
       )}

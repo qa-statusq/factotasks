@@ -15,7 +15,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      background: "#f7f7f5",
+      background: "#f4f5f7",
       color: "#0f172a",
       fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
       textAlign: "center" as const,
