@@ -295,7 +295,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
               <header className="border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">People</header>
               {/* Fixed layout: a long name truncates inside its column instead of pushing the numbers out of the box. */}
               <table className="w-full table-fixed text-[13px]">
-                <thead className="text-[10.5px] uppercase tracking-wide text-ink-subtle">
+                <thead className="text-[12px] text-ink-muted">
                   <tr>
                     <th className="px-4 py-1.5 text-left font-medium"><span className="sr-only">Person</span></th>
                     <th className="w-12 px-1 py-1.5 text-right font-medium">Done</th>
@@ -352,7 +352,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "su
   return (
     <div className="px-3 py-2.5 sm:px-4">
       <div className={cn("text-[20px] font-semibold leading-none tabular-nums", tone === "success" ? "text-emerald-700" : tone === "warning" ? "text-amber-700" : tone === "danger" ? "text-red-600" : "text-ink")}>{value}</div>
-      <div className="mt-1 text-[10.5px] font-medium uppercase tracking-wide text-ink-subtle">{label}</div>
+      <div className="mt-1 text-[12px] font-medium text-ink-muted">{label}</div>
     </div>
   );
 }

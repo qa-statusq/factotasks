@@ -103,7 +103,7 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", m.dot)} />
         <span className="truncate">{m.label}</span>
         {pending && (
-          <span className="ml-0.5 rounded-full bg-amber-100/80 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-800" title={`${STATUS_META[pending].label} requested — waiting for an admin`}>
+          <span className="ml-0.5 rounded-full bg-amber-100/80 px-1.5 py-px text-[11px] font-medium text-amber-800" title={`${STATUS_META[pending].label} requested — waiting for an admin`}>
             {STATUS_META[pending].label} requested
           </span>
         )}

@@ -82,7 +82,7 @@ export function StatCard({
     // Phones: the icon steps aside so the label keeps one line, and the hint may take two.
     <div className="min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3 sm:px-4 sm:py-3.5">
       <div className="flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-subtle sm:text-[11px] sm:tracking-[0.08em]">{label}</span>
+        <span className="min-w-0 truncate text-[12px] font-medium text-ink-muted">{label}</span>
         {icon && (
           <span className="hidden sm:block">
             <IconTile>{icon}</IconTile>

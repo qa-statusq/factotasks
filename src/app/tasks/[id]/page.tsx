@@ -372,7 +372,7 @@ function Details({ task }: { task: TaskDetail }) {
     <StickyAside>
       {(task.targets?.length ?? 0) === 0 && (task.general_apps?.length ?? 0) > 0 && (
         <section className="rounded-xl border border-line bg-surface px-4 py-3">
-          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">General task · about</div>
+          <div className="mb-1.5 text-[12px] font-medium text-ink-muted">General task · about</div>
           <ul className="flex flex-col gap-1.5">
             {task.general_apps!.map((a) => (
               <li key={a.id} className="flex items-center gap-2 text-[12.5px]">
@@ -388,7 +388,7 @@ function Details({ task }: { task: TaskDetail }) {
       )}
       {(task.targets?.length ?? 0) > 0 && (
         <section className="rounded-xl border border-line bg-surface px-4 py-3">
-          <div className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+          <div className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-ink-muted">
             Where it ships
             {task.release_progress && task.release_progress.released > 0 && <span className="normal-case tracking-normal text-emerald-700">· {task.release_progress.released}/{task.release_progress.total} released</span>}
           </div>
@@ -422,7 +422,7 @@ function Details({ task }: { task: TaskDetail }) {
         </section>
       )}
       <section className="rounded-xl border border-line bg-surface px-4 py-3">
-        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">Assignees</div>
+        <div className="mb-1.5 text-[12px] font-medium text-ink-muted">Assignees</div>
         {task.assignees.length ? (
           <ul className="flex flex-col gap-1.5">
             {task.assignees.map((a) => (

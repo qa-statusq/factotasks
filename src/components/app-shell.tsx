@@ -686,7 +686,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   };
 
   const groupLabel = (text: string) => (
-    <div className="px-3 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink-subtle/90 [@media(min-height:54rem)]:pt-4">{text}</div>
+    <div className="px-3 pb-1 pt-3 text-[12px] font-medium text-ink-muted [@media(min-height:54rem)]:pt-4">{text}</div>
   );
 
   const countBadge = (n: number, tone: "amber" | "brand" = "amber") =>

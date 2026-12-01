@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Manrope } from "next/font/google";
+import { Instrument_Sans } from "next/font/google";
 import "./globals.css";
 import { cookies } from "next/headers";
 import AppShell, { type NavHint } from "@/components/app-shell";
@@ -9,9 +9,9 @@ import { THEME_COOKIE, THEME_COLORS, isTheme, type Theme } from "@/lib/theme-sha
 
 // Variable font: ONE woff2 covering every weight (no weight array, or next/font
 // would emit and preload several static files ahead of first text paint).
-const manrope = Manrope({
+const sans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-manrope",
+  variable: "--font-face-sans",
   display: "swap",
 });
 
@@ -80,7 +80,7 @@ async function navHint(): Promise<NavHint> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={manrope.variable} data-theme={await themeHint()} suppressHydrationWarning>
+    <html lang="en" className={sans.variable} data-theme={await themeHint()} suppressHydrationWarning>
       <body>
         <SwRegister />
         <AppShell navHint={await navHint()}>{children}</AppShell>

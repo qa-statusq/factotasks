@@ -517,7 +517,7 @@ function GivenTasksCard({
         </div>
 
         <div className="min-w-0 p-3 sm:p-4">
-          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+          <h3 className="mb-2 text-[12px] font-medium text-ink-muted">
             Who added
           </h3>
           {data.people.length ? (

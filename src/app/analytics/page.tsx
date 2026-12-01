@@ -242,12 +242,12 @@ function AnalyticsView({ data }: { data: Pack }) {
           </div>
           {periods.length > 0 && rel.released > 0 && (
             <div className="mt-4">
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Versions per {bucket}</p>
+              <p className="mb-2 text-[12px] font-medium text-ink-muted">Versions per {bucket}</p>
               <VersionsPerPeriod periods={periods} counts={rel.periods} bucket={bucket} />
             </div>
           )}
           <div className="mt-4 border-t border-line/70 pt-3">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">In the pipeline now</p>
+            <p className="mb-2 text-[12px] font-medium text-ink-muted">In the pipeline now</p>
             {pipeline.length ? (
               <div className="flex flex-wrap gap-1.5">
                 {pipeline.map(({ s, n }) => (
@@ -385,7 +385,7 @@ function Kpi({ icon, label, value, hint, tone }: { icon: React.ReactNode; label:
   return (
     // Phones: the icon steps aside and the tracking tightens so the label keeps one line.
     <div className="rounded-xl border border-line bg-surface px-4 py-3.5">
-      <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-subtle sm:text-[11.5px] sm:tracking-[0.08em]">
+      <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-muted">
         <span className="hidden text-ink-subtle sm:inline">{icon}</span>
         {label}
       </div>
@@ -398,7 +398,7 @@ function Kpi({ icon, label, value, hint, tone }: { icon: React.ReactNode; label:
 function Mini({ label, value, hint, icon }: { label: string; value: number | string; hint?: string; icon?: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-line/80 bg-canvas/50 px-3 py-2.5">
-      <div className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide text-ink-subtle">
+      <div className="flex items-center gap-1 text-[12px] font-medium text-ink-muted">
         {icon}
         {label}
       </div>
@@ -532,7 +532,7 @@ function Buckets({ buckets, color }: { buckets: Bucket[]; color: string }) {
 function MixList({ title, rows }: { title: string; rows: { key: string; label: string; lead?: React.ReactNode; done: number; open: number }[] }) {
   return (
     <div>
-      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+      <p className="mb-1.5 text-[12px] font-medium text-ink-muted">
         {title} <span className="font-normal normal-case tracking-normal">· done / open</span>
       </p>
       <ul className="flex flex-col gap-1">
@@ -554,7 +554,7 @@ function MixList({ title, rows }: { title: string; rows: { key: string; label: s
 /** Rows × figures, then a shaded cell per period. Phones get one card per row instead of a sideways-scrolling table. */
 function Grid({ rows, periods, bucket, max, showReleases }: { rows: { key: string; label: string; tile: React.ReactNode; row: Row }[]; periods: Period[]; bucket: "week" | "month"; max: number; showReleases?: boolean }) {
   const cols = periods.slice(-12);
-  const th = "whitespace-nowrap px-2.5 py-2 text-right text-[10.5px] font-semibold uppercase tracking-wide text-ink-subtle";
+  const th = "whitespace-nowrap px-2.5 py-2 text-right text-[12px] font-medium text-ink-muted";
   const td = "px-2.5 py-2 text-right tabular-nums";
   const recent = cols.slice(-6);
   return (
@@ -652,7 +652,7 @@ function Grid({ rows, periods, bucket, max, showReleases }: { rows: { key: strin
 function Fig({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">{label}</dt>
+      <dt className="text-[12px] font-medium text-ink-muted">{label}</dt>
       <dd className={cn("mt-0.5 text-[13px] tabular-nums text-ink-muted", className)}>{children}</dd>
     </div>
   );

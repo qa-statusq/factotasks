@@ -529,7 +529,7 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
           )}
 
           <section>
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
+            <h3 className="mb-1.5 text-xs font-medium text-ink-muted">
               In this version {tasksData && <span className="font-normal normal-case">· {tasksData.tasks.length} task{tasksData.tasks.length === 1 ? "" : "s"}</span>}
             </h3>
             {tasksData ? (
@@ -551,12 +551,12 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
           </section>
 
           <section>
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">Release notes</h3>
+            <h3 className="mb-1.5 text-xs font-medium text-ink-muted">Release notes</h3>
             {r.description ? <RichText text={r.description} /> : <p className="text-sm text-ink-subtle">Nothing beyond the task list.</p>}
           </section>
           {r.notes && (
             <section>
-              <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">Internal notes</h3>
+              <h3 className="mb-1.5 text-xs font-medium text-ink-muted">Internal notes</h3>
               <RichText text={r.notes} />
             </section>
           )}

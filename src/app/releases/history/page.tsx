@@ -172,7 +172,7 @@ function HistoryScreen() {
 function Cell({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">{label}</span>
+      <span className="text-[12px] font-medium text-ink-muted">{label}</span>
       {children}
     </div>
   );
@@ -246,7 +246,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
       <div className="grid grid-cols-1 gap-0 border-t border-line/70 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:divide-x md:divide-line/70">
         {/* What shipped */}
         <div className="px-4 py-3">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">In this version</p>
+          <p className="mb-1.5 text-[12px] font-medium text-ink-muted">In this version</p>
           {tasks.length ? (
             <ul className="flex flex-col gap-1">
               {tasks.map((t) => (
@@ -273,14 +273,14 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
           )}
           {r.description && (
             <div className="mt-2.5">
-              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Release notes</p>
+              <p className="mb-1 text-[12px] font-medium text-ink-muted">Release notes</p>
               <p className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-ink-muted [overflow-wrap:anywhere]">{r.description}</p>
             </div>
           )}
         </div>
         {/* Timeline — folded by default; the header line already says what matters. */}
         <div className="border-t border-line/70 px-4 py-3 md:border-t-0">
-          <button type="button" onClick={() => setShowTimeline((v) => !v)} aria-expanded={showTimeline} className="flex w-full flex-wrap items-start gap-x-1.5 gap-y-0.5 text-left text-[11px] font-semibold uppercase tracking-wide text-ink-subtle hover:text-ink sm:flex-nowrap">
+          <button type="button" onClick={() => setShowTimeline((v) => !v)} aria-expanded={showTimeline} className="flex w-full flex-wrap items-start gap-x-1.5 gap-y-0.5 text-left text-[12px] font-medium text-ink-muted hover:text-ink sm:flex-nowrap">
             <IconChevronDown size={13} className={cn("transition-transform", showTimeline ? "rotate-180" : "")} />
             Timeline
             <span className="whitespace-nowrap font-normal normal-case tracking-normal">· {events.length || 1} {events.length === 1 || events.length === 0 ? "entry" : "entries"}</span>

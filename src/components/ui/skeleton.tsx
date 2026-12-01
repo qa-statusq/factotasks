@@ -1,12 +1,9 @@
 import { cn } from "@/lib/cn";
 
-/** A single shimmering placeholder block. The sweeping highlight is disabled
- * automatically for users who prefer reduced motion (see globals.css). */
+/** A quiet placeholder block. It fades in only after ~180ms, so a fast load never flashes it. */
 export function Skeleton({ className }: { className?: string }) {
   return (
-    <div className={cn("relative overflow-hidden rounded-md bg-ink/[0.07]", className)}>
-      <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/70 to-transparent dark:via-white/[0.06]" />
-    </div>
+    <div className={cn("animate-skeleton-in rounded-md bg-ink/[0.06]", className)} />
   );
 }
 

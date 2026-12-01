@@ -257,7 +257,7 @@ function NotificationsCard() {
         </div>
         {state === "on" && (
           <div className="mt-4 border-t border-line/70 pt-4">
-            <p className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Notify me about</p>
+            <p className="mb-3 text-[12px] font-medium text-ink-muted">Notify me about</p>
             <div className="flex flex-col gap-3.5">
               {NOTIFY_CATEGORIES.map((c) => (
                 <NotifyChoice key={c.key} cat={c} />

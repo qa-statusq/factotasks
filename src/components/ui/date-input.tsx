@@ -169,7 +169,7 @@ export function MonthGrid({ view, onView, selected, range, hover, onHover, focus
           <IconChevronRight size={16} />
         </button>
       </div>
-      <div className="grid grid-cols-7 text-center text-[10.5px] font-semibold uppercase tracking-wide text-ink-subtle">
+      <div className="grid grid-cols-7 text-center text-[11px] font-medium text-ink-subtle">
         {WEEKDAYS.map((w) => (
           <div key={w} className="py-1">
             {w}

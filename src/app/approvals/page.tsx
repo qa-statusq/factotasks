@@ -197,7 +197,7 @@ export default function ApprovalsPage() {
                           </p>
                           {open.length ? (
                             <div className="mt-2 rounded-lg bg-canvas/70 px-3 py-2">
-                              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">On approval, marked shipped · {open.length}</p>
+                              <p className="mb-1 text-[12px] font-medium text-ink-muted">On approval, marked shipped · {open.length}</p>
                               <ul className="flex flex-col gap-0.5">
                                 {open.map((t) => (
                                   <li key={t.id} className="flex items-baseline gap-1.5 text-[12.5px]">

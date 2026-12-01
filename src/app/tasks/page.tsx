@@ -311,7 +311,7 @@ function LoadMore({ onClick, busy, bordered }: { onClick: () => void; busy: bool
 function FilterCell({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-1">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-subtle" title={hint}>
+      <span className="text-[12px] font-medium text-ink-muted" title={hint}>
         {label}
       </span>
       {children}

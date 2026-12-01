@@ -318,7 +318,7 @@ function ShareSheet({ r, cacheKey, onClose }: { r: Recording; cacheKey: string; 
           <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} placeholder="Recording of this week's mobile apps meeting." className="text-[13px]" />
         </label>
         <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Has access</p>
+          <p className="mb-1 text-[12px] font-medium text-ink-muted">Has access</p>
           {shares.length ? (
             <ul className="divide-y divide-line/70 rounded-lg border border-line">
               {shares.filter((s) => !removing.has(s.id)).map((s) => (
@@ -501,7 +501,7 @@ export function TranscriptSheet({ r, onClose }: { r: Recording; onClose: () => v
 
           {(tasks.length > 0 || decisions.length > 0) && (
             <>
-              {running && <p className="-mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">Found so far</p>}
+              {running && <p className="-mb-2 text-[12px] font-medium text-ink-muted">Found so far</p>}
               <PointList title="Action items" items={tasks} onCopy={(a) => copy(pointLine(a), "Point")} />
               <PointList title="Decisions" items={decisions} onCopy={(a) => copy(pointLine(a), "Point")} />
             </>
@@ -517,7 +517,7 @@ function PointList({ title, items, onCopy }: { title: string; items: Point[]; on
   if (!items.length) return null;
   return (
     <section>
-      <h3 className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+      <h3 className="mb-1.5 text-[12px] font-medium text-ink-muted">
         {title} <span className="tabular-nums text-ink-muted">· {items.length}</span>
       </h3>
       <ol className="flex flex-col divide-y divide-line/60 rounded-lg border border-line/70">
