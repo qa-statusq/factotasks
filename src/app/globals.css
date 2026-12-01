@@ -385,6 +385,22 @@ body {
   }
 }
 
+/* A series / app colour used as an icon, a tint or a bar (set --tint inline). Light: the colour itself.
+   Dark: lifted toward white so even the near-black "ink" colour stays visible on dark surfaces. */
+.tint-fg { color: var(--tint); }
+.tint-bg { background-color: color-mix(in oklab, var(--tint) 12%, transparent); }
+.tint-solid { background-color: var(--tint); }
+@media screen {
+  :root[data-theme="dark"] .tint-fg { color: color-mix(in oklab, var(--tint) 55%, #f2f2f0); }
+  :root[data-theme="dark"] .tint-bg { background-color: color-mix(in oklab, color-mix(in oklab, var(--tint) 55%, #f2f2f0) 16%, transparent); }
+  :root[data-theme="dark"] .tint-solid { background-color: color-mix(in oklab, var(--tint) 70%, #f2f2f0); }
+  @media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] .tint-fg { color: color-mix(in oklab, var(--tint) 55%, #f2f2f0); }
+    :root[data-theme="system"] .tint-bg { background-color: color-mix(in oklab, color-mix(in oklab, var(--tint) 55%, #f2f2f0) 16%, transparent); }
+    :root[data-theme="system"] .tint-solid { background-color: color-mix(in oklab, var(--tint) 70%, #f2f2f0); }
+  }
+}
+
 /* Scrollable but no visible scrollbar (used by the sidebar nav). */
 .no-scrollbar {
   -ms-overflow-style: none;

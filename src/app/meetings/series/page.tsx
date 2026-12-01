@@ -88,7 +88,7 @@ function SeriesSettings() {
               const active = !creating && selected?.id === s.id;
               return (
                 <Link key={s.id} href={`/meetings/series?id=${s.id}`} className={cn("flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors", active ? "border-ink bg-surface shadow-xs" : "border-line bg-surface/60 hover:bg-surface")}>
-                  <IconPresentation size={16} className="shrink-0" style={{ color: s.color }} aria-hidden />
+                  <IconPresentation size={16} className="tint-fg shrink-0" style={{ "--tint": s.color } as React.CSSProperties} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-semibold text-ink" title={s.name}>{s.name}</span>
                     <span className="block text-[11.5px] text-ink-subtle">

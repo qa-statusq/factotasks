@@ -246,7 +246,7 @@ export function SeriesChip({ series, className }: { series?: { id: string; name:
   const saysMeeting = /meet/i.test(series.name);
   return (
     <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-ink-muted", className)} title={`Reports into the "${series.name}" meetings until done`}>
-      <IconPresentation size={12} className="shrink-0" style={{ color: series.color }} />
+      <IconPresentation size={12} className="tint-fg shrink-0" style={{ "--tint": series.color } as React.CSSProperties} />
       {!saysMeeting && <span className="shrink-0 text-ink-subtle">Meeting ·</span>}
       <span className="min-w-0 truncate">{series.name}</span>
     </span>

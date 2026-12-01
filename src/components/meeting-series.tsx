@@ -32,7 +32,7 @@ export function SeriesBadge({ series, className }: { series: { name: string; col
   if (!series) return null;
   return (
     <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md bg-surface px-1.5 py-[1px] text-[11px] font-semibold text-ink ring-1 ring-inset ring-line", className)} title={`${series.name} — meeting series`}>
-      <IconPresentation size={12} className="shrink-0" style={{ color: series.color }} />
+      <IconPresentation size={12} className="tint-fg shrink-0" style={{ "--tint": series.color } as React.CSSProperties} />
       <span className="min-w-0 truncate">{series.name}</span>
     </span>
   );

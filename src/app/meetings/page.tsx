@@ -148,9 +148,9 @@ function MeetingCard({ m, apps }: { m: Meeting; apps?: AppOverview[] }) {
   const color = m.series?.color || "#64748b";
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-surface transition-shadow hover:shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
-      <div className="h-1 w-full" style={{ backgroundColor: color }} aria-hidden />
+      <div className="tint-solid h-1 w-full" style={{ "--tint": color } as React.CSSProperties} aria-hidden />
       <div className="flex items-start gap-3 px-4 pt-3.5">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-black/5" style={{ backgroundColor: `${color}1f`, color }} title={m.series?.name}>
+        <span className="tint-bg tint-fg flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-ink/5" style={{ "--tint": color } as React.CSSProperties} title={m.series?.name}>
           <IconPresentation size={20} />
         </span>
         <div className="min-w-0 flex-1">
