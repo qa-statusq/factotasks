@@ -316,7 +316,7 @@ function AnalyticsView({ data }: { data: Pack }) {
                       <span className="mr-1.5 text-[11.5px] whitespace-nowrap text-ink-subtle">{taskRef(x.number)}</span>
                       {x.title}
                     </Link>
-                    <p className="text-[11.5px] text-ink-subtle">
+                    <p className="break-words text-[11.5px] text-ink-subtle">
                       {x.assignees.length ? names(x.assignees) : "Unassigned"}
                       {x.due_date && <span className={cn(x.due_date < istToday() && "text-red-600")}> · due {prettyYmd(x.due_date, { weekday: false, year: false })}</span>}
                     </p>
@@ -564,7 +564,7 @@ function Grid({ rows, periods, bucket, max, showReleases }: { rows: { key: strin
         <li key={r.key} className="px-4 py-3">
           <div className="flex items-center gap-2.5">
             {r.tile}
-            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">{r.label}</span>
+            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink" title={r.label}>{r.label}</span>
           </div>
           <dl className="mt-2.5 grid grid-cols-3 gap-x-3 gap-y-2">
             <Fig label="Done" className="font-semibold text-emerald-700">{r.row.done || <Dash />}</Fig>
@@ -618,7 +618,7 @@ function Grid({ rows, periods, bucket, max, showReleases }: { rows: { key: strin
               <td className="min-w-[200px] py-2 pl-4 pr-3 sm:pl-5">
                 <div className="flex items-center gap-2.5">
                   {r.tile}
-                  <span className="block max-w-[240px] truncate whitespace-nowrap font-medium text-ink">{r.label}</span>
+                  <span className="block min-w-0 max-w-[240px] truncate whitespace-nowrap font-medium text-ink" title={r.label}>{r.label}</span>
                 </div>
               </td>
               <td className={cn(td, "font-semibold text-emerald-700")}>{r.row.done || <Dash />}</td>

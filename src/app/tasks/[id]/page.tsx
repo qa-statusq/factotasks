@@ -242,7 +242,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
                 <ul className="divide-y divide-line/70 border-b border-line/70">
                   {task.meetings.map((mm) => (
                     <li key={mm.id} className="flex flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
-                      <Link href={`/meetings/${mm.id}`} className="font-medium text-ink hover:underline">
+                      <Link href={`/meetings/${mm.id}`} className="min-w-0 break-words font-medium text-ink hover:underline">
                         {mm.title}
                       </Link>
                       {mm.series && <SeriesBadge series={mm.series} />}
@@ -259,10 +259,10 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
                   <li key={n.id} className="px-4 py-2.5">
                     <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-subtle">
                       <Badge tone={NOTE_KIND_META[n.kind].tone}>{NOTE_KIND_META[n.kind].label}</Badge>
-                      <Link href={`/meetings/${n.meeting.id}`} className="font-medium text-ink-muted hover:text-ink">
+                      <Link href={`/meetings/${n.meeting.id}`} className="min-w-0 break-words font-medium text-ink-muted hover:text-ink">
                         {n.meeting.title}
                       </Link>
-                      {n.author && <span>· {n.author.name}</span>}
+                      {n.author && <span className="min-w-0 truncate" title={n.author.name}>· {n.author.name}</span>}
                     </div>
                     <RichText text={n.body} className="mt-1" />
                     <NoteLink url={n.link_url} label={n.link_label} />
@@ -317,7 +317,7 @@ function RequestBanner({ task, isAdmin, iRequested, cacheKey }: { task: TaskDeta
     <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-start gap-3">
         <Avatar user={task.requested_by} size="md" />
-        <div className="min-w-0 text-sm text-ink">
+        <div className="min-w-0 break-words text-sm text-ink">
           <b>{task.requested_by?.name ?? "Someone"}</b> wants this marked <b>{STATUS_META[to].label}</b>
           {task.requested_at && (
             <span className="text-ink-subtle">
@@ -428,7 +428,7 @@ function Details({ task }: { task: TaskDetail }) {
             {task.assignees.map((a) => (
               <li key={a.id} className="flex items-center gap-2 text-[13px]">
                 <Avatar user={a} size="sm" />
-                <span className={cn("truncate", !a.is_active && "text-ink-subtle line-through")}>{a.name}</span>
+                <span className={cn("min-w-0 truncate", !a.is_active && "text-ink-subtle line-through")} title={a.name}>{a.name}</span>
               </li>
             ))}
           </ul>
@@ -453,8 +453,8 @@ function Details({ task }: { task: TaskDetail }) {
         )}
         {task.approved_by && (
           <Row label="Approved by">
-            <span className="inline-flex items-center gap-1.5">
-              <Avatar user={task.approved_by} size="xs" /> {task.approved_by.name}
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5" title={task.approved_by.name}>
+              <Avatar user={task.approved_by} size="xs" /> <span className="min-w-0 truncate">{task.approved_by.name}</span>
             </span>
           </Row>
         )}
@@ -546,11 +546,11 @@ function Comments({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) {
                 <Avatar user={c.author} size="sm" className="mt-0.5" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] text-ink-subtle">
-                    <span className="text-[13px] font-medium text-ink">{c.author?.name ?? "Former teammate"}</span>
+                    <span className="min-w-0 max-w-full truncate text-[13px] font-medium text-ink" title={c.author?.name ?? undefined}>{c.author?.name ?? "Former teammate"}</span>
                     <When iso={c.created_at} />
                     {c.edited_at && <span>(edited)</span>}
                     {(mine || isAdmin) && !editing && (
-                      <span className="ml-auto flex gap-2">
+                      <span className="ml-auto flex shrink-0 gap-2">
                         <button type="button" onClick={() => setEditing({ id: c.id, body: c.body })} className="font-medium hover:text-ink">
                           Edit
                         </button>

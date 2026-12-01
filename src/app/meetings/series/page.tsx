@@ -90,7 +90,7 @@ function SeriesSettings() {
                 <Link key={s.id} href={`/meetings/series?id=${s.id}`} className={cn("flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors", active ? "border-ink bg-surface shadow-xs" : "border-line bg-surface/60 hover:bg-surface")}>
                   <IconPresentation size={16} className="shrink-0" style={{ color: s.color }} aria-hidden />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-semibold text-ink">{s.name}</span>
+                    <span className="block truncate text-[13.5px] font-semibold text-ink" title={s.name}>{s.name}</span>
                     <span className="block text-[11.5px] text-ink-subtle">
                       {s.meeting_count ?? 0} meeting{(s.meeting_count ?? 0) === 1 ? "" : "s"} · {s.member_ids?.length ?? 0} member{(s.member_ids?.length ?? 0) === 1 ? "" : "s"}
                     </span>
@@ -217,7 +217,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
                 {a.shared ? <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-teal-600 text-[10px] font-bold text-white" aria-hidden>⇄</span> : <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-5 w-5 rounded-[5px] text-[8px]" />}
                 {/* Phones: the note goes under the name, so the name keeps the row's width. */}
                 <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2">
-                  <span className="min-w-0 truncate text-ink sm:flex-1">{a.name}</span>
+                  <span className="min-w-0 truncate text-ink sm:flex-1" title={a.name}>{a.name}</span>
                   {a.shared && <span className="text-[11px] text-ink-subtle">tasks on several apps</span>}
                 </span>
               </>
@@ -239,8 +239,8 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
           <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-subtle">
             <span>Admin{admins.length === 1 ? "" : "s"} always take{admins.length === 1 ? "s" : ""} part:</span>
             {admins.map((u) => (
-              <span key={u.id} className="inline-flex items-center gap-1 text-ink-muted">
-                <Avatar user={u} size="xs" /> {u.name}
+              <span key={u.id} className="inline-flex min-w-0 max-w-full items-center gap-1 text-ink-muted" title={u.name}>
+                <Avatar user={u} size="xs" /> <span className="min-w-0 truncate">{u.name}</span>
               </span>
             ))}
           </p>

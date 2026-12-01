@@ -87,7 +87,7 @@ function ScreenContextBar() {
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-canvas text-ink-muted ring-1 ring-inset ring-line">
         {ctx.icon}
       </span>
-      <span className="truncate text-sm font-semibold text-ink">{ctx.label}</span>
+      <span className="min-w-0 truncate text-sm font-semibold text-ink" title={ctx.label}>{ctx.label}</span>
     </StickyContextBar>
   );
 }
@@ -455,7 +455,7 @@ function ProfileMenu({
       {open && (
         <div role="menu" aria-label="Account menu" className="absolute inset-x-0 bottom-[calc(100%+8px)] z-10 animate-scale-in overflow-hidden rounded-xl border border-line/80 bg-surface shadow-pop ring-1 ring-ink/5">
           <div className="border-b border-line px-3.5 py-2.5">
-            <div className="truncate text-sm font-semibold text-ink">{name || me?.email || "…"}</div>
+            <div className="truncate text-sm font-semibold text-ink" title={name || undefined}>{name || me?.email || "…"}</div>
             <div className="truncate text-xs text-ink-subtle">
               {name && me?.email ? <>{me.email} · </> : null}
               <span className="capitalize">{me?.role || ""}</span>
@@ -513,7 +513,7 @@ function ProfileMenu({
       >
         <Avatar user={me} size="lg" className="h-9 w-9 text-xs" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-ink">{name || me?.email || "…"}</div>
+          <div className="truncate text-sm font-semibold text-ink" title={name || undefined}>{name || me?.email || "…"}</div>
           <div className="truncate text-[11px] leading-snug text-ink-subtle">{me?.title || <span className="capitalize">{me?.role || ""}</span>}</div>
         </div>
         <IconChevronDown size={15} className={cn("shrink-0 text-ink-subtle transition-transform", open ? "rotate-0" : "rotate-180")} />

@@ -49,7 +49,7 @@ export function CommentsViewer({ task, comments, onClose }: { task: { id: string
               <Avatar user={c.author} size="sm" className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11.5px] text-ink-subtle">
-                  <span className="text-[13px] font-medium text-ink">{c.author?.name ?? "Former teammate"}</span>
+                  <span className="min-w-0 max-w-full truncate text-[13px] font-medium text-ink" title={c.author?.name ?? undefined}>{c.author?.name ?? "Former teammate"}</span>
                   <When iso={c.created_at} />
                   {c.edited_at && <span>(edited)</span>}
                 </div>

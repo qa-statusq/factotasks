@@ -174,7 +174,7 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
             aria-modal="true"
             aria-label={state.opts.title}
           >
-            <h3 className="text-base font-semibold tracking-[-0.01em] text-ink">{state.opts.title}</h3>
+            <h3 className="break-words text-base font-semibold tracking-[-0.01em] text-ink">{state.opts.title}</h3>
             {state.opts.message && <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{state.opts.message}</p>}
 
             {state.kind === "prompt" && (

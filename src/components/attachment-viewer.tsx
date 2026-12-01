@@ -154,7 +154,7 @@ export function AttachmentViewer({ items: maybeItems, startId, base, onClose, em
       {/* Top bar: what it is, then zoom, full screen, download, close. */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-semibold" data-nowrap>{a ? a.file_name : "Files"}</p>
+          <p className="truncate text-[14px] font-semibold" data-nowrap title={a ? a.file_name : undefined}>{a ? a.file_name : "Files"}</p>
           {a && (
             <p className="truncate text-[11.5px] text-white/55" data-nowrap>
               {many ? `${idx + 1} of ${items.length} · ` : ""}

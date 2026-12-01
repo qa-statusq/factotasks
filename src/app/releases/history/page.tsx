@@ -150,10 +150,10 @@ function HistoryScreen() {
           </p>
           {groups.map(([key, g]) => (
             <section key={key} className="flex flex-col gap-3">
-              <h2 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-                {group === "app" && g.app ? <AppTile name={g.app.name} color={g.app.color} iconUrl={g.app.icon_url} className="h-5 w-5 rounded-[5px] text-[8px]" /> : <IconCalendar size={14} className="text-ink-subtle" />}
-                {g.label}
-                <span className="font-normal text-ink-subtle">· {g.items.length}</span>
+              <h2 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-ink">
+                {group === "app" && g.app ? <AppTile name={g.app.name} color={g.app.color} iconUrl={g.app.icon_url} className="h-5 w-5 rounded-[5px] text-[8px]" /> : <IconCalendar size={14} className="shrink-0 text-ink-subtle" />}
+                <span className="min-w-0 truncate" title={g.label}>{g.label}</span>
+                <span className="shrink-0 font-normal text-ink-subtle">· {g.items.length}</span>
               </h2>
               <div className="flex flex-col gap-3">
                 {g.items.map((r) => (
@@ -225,7 +225,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
         {showApp && r.app && <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} androidIconUrl={r.app.icon_android_url} iosIconUrl={r.app.icon_ios_url} platform={r.platform} className="h-9 w-9 text-sm" />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {showApp && r.app && <span className="text-[14px] font-semibold text-ink">{r.app.name}</span>}
+            {showApp && r.app && <span className="min-w-0 break-words text-[14px] font-semibold text-ink">{r.app.name}</span>}
             <span className="whitespace-nowrap">
               <span className="text-[14px] font-semibold tabular-nums text-ink">v{r.version_name}</span>
               {r.build_number && <span className="ml-1.5 text-xs text-ink-subtle">({r.build_number})</span>}
@@ -237,7 +237,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
           {/* Phones: the date line takes the card's full width under the title row. */}
           <div className="mt-0.5 hidden sm:block">{meta}</div>
         </div>
-        <Button size="sm" variant="secondary" onClick={onOpen}>
+        <Button size="sm" variant="secondary" onClick={onOpen} className="shrink-0">
           Open
         </Button>
         <div className="basis-full sm:hidden">{meta}</div>

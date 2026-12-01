@@ -76,10 +76,10 @@ export function NoteComposer({
     <div className="flex flex-col gap-2">
       {task && (
         <div className="flex items-center gap-2 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs text-brand-800 ring-1 ring-inset ring-brand-100">
-          <span className="font-semibold">{taskRef(task.number)}</span>
-          <span className="truncate">{task.title}</span>
+          <span className="shrink-0 font-semibold">{taskRef(task.number)}</span>
+          <span className="min-w-0 truncate" title={task.title}>{task.title}</span>
           {onClear && (
-            <button type="button" onClick={onClear} className="ml-auto rounded p-0.5 hover:text-brand-900" aria-label="Clear task">
+            <button type="button" onClick={onClear} className="ml-auto shrink-0 rounded p-0.5 hover:text-brand-900" aria-label="Clear task">
               <IconX size={13} />
             </button>
           )}
@@ -240,7 +240,7 @@ function NoteRow({ note: n, cacheKey, compact, canEdit }: { note: MeetingNote; c
       </Badge>
       <div className="min-w-0 flex-1">
         {n.task && !compact && (
-          <Link href={`/tasks/${n.task.id}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+          <Link href={`/tasks/${n.task.id}`} className="break-words text-xs font-semibold text-brand-700 hover:text-brand-800">
             {taskRef(n.task.number)} · {n.task.title}
           </Link>
         )}
@@ -249,12 +249,12 @@ function NoteRow({ note: n, cacheKey, compact, canEdit }: { note: MeetingNote; c
         {!compact && (
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-subtle">
             {n.author && (
-              <>
-                <Avatar user={n.author} size="xs" /> {n.author.name} ·
-              </>
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5" title={n.author.name}>
+                <Avatar user={n.author} size="xs" /> <span className="min-w-0 truncate">{n.author.name}</span> <span className="shrink-0">·</span>
+              </span>
             )}
             <When iso={n.created_at} />
-            {n.about && <span>· about {n.about.name}</span>}
+            {n.about && <span className="min-w-0 truncate" title={n.about.name}>· about {n.about.name}</span>}
           </div>
         )}
       </div>

@@ -90,7 +90,7 @@ function AccountCard() {
           <Avatar user={{ ...me, first_name: first || me?.first_name, last_name: last || me?.last_name, color: me?.color }} size="xl" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate font-semibold text-ink">{displayName(first, last) || me?.email}</span>
+              <span className="min-w-0 truncate font-semibold text-ink" title={displayName(first, last) || undefined}>{displayName(first, last) || me?.email}</span>
               <Badge tone={me?.role === "admin" ? "brand" : "neutral"} className="capitalize">
                 {me?.role}
               </Badge>

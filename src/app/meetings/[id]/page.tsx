@@ -145,7 +145,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="break-words text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{m.title}</h1>
+          <h1 className="min-w-0 break-words text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{m.title}</h1>
           <MeetingStatusBadge status={m.status} />
           <SeriesBadge series={pack.series} />
           {isAdmin && (
@@ -366,7 +366,7 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onN
     <section className="overflow-hidden rounded-xl border border-line bg-surface">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/80 bg-canvas/60 px-3 py-2 sm:px-4">
         <AppTile name={g.name} color={g.color} iconUrl={g.iconUrl} className="h-7 w-7 text-xs" />
-        <span className="text-[14px] font-semibold text-ink">{g.name}</span>
+        <span className="min-w-0 break-words text-[14px] font-semibold text-ink">{g.name}</span>
         <span className="text-[12px] text-ink-subtle">
           {g.pending.length} open{g.carried ? `${SEP}${g.carried} carried` : ""}
           {g.overdue ? <span className="text-red-600">{SEP}{g.overdue} overdue</span> : null}
@@ -593,7 +593,7 @@ function AgendaRow({ task: t, notes, labels, cacheKey, readOnly, canUnpin, onNot
         <div className="min-w-0 sm:flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <PriorityBadge priority={t.priority} compact className="shrink-0" />
-            <Link href={`/tasks/${t.id}`} className="break-words text-[14px] font-medium text-ink hover:text-brand-700">
+            <Link href={`/tasks/${t.id}`} className="min-w-0 break-words text-[14px] font-medium text-ink hover:text-brand-700">
               <span className="mr-1.5 text-[12px] whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
               {t.title}
             </Link>
@@ -615,7 +615,7 @@ function AgendaRow({ task: t, notes, labels, cacheKey, readOnly, canUnpin, onNot
           </div>
           <ClampedText text={desc} lines={2} className="mt-1 text-[12.5px] leading-relaxed text-ink-muted" />
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-subtle">
-            <span>{ownerText(t.assignees, labels) || "unassigned"}</span>
+            <span className="min-w-0 break-words">{ownerText(t.assignees, labels) || "unassigned"}</span>
             {(t.targets?.length ?? 0) > 1 || (t.general_apps?.length ?? 0) > 1 ? <TargetChips targets={t.targets} general={t.general_apps} compact /> : (t.general_apps?.length ?? 0) === 1 ? <span className="font-medium text-ink-subtle" title="General task — not released per platform">General</span> : <PlatformBadge platform={t.platform} label={false} />}
             <ReleaseProgress progress={t.release_progress} />
             <DueChip task={t} />

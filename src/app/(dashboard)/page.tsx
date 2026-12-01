@@ -47,8 +47,8 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6 animate-fade-in">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{name ? `${greeting()}, ${name}` : "Dashboard"}</h1>
+        <div className="min-w-0">
+          <h1 className="break-words text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{name ? `${greeting()}, ${name}` : "Dashboard"}</h1>
           <p className="mt-1 text-[13px] text-ink-muted">{todayLabel()}</p>
         </div>
         <Button onClick={() => composer.open()}>
@@ -141,7 +141,7 @@ export default function DashboardPage() {
                     <Link href={`/apps/${r.app.id}?tab=releases`} className="flex h-full items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2 transition-colors hover:bg-canvas">
                       <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} androidIconUrl={r.app.icon_android_url} iosIconUrl={r.app.icon_ios_url} platform={r.platform} className="h-8 w-8 text-xs" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-ink">{r.app.name}</span>
+                        <span className="block truncate text-[13px] font-medium text-ink" title={r.app.name}>{r.app.name}</span>
                         <span className="flex items-center gap-1.5 text-[12px] text-ink-muted">
                           <span className="tabular-nums">v{r.version_name}</span>
                           <PlatformBadge platform={r.platform} label={false} />

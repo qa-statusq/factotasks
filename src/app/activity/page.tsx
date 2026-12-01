@@ -126,7 +126,7 @@ export default function ActivityPage() {
               <li key={e.id} className="cv-card flex items-start gap-3 px-4 py-3 sm:px-5">
                 <Avatar user={{ first_name: (e.user_name || "").split(" ")[0] || null, last_name: (e.user_name || "").split(" ").slice(1).join(" ") || null, email: e.user_email, name: e.user_name || e.user_email || "system", color: e.user_color }} size="md" className="mt-0.5" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm text-ink">
+                  <p className="break-words text-sm text-ink">
                     {e.entity_type === "task" && e.entity_id ? (
                       <Link href={`/tasks/${e.entity_id}`} className="hover:text-brand-700">
                         {e.summary || e.action}
@@ -144,7 +144,7 @@ export default function ActivityPage() {
                     )}
                   </p>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-subtle">
-                    <span className="font-medium text-ink-muted">{e.user_name || e.user_email || "system"}</span>
+                    <span className="min-w-0 max-w-full truncate font-medium text-ink-muted" title={e.user_name || e.user_email || undefined}>{e.user_name || e.user_email || "system"}</span>
                     <span>·</span>
                     <When iso={e.created_at} />
                   </div>

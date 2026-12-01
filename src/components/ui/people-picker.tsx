@@ -168,10 +168,10 @@ export function PeoplePicker({
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {!single &&
             selected.map((u) => (
-              <span key={u.id} className="inline-flex items-center gap-1.5 rounded-full bg-canvas py-0.5 pl-0.5 pr-1 text-xs font-medium text-ink ring-1 ring-inset ring-line">
+              <span key={u.id} className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-canvas py-0.5 pl-0.5 pr-1 text-xs font-medium text-ink ring-1 ring-inset ring-line" title={u.name ?? undefined}>
                 <Avatar user={u} size="xs" />
-                <span data-nowrap className="max-w-[140px] truncate">{u.name}</span>
-                <button type="button" onClick={() => toggle(u.id)} className="rounded-full p-0.5 text-ink-subtle hover:bg-surface hover:text-ink" aria-label={`Remove ${u.name}`}>
+                <span data-nowrap className="min-w-0 max-w-[140px] truncate">{u.name}</span>
+                <button type="button" onClick={() => toggle(u.id)} className="shrink-0 rounded-full p-0.5 text-ink-subtle hover:bg-surface hover:text-ink" aria-label={`Remove ${u.name}`}>
                   <IconX size={12} />
                 </button>
               </span>
@@ -187,9 +187,9 @@ export function PeoplePicker({
           >
             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               {single && selected[0] ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-canvas py-0.5 pl-0.5 pr-2 text-xs font-medium text-ink ring-1 ring-inset ring-line">
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-canvas py-0.5 pl-0.5 pr-2 text-xs font-medium text-ink ring-1 ring-inset ring-line" title={selected[0].name ?? undefined}>
                   <Avatar user={selected[0]} size="xs" />
-                  <span className="max-w-[160px] truncate">{selected[0].name}</span>
+                  <span className="min-w-0 max-w-[160px] truncate">{selected[0].name}</span>
                 </span>
               ) : selected.length === 0 ? (
                 <span className="text-ink-subtle">{placeholder}</span>
@@ -251,7 +251,7 @@ export function PeoplePicker({
                     >
                       <Avatar user={u} size="sm" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate">{u.name}</span>
+                        <span className="block truncate" title={u.name ?? undefined}>{u.name}</span>
                         <span className="block truncate text-[11px] text-ink-subtle">
                           {DEPARTMENT_META[u.department]?.label ?? u.department}
                           {!u.is_active && " · deactivated"}

@@ -24,9 +24,11 @@ export function audioRecordingSupported(): boolean {
  * "Also share system audio" toggle on by itself, so the check dialog verifies the audio track
  * arrived instead. Options a browser doesn't know are ignored by it.
  */
-export function acquireScreen(): Promise<MediaStream> {
+export function acquireScreen(prefer: "monitor" | "browser" = "monitor"): Promise<MediaStream> {
+  // `prefer` opens the browser's picker on that list: the entire screen, or a Chrome TAB (older Macs
+  // share sound only from a tab).
   return navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: { ideal: 20, max: 30 }, ...({ displaySurface: "monitor" } as object) },
+    video: { frameRate: { ideal: 20, max: 30 }, ...({ displaySurface: prefer } as object) },
     audio: { ...({ suppressLocalAudioPlayback: false } as object), echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     ...({ selfBrowserSurface: "include", surfaceSwitching: "include", systemAudio: "include", windowAudio: "system", monitorTypeSurfaces: "include" } as object),
   });

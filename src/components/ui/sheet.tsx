@@ -60,13 +60,13 @@ export function Sheet({
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
-            <h2 className="text-[17px] font-semibold leading-tight tracking-[-0.01em] text-ink">{title}</h2>
-            {description && <p className="mt-0.5 text-xs text-ink-subtle">{description}</p>}
+            <h2 className="break-words text-[17px] font-semibold leading-tight tracking-[-0.01em] text-ink">{title}</h2>
+            {description && <p className="mt-0.5 break-words text-xs text-ink-subtle">{description}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="tap -mr-1.5 -mt-1 rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-canvas hover:text-ink"
+            className="tap -mr-1.5 -mt-1 shrink-0 rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-canvas hover:text-ink"
             aria-label="Close"
           >
             <IconX size={18} />

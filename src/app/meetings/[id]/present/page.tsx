@@ -208,7 +208,7 @@ function Deck() {
         <div className="deck-chrome absolute inset-x-0 top-0 flex items-center bg-[#1c1c1a] px-[4cqw] text-[1.05cqw] text-white/60" style={{ height: "9.6%", containerType: "inline-size" }}>
           <span className="inline-flex min-w-0 items-center gap-[0.8cqw]" style={{ maxWidth: `${titleMax}cqw` }}>
             <Mark className="h-[1.9cqw] w-[1.9cqw] text-white" />
-            <span className="truncate font-semibold text-white/90">{data.meeting.title}</span>
+            <span className="truncate font-semibold text-white/90" title={data.meeting.title}>{data.meeting.title}</span>
             {!data.meeting.title.includes(istDate(data.meeting.held_at)) && <span className="shrink-0">· {istDate(data.meeting.held_at)}</span>}
           </span>
         </div>

@@ -245,10 +245,10 @@ export function SeriesChip({ series, className }: { series?: { id: string; name:
   // the word is spelled out unless the series name already carries it.
   const saysMeeting = /meet/i.test(series.name);
   return (
-    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-ink-muted", className)} title={`Reports into the "${series.name}" meetings until done`}>
+    <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-ink-muted", className)} title={`Reports into the "${series.name}" meetings until done`}>
       <IconPresentation size={12} className="shrink-0" style={{ color: series.color }} />
-      {!saysMeeting && <span className="text-ink-subtle">Meeting ·</span>}
-      {series.name}
+      {!saysMeeting && <span className="shrink-0 text-ink-subtle">Meeting ·</span>}
+      <span className="min-w-0 truncate">{series.name}</span>
     </span>
   );
 }

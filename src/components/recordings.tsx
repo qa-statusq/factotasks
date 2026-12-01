@@ -86,12 +86,12 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
         {ready ? <IconPlay size={15} /> : r.status === "uploading" ? <Spinner className="h-4 w-4" /> : <IconX size={15} />}
       </button>
       <div className="min-w-0 flex-1">
-        <button type="button" onClick={onPlay} disabled={!ready} className="flex max-w-full items-center gap-1.5 truncate text-left text-[13.5px] font-medium text-ink hover:text-brand-700 disabled:text-ink-muted">
-          {isAudioRecording(r) ? <IconMic size={13} className="shrink-0 text-ink-subtle" /> : <IconVideo size={13} className="shrink-0 text-ink-subtle" />}
-          <span className="truncate">{recordingLabel(r)}</span>
+        <button type="button" onClick={onPlay} disabled={!ready} className="flex max-w-full items-start gap-1.5 text-left text-[13.5px] font-medium leading-snug text-ink hover:text-brand-700 disabled:text-ink-muted" title={recordingLabel(r)}>
+          {isAudioRecording(r) ? <IconMic size={13} className="mt-[3px] shrink-0 text-ink-subtle" /> : <IconVideo size={13} className="mt-[3px] shrink-0 text-ink-subtle" />}
+          <span className="line-clamp-2 min-w-0 break-words">{recordingLabel(r)}</span>
         </button>
         {showMeeting && r.meeting && (
-          <Link href={`/meetings/${r.meeting.id}`} className="block truncate text-[12px] text-ink-muted hover:text-ink">
+          <Link href={`/meetings/${r.meeting.id}`} className="line-clamp-2 break-words text-[12px] text-ink-muted hover:text-ink" title={r.meeting.title}>
             {r.meeting.title}
           </Link>
         )}
@@ -110,8 +110,8 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
           {r.recorder && (
             <>
               <span>·</span>
-              <span className="inline-flex items-center gap-1">
-                <Avatar user={r.recorder} size="xs" /> {r.recorder.name}
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1" title={r.recorder.name}>
+                <Avatar user={r.recorder} size="xs" className="shrink-0" /> <span className="min-w-0 truncate">{r.recorder.name}</span>
               </span>
             </>
           )}

@@ -90,7 +90,7 @@ export default function TeamPage() {
                       <Avatar user={m} size="lg" />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-[14px] font-semibold text-ink">{m.name}</span>
+                          <span className="min-w-0 break-words text-[14px] font-semibold text-ink">{m.name}</span>
                           {m.role === "admin" && <Badge tone="brand">Admin</Badge>}
                           {isAdmin && m.role !== "admin" && m.meetings_only && <Badge tone="neutral">Meetings only</Badge>}
                           {!m.is_active && <Badge tone="neutral">Deactivated</Badge>}
@@ -121,8 +121,8 @@ export default function TeamPage() {
                         {m.apps.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {m.apps.map((a) => (
-                              <Link key={a.id} href={`/apps/${a.id}`} className="inline-flex items-center gap-1 rounded-md bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink-muted ring-1 ring-inset ring-line hover:text-ink">
-                                <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-4 w-4 rounded-[4px] text-[7px]" /> {a.name}
+                              <Link key={a.id} href={`/apps/${a.id}`} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink-muted ring-1 ring-inset ring-line hover:text-ink" title={a.name}>
+                                <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-4 w-4 rounded-[4px] text-[7px]" /> <span className="min-w-0 truncate">{a.name}</span>
                               </Link>
                             ))}
                           </div>
@@ -135,7 +135,7 @@ export default function TeamPage() {
                         </Link>
                       )}
                       {isAdmin && (
-                        <button type="button" onClick={() => setEditing(m)} className="tap rounded-md p-1.5 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label={`Manage ${m.name}`}>
+                        <button type="button" onClick={() => setEditing(m)} className="tap shrink-0 rounded-md p-1.5 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label={`Manage ${m.name}`}>
                           <IconMore size={18} />
                         </button>
                       )}

@@ -179,8 +179,8 @@ export function TaskList({
           <section key={g.key} className="overflow-hidden rounded-xl border border-line bg-surface">
             <header className="flex items-center gap-2 border-b border-line/80 bg-canvas/60 px-3 py-2 sm:px-4">
               {g.key === "general" ? <GeneralTile className="h-6 w-6 rounded-md text-[10px]" /> : <AppTile name={g.name} color={g.color} iconUrl={g.iconUrl} className="h-6 w-6 rounded-md text-[10px]" />}
-              <span className="text-[13px] font-semibold text-ink">{g.name}</span>
-              <span className="text-xs text-ink-subtle">{g.tasks.length}</span>
+              <span className="min-w-0 truncate text-[13px] font-semibold text-ink" title={g.name}>{g.name}</span>
+              <span className="shrink-0 text-xs text-ink-subtle">{g.tasks.length}</span>
             </header>
             <ul className="divide-y divide-line/70">
               {g.tasks.map((t) => (
@@ -213,8 +213,8 @@ export function RequestSummary({ task, className }: { task: TaskCard; className?
     <div className={cn("flex flex-col gap-1 text-[12px] text-ink-muted", className)}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {task.requested_by && (
-          <span className="inline-flex items-center gap-1.5 font-medium text-ink">
-            <Avatar user={task.requested_by} size="xs" /> {task.requested_by.name}
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 font-medium text-ink" title={task.requested_by.name}>
+            <Avatar user={task.requested_by} size="xs" /> <span className="min-w-0 truncate">{task.requested_by.name}</span>
           </span>
         )}
         <span>asked to move</span>

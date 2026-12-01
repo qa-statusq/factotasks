@@ -16,6 +16,7 @@ import { useTaskComposer } from "@/components/task-composer";
 import { useCachedFetch, mutate } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { copyText } from "@/lib/compat";
+import { openMail, devicePlatform } from "@/lib/compose-mail";
 import { taskRef } from "@/lib/domain";
 import { isNoApps } from "@/lib/meeting-agenda";
 import { cn } from "@/lib/cn";
@@ -295,7 +296,7 @@ function GivenTasksCard({
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
           <IconCheck size={13} />
         </span>
-        <span className="min-w-0 flex-1 basis-[12rem] text-ink-muted">
+        <span className="min-w-0 flex-1 basis-[12rem] break-words text-ink-muted">
           <b className="font-semibold text-ink">
             {data.tasks.length} task{data.tasks.length === 1 ? "" : "s"}
           </b>{" "}
@@ -527,16 +528,17 @@ function GivenTasksCard({
                   className="flex items-center gap-2 text-[12.5px]"
                 >
                   <Avatar user={p} size="xs" />
-                  <span className="min-w-0 flex-1 truncate text-ink">
+                  <span className="min-w-0 flex-1 truncate text-ink" title={p.name}>
                     {p.name}
                   </span>
                   {p.count ? (
-                    <span className="tabular-nums text-ink-muted">
+                    <span className="shrink-0 tabular-nums text-ink-muted">
                       {p.count}
                     </span>
                   ) : (
                     <Badge
                       tone="warning"
+                      className="shrink-0"
                       title="No task from this meeting is theirs yet"
                     >
                       none yet
@@ -595,13 +597,13 @@ function TaskRows({
               >
                 {t.title}
               </Link>
-              <span className="block truncate text-[11.5px] text-ink-subtle sm:hidden">
+              <span className="block truncate text-[11.5px] text-ink-subtle sm:hidden" title={t.assignees.map((a) => a.name).join(", ") || t.created_by?.name || undefined}>
                 {t.assignees.map((a) => a.name).join(", ") ||
                   t.created_by?.name ||
                   ""}
               </span>
             </span>
-            <span className="hidden max-w-[10rem] truncate text-[12px] text-ink-subtle sm:inline">
+            <span className="hidden min-w-0 max-w-[10rem] truncate text-[12px] text-ink-subtle sm:inline" title={t.assignees.map((a) => a.name).join(", ") || t.created_by?.name || undefined}>
               {t.assignees.map((a) => a.name).join(", ") ||
                 t.created_by?.name ||
                 ""}
@@ -871,9 +873,21 @@ function MomCard({
       (n, g) => n + g.sections.reduce((m, s) => m + s.lines.length, 0),
       0,
     ) ?? 0;
-  const gmail = draft
-    ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(draft.recipients.map((r) => r.email).join(","))}&su=${encodeURIComponent(draft.subject)}`
-    : "#";
+  // The mail with people, subject and text filled in: the Gmail app on a phone, Gmail on the web on a
+  // computer. The formatted copy (bold headings) also goes on the clipboard to paste over the plain text.
+  const sendByMail = () => {
+    if (!draft || !rendered) return;
+    const { bodyIncluded, target } = openMail({ to: draft.recipients.map((r) => r.email), subject: draft.subject, body: rendered.text });
+    void copyRich(rendered.html, rendered.text);
+    toast(
+      bodyIncluded
+        ? target === "gmail-web"
+          ? "Gmail opened with the mail filled in. For bold headings, select the body and paste — the formatted copy is on your clipboard."
+          : "Opening the mail app with the mail filled in…"
+        : "The mail is too long to fill in — paste it into the body (it's copied).",
+    );
+  };
+  const onPhone = typeof navigator !== "undefined" && devicePlatform() !== "desktop";
 
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-surface">
@@ -941,16 +955,14 @@ function MomCard({
                 Copy mail
               </Button>
               {isAdmin && (
-                <a
-                  className={buttonClass("secondary", "sm")}
-                  href={gmail}
-                  target="_blank"
-                  rel="noopener"
-                  onClick={() => void copyRich(rendered.html, rendered.text)}
-                  title="A new Gmail message with the people and subject filled in — the mail is copied, paste it into the body"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={sendByMail}
+                  title={onPhone ? "A new mail in the Gmail app with the people, subject and text filled in" : "A new Gmail message with the people, subject and text filled in"}
                 >
-                  <IconSend size={13} /> Open in Gmail
-                </a>
+                  <IconSend size={13} /> {onPhone ? "Open in Gmail app" : "Open in Gmail"}
+                </Button>
               )}
             </>
           )}

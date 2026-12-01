@@ -16,34 +16,92 @@ const HEARD = 0.02;
 /** The computer's sound counts as flowing above this (the test tone is far louder). */
 const SYS_HEARD = 0.01;
 
-/** What to tell people whose screen share came without the computer's sound. */
-function systemAudioHelp(p: AudioPlatform): { lines: string[]; canShare: boolean } {
-  switch (p) {
-    case "windows-chromium":
-      return { canShare: true, lines: ["Click “Share again”, pick Entire screen, and switch on “Also share system audio” at the bottom of the window before you press Share."] };
-    case "mac-chromium":
-      return {
-        canShare: true,
-        lines: [
-          "Click “Share again” and pick Entire screen — “Also share system audio” shows at the bottom on macOS 14.2 or later with Chrome up to date. Switch it on.",
-          "No such switch? Update macOS and Chrome, or share the Chrome TAB the call runs in (tab sound works on every Mac). Otherwise only the microphone hears the room.",
-        ],
-      };
-    case "safari":
-      return { canShare: false, lines: ["Safari can't share the computer's sound. Open the panel in Chrome to record what the call plays; here only the microphone is recorded."] };
-    case "firefox":
-      return { canShare: false, lines: ["Firefox can't share the computer's sound. Open the panel in Chrome or Edge to record what the call plays; here only the microphone is recorded."] };
-    default:
-      return { canShare: true, lines: ["Click “Share again” and switch on the option to share audio in the browser's share window."] };
+/** The browser's switch, drawn small inside the steps so people know what to look for. */
+function Toggle({ label }: { label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 align-middle text-[11.5px] text-ink">
+      <span className="relative inline-block h-3 w-5 rounded-full bg-blue-600" aria-hidden>
+        <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-white" />
+      </span>
+      {label}
+    </span>
+  );
+}
+
+type Prefer = "monitor" | "browser";
+interface SoundGuide {
+  canShare: boolean;
+  why: string;
+  steps: React.ReactNode[];
+  note?: string;
+  button: string;
+  prefer: Prefer;
+  alt?: { label: string; prefer: Prefer };
+}
+
+/**
+ * What to do when the share came WITHOUT the call's sound — decided from what actually happened, since a
+ * page can't read the macOS version (Chrome reports every Mac alike):
+ *  - entire screen on a Mac with no sound = an older macOS, where Chrome takes sound only from a TAB;
+ *  - a tab without sound = "Also share tab audio" was off; a window = windows can't carry sound;
+ *  - Windows / newer Macs: the entire screen with "Also share system audio";
+ *  - Safari / Firefox can't share it at all.
+ */
+function soundGuide(p: AudioPlatform, surface: string | null): SoundGuide {
+  const b = (t: string) => <b className="font-semibold text-ink">{t}</b>;
+  if (p === "safari" || p === "firefox") {
+    return { canShare: false, why: `${p === "safari" ? "Safari" : "Firefox"} can't share the call's sound. Open the panel in Chrome to record it — here only your microphone is recorded.`, steps: [], button: "", prefer: "monitor" };
   }
+  if (p === "mac-chromium" && surface === "monitor") {
+    return {
+      canShare: true,
+      why: "On this Mac, Chrome can take sound only from a Chrome tab — not from the whole screen or the Zoom app.",
+      steps: [
+        <>Have the call open {b("in Chrome")} (Google Meet, or Zoom&apos;s “Join from browser”)</>,
+        <>Click {b("Share the call's tab")} below</>,
+        <>Choose {b("Chrome Tab")} and pick the call&apos;s tab</>,
+        <>Keep <Toggle label="Also share tab audio" /> on</>,
+      ],
+      note: "The recording then shows that tab only (the call), not your whole screen.",
+      button: "Share the call's tab",
+      prefer: "browser",
+      alt: { label: "Newer Mac (macOS 14.2+)? Share the entire screen again with “Also share system audio” on.", prefer: "monitor" },
+    };
+  }
+  if (surface === "browser") {
+    return {
+      canShare: true,
+      why: "This tab was shared without its sound.",
+      steps: [<>Click {b("Share again with sound")} below</>, <>Under {b("Chrome Tab")}, pick the call&apos;s tab</>, <>Turn on <Toggle label="Also share tab audio" /></>],
+      button: "Share again with sound",
+      prefer: "browser",
+    };
+  }
+  if (surface === "window") {
+    return {
+      canShare: true,
+      why: "A single window can't share its sound.",
+      steps: [<>Click {b("Share again with sound")} below</>, <>Choose the {b("Entire screen")} tab</>, <>Turn on <Toggle label="Also share system audio" /></>],
+      button: "Share again with sound",
+      prefer: "monitor",
+    };
+  }
+  return {
+    canShare: true,
+    why: "Voices from Meet / Zoom won't be recorded. Fix it in 3 steps:",
+    steps: [<>Click {b("Share again with sound")} below</>, <>Choose the {b("Entire screen")} tab</>, <>Turn on <Toggle label="Also share system audio" /></>],
+    button: "Share again with sound",
+    prefer: "monitor",
+    ...(p === "mac-chromium" ? { alt: { label: "No such switch on your Mac? Share the call's Chrome tab instead.", prefer: "browser" as Prefer } } : {}),
+  };
 }
 
 type RowState = "ok" | "wait" | "bad";
 
 /** A level bar whose width is written straight to the DOM — samples never re-render React. */
-function Meter({ barRef, label }: { barRef: React.RefObject<HTMLSpanElement | null>; label: string }) {
+function Meter({ barRef, label, dark }: { barRef: React.RefObject<HTMLSpanElement | null>; label: string; dark?: boolean }) {
   return (
-    <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-line/70" aria-hidden title={label}>
+    <span className={cn("relative block h-1.5 w-full overflow-hidden rounded-full", dark ? "bg-zinc-700" : "bg-line/70")} aria-hidden title={label}>
       <span ref={barRef} className="absolute inset-y-0 left-0 w-0 rounded-full bg-emerald-500 transition-[width] duration-100 ease-out" />
     </span>
   );
@@ -82,6 +140,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
   const owned = useRef<{ display: MediaStream | null; mic: MediaStream | null; handed: boolean; closed: boolean }>({ display: null, mic: null, handed: false, closed: false });
   const ctxRef = useRef<AudioContext | null>(null);
   const micBar = useRef<HTMLSpanElement | null>(null);
+  const micBar2 = useRef<HTMLSpanElement | null>(null);
   const sysBar = useRef<HTMLSpanElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -132,11 +191,11 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
     return () => window.clearTimeout(t);
   }, [openMic]);
 
-  const share = useCallback(async () => {
+  const share = useCallback(async (prefer: Prefer = "monitor") => {
     setSharing(true);
     setShareError(null);
     try {
-      const s = await acquireScreen();
+      const s = await acquireScreen(prefer);
       if (owned.current.closed || owned.current.handed) return stopStream(s);
       stopStream(owned.current.display);
       owned.current.display = s;
@@ -196,7 +255,9 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
     const t = window.setInterval(() => {
       if (micA) {
         const l = levelOf(micA, buf);
-        if (micBar.current) micBar.current.style.width = `${Math.min(100, Math.round(Math.sqrt(l) * 260))}%`;
+        const w = `${Math.min(100, Math.round(Math.sqrt(l) * 260))}%`;
+        if (micBar.current) micBar.current.style.width = w;
+        if (micBar2.current) micBar2.current.style.width = w;
         if (!heardMic && l > HEARD) {
           heardMic = true;
           setMicHeard(true);
@@ -238,7 +299,6 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
 
   useModalChrome(onCancel, panelRef);
 
-  const help = systemAudioHelp(platform);
   const screenState: RowState = !screen ? "ok" : screenOk ? "ok" : display ? "wait" : shareError ? "bad" : "wait";
   const micState: RowState = micError ? "bad" : micHeard ? "ok" : "wait";
   const sysPresent = !!sysTrack && !sysEnded;
@@ -257,9 +317,11 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
   const checks: { key: string; label: string; s: RowState }[] = [
     ...(screen ? [{ key: "screen", label: "Screen", s: screenState }] : []),
     { key: "mic", label: "Microphone", s: waiveMic && !micHeard ? "ok" : micState },
-    ...(screen ? [{ key: "sys", label: "Computer sound", s: (waiveSys && !sysPresent ? "ok" : sysState) as RowState }] : []),
+    ...(screen ? [{ key: "sys", label: "Call's sound", s: (waiveSys && !sysPresent ? "ok" : sysState) as RowState }] : []),
   ];
   const doneCount = checks.filter((c) => c.s === "ok").length;
+  const what = !screen ? "Sound only" : !display ? "Nothing yet" : surface === "browser" ? "A browser tab" : surface === "window" ? "A window" : "Entire screen";
+  const guide = soundGuide(platform, surface);
   return createPortal(
     <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/50 backdrop-blur-[2px] sm:items-center sm:p-4">
       <div
@@ -268,123 +330,132 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
         role="dialog"
         aria-modal="true"
         aria-labelledby="rec-check-title"
-        className="flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up sm:max-w-[40rem] sm:rounded-2xl"
+        className={cn(
+          "flex max-h-[94svh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-pop ring-1 ring-ink/5 outline-none animate-slide-up sm:rounded-2xl",
+          screen ? "sm:max-w-[60rem] md:flex-row" : "sm:max-w-[30rem]"
+        )}
       >
-        {/* Header: what this is, for which meeting, and the three checks at a glance. */}
-        <div className="shrink-0 border-b border-line px-4 pb-3.5 pt-4 sm:px-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 id="rec-check-title" className="flex items-center gap-2 text-[17px] font-semibold leading-tight tracking-[-0.01em] text-ink">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-500" aria-hidden />
-                Ready to record?
-              </h2>
-              <p className="mt-1 truncate text-[12.5px] text-ink-subtle" title={title}>
-                {title}
-              </p>
-            </div>
-            <button type="button" onClick={onCancel} className="tap -mr-1.5 -mt-1 rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-canvas hover:text-ink" aria-label="Close">
+        {/* LEFT: exactly what will be recorded (dark in both themes, like a video player). */}
+        <section aria-label="What will be recorded" className={cn("flex shrink-0 flex-col gap-3 bg-[#0f0f11] p-4 sm:p-5", screen && "md:min-w-0 md:flex-1")}>
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-zinc-200">
+            <span className={cn("h-2 w-2 shrink-0 rounded-full", (screen ? !!display : !!mic) ? "bg-emerald-400" : "bg-zinc-500")} aria-hidden />
+            What will be recorded
+            <span className="ml-auto rounded-full bg-zinc-800 px-2 py-0.5 text-[11.5px] font-medium text-zinc-300">{what}</span>
+            <button type="button" onClick={onCancel} className="tap -my-2 -mr-2 rounded-lg p-1.5 text-zinc-400 hover:text-zinc-100 md:hidden" aria-label="Close">
               <IconX size={18} />
             </button>
           </div>
-          <ol className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Checks">
-            {checks.map((c) => (
-              <li
-                key={c.key}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ring-1 ring-inset",
-                  c.s === "ok" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : c.s === "bad" ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-canvas text-ink-muted ring-line"
-                )}
-              >
-                {c.s === "ok" ? <IconCheck size={12} /> : c.s === "bad" ? <IconAlert size={12} /> : <span className="h-2.5 w-2.5 animate-spin rounded-full border-[1.5px] border-line border-t-ink-muted" aria-hidden />}
-                {c.label}
-              </li>
-            ))}
-            <li className="ml-auto text-[11.5px] tabular-nums text-ink-subtle">
-              {doneCount}/{checks.length} ready
-            </li>
-          </ol>
-        </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5">
-          {/* Screen: a big preview, or one clear way to choose what to share. */}
-          {screen && (
-            <section aria-label="Screen">
-              <div className={cn("relative overflow-hidden rounded-xl ring-1 ring-inset", display ? "bg-black ring-line" : "bg-canvas ring-line")}>
-                {display ? (
-                  <video ref={videoRef} muted playsInline autoPlay className="aspect-video max-h-[min(30vh,16rem)] w-full object-contain" aria-label="Preview of the shared screen" />
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-3 px-4 py-6 text-center sm:px-6 [@media(min-height:820px)]:py-10">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-ink-muted ring-1 ring-line">
-                      <IconMonitor size={20} />
+          {screen ? (
+            <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-gradient-to-b from-zinc-800 to-zinc-900 md:flex-1">
+              {display ? (
+                <>
+                  <video ref={videoRef} muted playsInline autoPlay className="aspect-video max-h-[28svh] w-full object-contain md:h-full md:max-h-none" aria-label="Preview of the shared screen" />
+                  {!screenOk && (
+                    <span className="absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-zinc-300">
+                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden /> Waiting for the picture…
                     </span>
-                    <p className="max-w-sm text-[12.5px] leading-relaxed text-ink-muted">
-                      Pick <b className="text-ink">Entire screen</b>
-                      {help.canShare ? (
-                        <>
-                          {" "}and turn on <b className="text-ink">Also share system audio</b> so the call&apos;s voices are recorded.
-                        </>
-                      ) : (
-                        "."
-                      )}
-                    </p>
-                    <Button size="sm" onClick={share} disabled={sharing}>
-                      <IconMonitor size={13} /> {sharing ? "Choosing…" : "Choose what to share"}
-                    </Button>
+                  )}
+                  {/* Voice + call-sound levels over the preview. */}
+                  <div className="absolute inset-x-2 bottom-2 flex gap-2">
+                    <LevelChip label="Your voice" barRef={micBar2} ok={micHeard} />
+                    <LevelChip label="Call's sound" barRef={sysBar} ok={sysHeard} missing={!sysPresent} />
                   </div>
-                )}
-                {display && (
-                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-2 pt-6">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white">
-                      {screenOk ? <IconCheck size={13} /> : <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />}
-                      {screenOk ? (surface && surface !== "monitor" ? `Sharing a ${surface === "browser" ? "tab" : "window"}` : "Your screen is visible") : "Waiting for the picture…"}
-                    </span>
-                    <button type="button" onClick={share} disabled={sharing} className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-1 text-[11.5px] font-medium text-white backdrop-blur hover:bg-white/25">
-                      <IconRefresh size={12} /> Change
-                    </button>
-                  </div>
-                )}
-              </div>
-              {surface && surface !== "monitor" && screenOk && <p className="mt-1.5 text-[11.5px] text-ink-subtle">Only that {surface === "browser" ? "tab" : "window"} will be in the recording.</p>}
-              {shareError && <p className="mt-1.5 text-[12px] text-rose-600">{shareError}</p>}
-            </section>
+                </>
+              ) : (
+                <div className="flex aspect-video max-h-[30svh] w-full flex-col items-center justify-center gap-3 px-6 text-center md:h-full md:max-h-none">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-300">
+                    <IconMonitor size={20} />
+                  </span>
+                  <p className="max-w-sm text-[12.5px] leading-relaxed text-zinc-300">
+                    {guide.canShare ? (
+                      <>
+                        In Chrome&apos;s window pick <b className="text-white">Entire screen</b> and turn on <b className="text-white">Also share system audio</b>, so the call&apos;s voices are recorded too.
+                      </>
+                    ) : (
+                      "Pick what to share. This browser can't record the call's sound — only your microphone."
+                    )}
+                  </p>
+                  <Button size="sm" onClick={() => void share()} disabled={sharing}>
+                    <IconMonitor size={13} /> {sharing ? "Choosing…" : "Choose what to share"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-5 py-6">
+              <span className={cn("flex h-12 w-12 items-center justify-center rounded-full", micHeard ? "bg-emerald-500 text-white" : "bg-zinc-800 text-zinc-300")}>
+                <IconMic size={22} />
+              </span>
+              <span className="block w-full max-w-xs">
+                <Meter barRef={micBar} label="Microphone level" dark />
+              </span>
+              <p className="text-center text-[12px] text-zinc-400">{micHeard ? "We can hear you." : "Say something — the bar should move."}</p>
+            </div>
           )}
 
-          <div className={cn("grid gap-3", screen && "sm:grid-cols-2")}>
+          {screen && display && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <button type="button" onClick={() => void share()} disabled={sharing} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-[12.5px] font-medium text-zinc-200 hover:bg-zinc-800">
+                <IconRefresh size={12} /> Change what&apos;s shared
+              </button>
+              <span className="text-[12px] text-zinc-400">{surface && surface !== "monitor" ? `Only that ${surface === "browser" ? "tab" : "window"} is recorded.` : "Only what you see here is recorded."}</span>
+            </div>
+          )}
+          {shareError && <p className="text-[12px] text-rose-300">{shareError}</p>}
+        </section>
+
+        {/* RIGHT: the checks; the one that needs fixing explains how, step by step. */}
+        <section className={cn("flex min-h-0 flex-1 flex-col", screen && "md:w-[23rem] md:flex-none")}>
+          <header className="flex shrink-0 items-start gap-3 px-4 pb-3 pt-4 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <h2 id="rec-check-title" className="flex items-center gap-2 text-[17px] font-semibold leading-tight text-ink">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500" aria-hidden />
+                Ready to record?
+              </h2>
+              <p className="mt-0.5 line-clamp-2 break-words text-[12.5px] text-ink-subtle" title={title}>
+                {title}
+              </p>
+            </div>
+            <button type="button" onClick={onCancel} className="tap -mr-1.5 -mt-1 hidden rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-canvas hover:text-ink md:inline-flex" aria-label="Close">
+              <IconX size={18} />
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-5">
+            {/* Screen */}
+            {screen && (
+              <CheckCard icon={<IconMonitor size={16} />} label="Screen" state={screenState} status={screenOk ? "Shared" : display ? "Starting…" : "Not shared yet"} />
+            )}
+
             {/* Microphone */}
-            <section className={cn("rounded-xl border p-3.5", micError ? "border-rose-200 bg-rose-50/40" : "border-line")} aria-label="Microphone">
-              <div className="flex items-center gap-2">
-                <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", micHeard ? "bg-emerald-50 text-emerald-700" : micError ? "bg-rose-50 text-rose-600" : "bg-canvas text-ink-muted")}>
-                  <IconMic size={14} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold leading-tight text-ink">Microphone</p>
-                  <p className={cn("text-[11.5px] leading-tight", micHeard ? "text-emerald-700" : micError ? "text-rose-600" : "text-ink-subtle")}>{micError ? "Not available" : micHeard ? "Working" : "Say something…"}</p>
-                </div>
-              </div>
+            <CheckCard icon={<IconMic size={16} />} label="Microphone" state={waiveMic && !micHeard ? "ok" : micState} status={micError ? "Not available" : micHeard ? "Working" : waiveMic ? "Skipped" : "Say something…"}>
               {micError ? (
-                <div className="mt-2.5 space-y-2">
+                <div className="space-y-2">
                   <p className="text-[12px] leading-relaxed text-rose-700">{micError}</p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setMicError(null);
-                      setMicHeard(false);
-                      void openMic(deviceId);
-                    }}
-                    className="h-7 px-2.5 text-[12px]"
-                  >
-                    <IconRefresh size={12} /> Try again
-                  </Button>
-                  {screen && (
-                    <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
-                      <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without a microphone
-                    </label>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setMicError(null);
+                        setMicHeard(false);
+                        void openMic(deviceId);
+                      }}
+                      className="h-7 px-2.5 text-[12px]"
+                    >
+                      <IconRefresh size={12} /> Try again
+                    </Button>
+                    {screen && (
+                      <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
+                        <input type="checkbox" checked={waiveMic} onChange={(e) => setWaiveMic(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without a microphone
+                      </label>
+                    )}
+                  </div>
                 </div>
               ) : (
-                <div className="mt-2.5 space-y-2">
-                  <Meter barRef={micBar} label="Microphone level" />
+                <div className="space-y-2">
+                  {screen && <Meter barRef={micBar} label="Microphone level" />}
                   {devices.length > 1 ? (
                     <select
                       value={deviceId}
@@ -393,7 +464,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                         setMicHeard(false);
                         void openMic(e.target.value);
                       }}
-                      className="h-9 w-full truncate rounded-lg border border-line bg-surface px-2 text-[16px] text-ink sm:h-8 sm:text-[12px]"
+                      className="h-9 w-full truncate rounded-lg border border-line bg-surface px-2 text-[16px] text-ink sm:h-8 sm:text-[12.5px]"
                       aria-label="Microphone"
                     >
                       {devices.map((d, i) => (
@@ -412,68 +483,127 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
                   )}
                 </div>
               )}
-            </section>
+            </CheckCard>
 
-            {/* Computer sound */}
+            {/* Call's sound */}
             {screen && (
-              <section className={cn("rounded-xl border p-3.5", sysState === "bad" && !waiveSys ? "border-rose-200 bg-rose-50/40" : "border-line")} aria-label="Computer sound">
-                <div className="flex items-center gap-2">
-                  <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", sysPresent ? "bg-emerald-50 text-emerald-700" : display ? "bg-rose-50 text-rose-600" : "bg-canvas text-ink-muted")}>
-                    <IconPlay size={13} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold leading-tight text-ink">Computer sound</p>
-                    <p className={cn("text-[11.5px] leading-tight", sysPresent ? "text-emerald-700" : display ? "text-rose-600" : "text-ink-subtle")}>{sysPresent ? (sysHeard ? "Recorded" : "Shared") : display ? "Not shared" : "After you share the screen"}</p>
-                  </div>
-                </div>
+              <CheckCard
+                icon={<SpeakerIcon />}
+                label="Call's sound"
+                state={waiveSys && !sysPresent ? "ok" : sysState}
+                status={sysPresent ? (sysHeard ? "Heard" : "Shared") : waiveSys ? "Skipped" : display ? "Not shared" : "Comes with the share"}
+              >
                 {sysPresent ? (
-                  <div className="mt-2.5 space-y-2">
-                    <Meter barRef={sysBar} label="Computer sound level" />
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" variant="secondary" onClick={testTone} className="h-7 px-2.5 text-[12px]">
-                        <IconPlay size={11} /> Test sound
-                      </Button>
-                      <span className="text-[11.5px] text-ink-subtle">{sysHeard ? "Heard ✓" : "the bar should jump"}</span>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="secondary" onClick={testTone} className="h-7 px-2.5 text-[12px]">
+                      <IconPlay size={11} /> Test sound
+                    </Button>
+                    <span className="text-[11.5px] text-ink-subtle">{sysHeard ? "Heard ✓" : "Play a sound — the “Call's sound” bar should jump."}</span>
                   </div>
+                ) : waiveSys ? (
+                  <p className="text-[12px] text-ink-muted">
+                    Only your microphone will be recorded.{" "}
+                    <button type="button" onClick={() => setWaiveSys(false)} className="font-medium text-ink underline-offset-2 hover:underline">
+                      Undo
+                    </button>
+                  </p>
                 ) : display ? (
-                  <div className="mt-2.5 space-y-2">
-                    <p className="text-[12px] font-medium leading-relaxed text-rose-700">Voices from the call (Meet, Zoom, Teams…) would be missing.</p>
-                    {help.lines.map((l) => (
-                      <p key={l} className="text-[11.5px] leading-relaxed text-ink-muted">
-                        {l}
-                      </p>
-                    ))}
-                    {help.canShare && (
-                      <Button size="sm" onClick={share} disabled={sharing} className="h-7 px-2.5 text-[12px]">
-                        <IconRefresh size={12} /> Share again with sound
-                      </Button>
+                  <div className="space-y-2.5">
+                    <p className="text-[12.5px] leading-relaxed text-orange-900">{guide.why}</p>
+                    {guide.steps.length > 0 && (
+                      <ol className="space-y-1.5">
+                        {guide.steps.map((s, i) => (
+                          <li key={i} className="flex items-start gap-2 text-[12.5px] leading-snug text-ink-muted">
+                            <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-orange-200 bg-surface text-[11px] font-bold text-orange-700">{i + 1}</span>
+                            <span className="min-w-0">{s}</span>
+                          </li>
+                        ))}
+                      </ol>
                     )}
-                    <label className="flex items-center gap-1.5 text-[11.5px] text-ink-muted">
-                      <input type="checkbox" checked={waiveSys} onChange={(e) => setWaiveSys(e.target.checked)} className="h-4 w-4 shrink-0 accent-ink" /> Record without it (microphone only)
-                    </label>
+                    {guide.note && <p className="text-[11.5px] text-orange-800/80">{guide.note}</p>}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      {guide.canShare && (
+                        <Button size="sm" onClick={() => void share(guide.prefer)} disabled={sharing} className="h-8 px-3 text-[12.5px]">
+                          {sharing ? "Choosing…" : guide.button}
+                        </Button>
+                      )}
+                      <button type="button" onClick={() => setWaiveSys(true)} className="text-[12px] font-medium text-ink-muted underline-offset-2 hover:text-ink hover:underline">
+                        Record without it
+                      </button>
+                    </div>
+                    {guide.alt && (
+                      <button type="button" onClick={() => void share(guide.alt!.prefer)} disabled={sharing} className="text-left text-[11.5px] text-ink-subtle underline-offset-2 hover:text-ink hover:underline">
+                        {guide.alt.label}
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-subtle">The sound of the call is checked as soon as the screen is shared.</p>
-                )}
-              </section>
+                ) : null}
+              </CheckCard>
             )}
           </div>
-        </div>
 
-        <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-canvas/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
-          <p className={cn("min-w-0 text-[12px]", ready ? "font-medium text-emerald-700" : "text-ink-subtle")}>{ready ? "Everything is ready." : screen && !display ? "Choose what to share to continue." : "Waiting for every check…"}</p>
-          <div className="flex shrink-0 gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
-            <Button variant="secondary" size="sm" onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button variant="record" size="sm" onClick={startNow} disabled={!ready}>
+          <footer className="flex shrink-0 flex-col gap-1.5 border-t border-line bg-canvas/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+            <Button variant="record" onClick={startNow} disabled={!ready} className="h-11 w-full justify-center text-[14px]">
               <span className="h-2 w-2 rounded-full bg-white" aria-hidden /> Start recording
             </Button>
-          </div>
-        </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className={cn("text-[12px]", ready ? "font-medium text-emerald-700" : "text-ink-subtle")}>{ready ? "Everything is ready." : `${doneCount} of ${checks.length} ready`}</span>
+              <button type="button" onClick={onCancel} className="h-8 rounded-lg px-2 text-[13px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+                Cancel
+              </button>
+            </div>
+          </footer>
+        </section>
       </div>
     </div>,
     document.body
+  );
+}
+
+/** One check: icon, name and state on one line; anything to do sits under it. */
+function CheckCard({ icon, label, state, status, children }: { icon: React.ReactNode; label: string; state: RowState; status: string; children?: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "rounded-xl border p-3",
+        state === "ok" ? "border-emerald-200 bg-emerald-50/60" : state === "bad" ? "border-orange-200 bg-orange-50/70" : "border-line bg-canvas/40"
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        <span className={cn("shrink-0", state === "ok" ? "text-emerald-700" : state === "bad" ? "text-orange-700" : "text-ink-subtle")}>{icon}</span>
+        <span className="min-w-0 flex-1 text-[13.5px] font-semibold text-ink">{label}</span>
+        <span className={cn("inline-flex shrink-0 items-center gap-1 text-[12px] font-semibold", state === "ok" ? "text-emerald-700" : state === "bad" ? "text-orange-700" : "text-ink-subtle")}>
+          {state === "ok" ? <IconCheck size={12} /> : state === "bad" ? <IconAlert size={12} /> : <span className="h-2.5 w-2.5 animate-spin rounded-full border-[1.5px] border-line border-t-ink-muted" aria-hidden />}
+          {status}
+        </span>
+      </div>
+      {children && <div className="mt-2.5">{children}</div>}
+    </div>
+  );
+}
+
+/** A level shown over the preview (dark): label + live bar, or "not shared". */
+function LevelChip({ label, barRef, ok, missing }: { label: string; barRef: React.RefObject<HTMLSpanElement | null>; ok: boolean; missing?: boolean }) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-black/70 px-2.5 py-1.5 backdrop-blur">
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", missing ? "bg-orange-400" : ok ? "bg-emerald-400" : "bg-zinc-500")} aria-hidden />
+      <span className="shrink-0 text-[11.5px] text-zinc-200">{label}</span>
+      {missing ? (
+        <span className="ml-auto truncate text-[11px] text-orange-300">not shared</span>
+      ) : (
+        <span className="relative block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-700" aria-hidden>
+          <span ref={barRef} className="absolute inset-y-0 left-0 w-0 rounded-full bg-emerald-400 transition-[width] duration-100 ease-out" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function SpeakerIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 9v6h4l5 4V5L8 9H4z" />
+      <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+    </svg>
   );
 }

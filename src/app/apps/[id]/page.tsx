@@ -83,7 +83,7 @@ function AppScreen() {
           <AppTile name={app.name} color={app.color} iconUrl={app.icon_url} className="h-14 w-14 text-xl" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{app.name}</h1>
+              <h1 className="min-w-0 break-words text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink sm:text-[24px]">{app.name}</h1>
               {app.status === "archived" && <Badge tone="neutral">Archived</Badge>}
             </div>
             {app.description && <p className="mt-1 max-w-2xl text-sm text-ink-muted">{app.description}</p>}
@@ -304,7 +304,7 @@ function MembersTab({ app }: { app: AppOverview }) {
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>People on {app.name}</CardTitle>
+        <CardTitle className="min-w-0 break-words">People on {app.name}</CardTitle>
         {isAdmin && (
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <div className="min-w-[220px] flex-1">
@@ -336,12 +336,12 @@ function MembersTab({ app }: { app: AppOverview }) {
               <li key={r.user_id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
                 <Avatar user={u} size="md" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-ink">{u.name}</div>
+                  <div className="truncate text-sm font-medium text-ink" title={u.name}>{u.name}</div>
                   <div className="truncate text-xs text-ink-subtle">{DEPARTMENT_META[u.department]?.label ?? u.department}</div>
                 </div>
-                <Badge tone="neutral" title="From their department under People">{APP_ROLE_META[r.app_role].label}</Badge>
+                <Badge tone="neutral" className="shrink-0" title="From their department under People">{APP_ROLE_META[r.app_role].label}</Badge>
                 {isAdmin && (
-                  <button type="button" onClick={() => setDraft(rows.filter((x) => x.user_id !== r.user_id))} className="tap rounded-md p-1.5 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${u.name}`}>
+                  <button type="button" onClick={() => setDraft(rows.filter((x) => x.user_id !== r.user_id))} className="tap shrink-0 rounded-md p-1.5 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${u.name}`}>
                     <IconX size={16} />
                   </button>
                 )}
@@ -426,7 +426,7 @@ function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) 
             <AppTile name={app.name} color={app.color} iconUrl={app.icon_url} className="h-16 w-16 text-2xl" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[16px] font-semibold text-ink">{app.name}</span>
+                <span className="min-w-0 break-words text-[16px] font-semibold text-ink">{app.name}</span>
                 <Badge tone="neutral">{app.kind === "b2b" ? "Business app" : "Consumer app"}</Badge>
                 <Badge tone={archived ? "neutral" : "success"}>{archived ? "Archived" : app.status === "maintenance" ? "Maintenance" : "Active"}</Badge>
               </div>

@@ -218,7 +218,7 @@ function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismis
               <img src={u.thumb} alt="" className="h-8 w-8 shrink-0 rounded-md object-cover ring-1 ring-line" />
             ) : null}
             {u.phase === "done" ? <span className="text-emerald-600">✓</span> : u.phase === "error" ? <IconX size={12} /> : <Spinner className="h-3 w-3" />}
-            <span className="min-w-0 flex-1 truncate">{u.name}</span>
+            <span className="min-w-0 flex-1 truncate" title={u.name}>{u.name}</span>
             {u.phase === "error" ? (
               <button type="button" onClick={() => onDismiss(u.id)} className="tap -mr-1 shrink-0 rounded p-0.5 text-red-600/70 hover:text-red-700" aria-label={`Dismiss ${u.name}`} title="Dismiss">
                 <IconX size={13} />
@@ -373,7 +373,7 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
                 <img src={`${base}/${a.id}`} alt={a.file_name} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
               </button>
               <figcaption className="flex items-center justify-between gap-2 px-2 py-1.5 text-[11px] text-ink-muted">
-                <span className="truncate" title={`${a.file_name} · ${fmtBytes(a.size_bytes)}${a.width ? ` · ${a.width}×${a.height}` : ""}`}>
+                <span className="min-w-0 truncate" title={`${a.file_name} · ${fmtBytes(a.size_bytes)}${a.width ? ` · ${a.width}×${a.height}` : ""}`}>
                   {a.file_name}
                 </span>
                 {canRemove(a) && (
@@ -397,15 +397,15 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
                   {kind === "video" ? <IconVideo size={16} /> : kind === "audio" ? <IconMic size={16} /> : <IconFile size={16} />}
                 </button>
                 <div className="min-w-0 flex-1">
-                  <button type="button" onClick={() => setPreview(a)} className="block max-w-full truncate text-left text-sm font-medium text-ink hover:text-brand-700">
+                  <button type="button" onClick={() => setPreview(a)} title={a.file_name} className="line-clamp-2 block max-w-full break-words text-left text-sm font-medium text-ink hover:text-brand-700">
                     {a.file_name}
                   </button>
                   <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-ink-subtle">
                     <span>{fmtBytes(a.size_bytes)}</span>
                     <span>· {fileLabel(a)}</span>
                     {a.uploaded_by && (
-                      <span className="inline-flex items-center gap-1">
-                        · <Avatar user={a.uploaded_by} size="xs" /> {a.uploaded_by.name}
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1" title={a.uploaded_by.name}>
+                        · <Avatar user={a.uploaded_by} size="xs" /> <span className="min-w-0 truncate">{a.uploaded_by.name}</span>
                       </span>
                     )}
                     <span>
@@ -413,9 +413,9 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
                     </span>
                   </div>
                 </div>
-                <DownloadButton url={`${base}/${a.id}`} name={a.file_name} size={a.size_bytes} iconOnly plain className="tap h-8 min-w-8 px-1.5 text-ink-subtle hover:bg-canvas hover:text-ink" />
+                <DownloadButton url={`${base}/${a.id}`} name={a.file_name} size={a.size_bytes} iconOnly plain className="tap h-8 min-w-8 shrink-0 px-1.5 text-ink-subtle hover:bg-canvas hover:text-ink" />
                 {canRemove(a) && (
-                  <button type="button" onClick={() => remove(a)} className="tap rounded-md p-1.5 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${a.file_name}`}>
+                  <button type="button" onClick={() => remove(a)} className="tap shrink-0 rounded-md p-1.5 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${a.file_name}`}>
                     <IconTrash size={16} />
                   </button>
                 )}
@@ -590,7 +590,7 @@ export function MeetingFilesCard({ meetingId }: { meetingId: string }) {
                     <span className="truncate" title={item.files.map((f) => f.file_name).join(", ")}>
                       {item.files.length === 1 ? `${fileLabel(first)} · ${fmtBytes(first.size_bytes)}` : `${item.files.length} files`}
                     </span>
-                    {by && <span>· {by.name}</span>}
+                    {by && <span className="min-w-0 truncate" title={by.name}>· {by.name}</span>}
                     <span>
                       · <When iso={first.created_at} />
                     </span>

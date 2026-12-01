@@ -355,7 +355,7 @@ function Frame({
                 <GroupTile g={g} className="h-[5.4cqw] w-[5.4cqw] rounded-[1.1cqw] text-[2cqw] shadow-xs ring-1 ring-black/5" />
                 <div className="min-w-0 flex-1">
                   <h2 className="flex flex-wrap items-baseline gap-x-[0.8cqw] text-[2.7cqw] font-bold leading-[1.1] tracking-[-0.02em] text-ink">
-                    <span className="break-words">{g.name}</span>
+                    <span className="min-w-0 break-words">{g.name}</span>
                     {section && <span className="font-medium text-ink-subtle">{section}</span>}
                     {part && <span className="text-[1.2cqw] font-medium text-ink-subtle">{part}</span>}
                   </h2>
@@ -459,22 +459,22 @@ function Owners({ users, labels, compact }: { users: UserBrief[]; labels: Map<st
   if (!users.length) return <span className="text-ink-subtle">Unassigned</span>;
   if (compact) {
     return (
-      <span className="inline-flex shrink-0 items-center gap-[0.4cqw]" title={users.map((u) => u.name).join(", ")}>
-        <span className="inline-flex items-center -space-x-[0.4cqw]">
+      <span className="inline-flex max-w-full shrink-0 items-center gap-[0.4cqw]" title={users.map((u) => u.name).join(", ")}>
+        <span className="inline-flex shrink-0 items-center -space-x-[0.4cqw]">
           {users.slice(0, 3).map((u) => (
             <DeckAvatar key={u.id} u={u} className="ring-[0.15cqw] ring-surface" />
           ))}
         </span>
-        <span className="text-[1.05cqw] text-ink-muted">{users.length > 1 ? `${ownerText([users[0]], labels)} +${users.length - 1}` : ownerText(users, labels)}</span>
+        <span className="min-w-0 truncate text-[1.05cqw] text-ink-muted">{users.length > 1 ? `${ownerText([users[0]], labels)} +${users.length - 1}` : ownerText(users, labels)}</span>
       </span>
     );
   }
   return (
     <span className="flex flex-wrap gap-[0.4cqw]">
       {users.map((u) => (
-        <span key={u.id} className="inline-flex items-center gap-[0.4cqw] rounded-full bg-canvas py-[0.2cqw] pl-[0.2cqw] pr-[0.7cqw] text-[1.05cqw] font-medium text-ink ring-1 ring-inset ring-line" title={u.name}>
+        <span key={u.id} className="inline-flex min-w-0 max-w-full items-center gap-[0.4cqw] rounded-full bg-canvas py-[0.2cqw] pl-[0.2cqw] pr-[0.7cqw] text-[1.05cqw] font-medium text-ink ring-1 ring-inset ring-line" title={u.name}>
           <DeckAvatar u={u} />
-          {labels.get(u.id) ?? u.name.split(" ")[0]}
+          <span className="min-w-0 truncate">{labels.get(u.id) ?? u.name.split(" ")[0]}</span>
         </span>
       ))}
     </span>
@@ -527,9 +527,9 @@ function DeckTargets({ t, currentApp }: { t: TaskCard; currentApp?: string }) {
       <span className="mt-[0.5cqw] flex flex-wrap items-center gap-x-[1.2cqw] gap-y-[0.5cqw]">
         <GeneralMark />
         {general.map((app) => (
-          <span key={app.id} className="inline-flex items-center gap-[0.5cqw]" title={`${app.name}: general task`}>
+          <span key={app.id} className="inline-flex min-w-0 max-w-full items-center gap-[0.5cqw]" title={`${app.name}: general task`}>
             <AppTile name={app.name} color={app.color} iconUrl={app.icon_url} className="h-[2.1cqw] w-[2.1cqw] rounded-[0.5cqw] text-[0.85cqw]" />
-            <span className="text-[1.05cqw] font-medium text-ink-muted">{app.name}</span>
+            <span className="min-w-0 truncate text-[1.05cqw] font-medium text-ink-muted">{app.name}</span>
           </span>
         ))}
       </span>
@@ -538,7 +538,7 @@ function DeckTargets({ t, currentApp }: { t: TaskCard; currentApp?: string }) {
   const rows = targetMatrix(t).filter((x) => !currentApp || x.app.id === currentApp);
   if (!rows.length) return null;
   const marks = (items: TaskCard["targets"]) => (
-    <span className="inline-flex items-center gap-[0.35cqw]">
+    <span className="inline-flex shrink-0 items-center gap-[0.35cqw]">
       {items.map((x) => (
         <PlatformMark key={x.platform} x={x} />
       ))}
@@ -548,9 +548,9 @@ function DeckTargets({ t, currentApp }: { t: TaskCard; currentApp?: string }) {
   return (
     <span className="mt-[0.5cqw] flex flex-wrap items-center gap-x-[1.2cqw] gap-y-[0.5cqw]">
       {rows.map(({ app, items }) => (
-        <span key={app.id} className="inline-flex items-center gap-[0.5cqw]" title={`${app.name}: ${items.map((x) => `${PLATFORM_META[x.platform].label} ${x.released_at ? "released" : x.release ? `in v${x.release.version_name}` : "pending"}`).join(", ")}`}>
+        <span key={app.id} className="inline-flex min-w-0 max-w-full items-center gap-[0.5cqw]" title={`${app.name}: ${items.map((x) => `${PLATFORM_META[x.platform].label} ${x.released_at ? "released" : x.release ? `in v${x.release.version_name}` : "pending"}`).join(", ")}`}>
           <AppTile name={app.name} color={app.color} iconUrl={app.icon_url} className="h-[2.1cqw] w-[2.1cqw] rounded-[0.5cqw] text-[0.85cqw]" />
-          <span className="text-[1.05cqw] font-medium text-ink-muted">{app.name}</span>
+          <span className="min-w-0 truncate text-[1.05cqw] font-medium text-ink-muted">{app.name}</span>
           {marks(items)}
         </span>
       ))}
@@ -638,7 +638,7 @@ function TaskTable({
                 )}
                 <td className={cn(TD, "pr-[1.6cqw]")}>
                   <div className="flex flex-wrap items-center gap-x-[0.8cqw] gap-y-[0.35cqw]">
-                    <span className={cn("break-words font-semibold", done ? "text-ink-muted" : "text-ink")}>{t.title}</span>
+                    <span className={cn("min-w-0 break-words font-semibold", done ? "text-ink-muted" : "text-ink")}>{t.title}</span>
                     {currentApp && <DeckTargets t={t} currentApp={currentApp} />}
                     {typeof t.carry === "number" && t.carry > 0 && <CarryChip carry={t.carry} />}
                     {t.pinned && <span className="shrink-0 rounded-full bg-canvas px-[0.7cqw] py-[0.15cqw] text-[0.95cqw] font-semibold text-ink-muted ring-1 ring-inset ring-line">Pinned</span>}
@@ -709,7 +709,7 @@ function ReleaseCards({ releases, labels }: { releases: Release[]; labels: Map<s
                         <div className="min-w-0">
                           <p className="break-words text-[1.3cqw] font-semibold leading-snug text-ink">{t.title}</p>
                           {t.description?.trim() ? <p className="mt-[0.35cqw] whitespace-pre-wrap break-words text-[1.1cqw] leading-snug text-ink-muted">{t.description.trim()}</p> : <p className="mt-[0.3cqw] text-[1cqw] text-ink-subtle">No description.</p>}
-                          {t.assignees.length > 0 && <p className="mt-[0.35cqw] text-[1cqw] text-ink-subtle">{ownerText(t.assignees, labels)}</p>}
+                          {t.assignees.length > 0 && <p className="mt-[0.35cqw] break-words text-[1cqw] text-ink-subtle">{ownerText(t.assignees, labels)}</p>}
                         </div>
                         <span className={cn(BADGE_SM, "self-start", DECK_STATUS[t.status])}>{STATUS_META[t.status].label}</span>
                       </li>
@@ -764,7 +764,7 @@ function MinutesTable({ notes, labels }: { notes: MeetingNote[]; labels: Map<str
                     <span className="break-words font-medium text-ink">{x.task.title}</span>
                   </>
                 ) : x.about ? (
-                  <span className="font-medium text-ink">{x.about.name}</span>
+                  <span className="break-words font-medium text-ink">{x.about.name}</span>
                 ) : (
                   <span className="text-ink-subtle">General</span>
                 )}

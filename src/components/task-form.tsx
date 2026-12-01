@@ -142,7 +142,7 @@ function TargetPicker({ apps, value, onChange, general, onGeneral }: { apps: App
                     <button type="button" onClick={() => toggleApp(a)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title="Toggle every platform of this app">
                       <span className={cn("flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] ring-1 ring-inset", anyOn ? "bg-emerald-600 text-white ring-emerald-600" : "bg-surface ring-line")}>{anyOn && <IconCheck size={12} />}</span>
                       <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-6 w-6 rounded-md text-[9px]" />
-                      <span className="truncate text-[13px] font-medium text-ink">{a.name}</span>
+                      <span className="line-clamp-2 min-w-0 break-words text-[13px] font-medium leading-snug text-ink">{a.name}</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-1">
                       <button type="button" onClick={() => a.has_android && toggle(a.id, "android")} disabled={!a.has_android} className={chip(has(a.id, "android"), !a.has_android)} aria-pressed={has(a.id, "android")} title={a.has_android ? "Android" : "Not on Android"}>
@@ -214,7 +214,7 @@ function GeneralAppsPicker({ apps, value, onChange }: { apps: AppOverview[]; val
                 <button type="button" onClick={() => toggle(a.id)} aria-pressed={on} className={cn("flex w-full items-center gap-2.5 px-3 py-1.5 text-left", on && "bg-emerald-50/40")}>
                   <span className={cn("flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] ring-1 ring-inset", on ? "bg-emerald-600 text-white ring-emerald-600" : "bg-surface ring-line")}>{on && <IconCheck size={12} />}</span>
                   <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-6 w-6 rounded-md text-[9px]" />
-                  <span className="truncate text-[13px] font-medium text-ink">{a.name}</span>
+                  <span className="min-w-0 truncate text-[13px] font-medium text-ink" title={a.name}>{a.name}</span>
                 </button>
               </li>
             );

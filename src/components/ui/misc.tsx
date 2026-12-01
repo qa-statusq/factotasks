@@ -19,19 +19,19 @@ function IconTile({ children, className }: { children: React.ReactNode; classNam
 
 export function Breadcrumb({ items }: { items: { label: string; href?: string }[] }) {
   return (
-    <nav className="flex items-center gap-1.5 text-sm text-ink-subtle" aria-label="Breadcrumb">
+    <nav className="flex min-w-0 items-center gap-1.5 text-sm text-ink-subtle" aria-label="Breadcrumb">
       {items.map((it, i) => {
         const last = i === items.length - 1;
         return (
-          <span key={i} className="flex items-center gap-1.5">
+          <span key={i} className="flex min-w-0 items-center gap-1.5">
             {it.href && !last ? (
-              <Link href={it.href} className="transition-colors hover:text-ink">
+              <Link href={it.href} className="min-w-0 truncate transition-colors hover:text-ink" title={it.label}>
                 {it.label}
               </Link>
             ) : (
-              <span className={last ? "font-medium text-ink-muted" : undefined}>{it.label}</span>
+              <span className={cn("min-w-0 truncate", last && "font-medium text-ink-muted")} title={it.label}>{it.label}</span>
             )}
-            {!last && <span className="text-line">/</span>}
+            {!last && <span className="shrink-0 text-line">/</span>}
           </span>
         );
       })}

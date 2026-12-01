@@ -100,17 +100,17 @@ export function AddTaskSheet({ meetingId, cacheKey, pinned, onClose }: { meeting
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <PriorityBadge priority={t.priority} compact className="shrink-0" />
                         <span className="text-[12px] tabular-nums whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
-                        <span className="break-words text-[13.5px] font-medium text-ink">{t.title}</span>
+                        <span className="min-w-0 break-words text-[13.5px] font-medium text-ink">{t.title}</span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
                         {t.app ? (
-                          <>
-                            <AppTile name={t.app.name} color={t.app.color} iconUrl={t.app.icon_url} className="h-3.5 w-3.5 rounded-[3px] text-[7px]" /> {t.app.name}
-                          </>
+                          <span className="inline-flex min-w-0 items-center gap-1.5" title={t.app.name}>
+                            <AppTile name={t.app.name} color={t.app.color} iconUrl={t.app.icon_url} className="h-3.5 w-3.5 rounded-[3px] text-[7px]" /> <span className="min-w-0 truncate">{t.app.name}</span>
+                          </span>
                         ) : (
                           "General"
                         )}
-                        {t.assignees.length > 0 && <span>· {names(t.assignees)}</span>}
+                        {t.assignees.length > 0 && <span className="min-w-0 truncate" title={names(t.assignees)}>· {names(t.assignees)}</span>}
                       </div>
                     </div>
                     <StatusBadge status={t.status} className="shrink-0" />
@@ -173,7 +173,7 @@ export function AddToMeetingSheet({ taskId, taskNumber, already, onClose }: { ta
                   <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset", on ? "bg-emerald-600 text-white ring-emerald-600" : "bg-surface ring-line")}>{busy === m.id ? <Spinner /> : on ? <IconCheck size={12} /> : null}</span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium text-ink">
-                      {m.title}
+                      <span className="min-w-0 break-words">{m.title}</span>
                       {m.series && <SeriesBadge series={m.series} />}
                     </div>
                     <When iso={m.held_at} className="mt-0.5 block text-[11.5px] text-ink-subtle" />

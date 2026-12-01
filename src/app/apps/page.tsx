@@ -84,7 +84,7 @@ export default function AppsPage() {
             {(a) => (
               <>
                 <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-8 w-8 text-xs" />
-                <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{a.name}</span>
+                <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink" title={a.name}>{a.name}</span>
                 <span className="hidden items-center gap-1.5 text-[11.5px] text-ink-subtle sm:inline-flex">
                   {a.has_android && <PlatformGlyph platform="android" size={12} />}
                   {a.has_ios && <PlatformGlyph platform="ios" size={12} />}
@@ -107,7 +107,7 @@ export default function AppsPage() {
                 <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-10 w-10 text-base" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="break-words text-[14px] font-semibold text-ink group-hover:text-brand-700">{a.name}</span>
+                    <span className="min-w-0 break-words text-[14px] font-semibold text-ink group-hover:text-brand-700">{a.name}</span>
                     {a.status === "archived" && <Badge tone="neutral">Archived</Badge>}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-ink-muted">

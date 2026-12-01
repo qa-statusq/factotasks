@@ -113,14 +113,14 @@ export default function RecordingsPage() {
                 <section key={g.meeting?.id ?? g.items[0].meeting_id} className="overflow-hidden rounded-xl border border-line bg-surface">
                   <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/80 bg-canvas/50 px-4 py-2.5">
                     <IconPresentation size={15} className="shrink-0" style={g.meeting?.series ? { color: g.meeting.series.color } : undefined} />
-                    <h2 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{g.meeting?.title ?? "Meeting"}</h2>
-                    <span className="text-[12px] text-ink-subtle">
+                    <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold text-ink" title={g.meeting?.title}>{g.meeting?.title ?? "Meeting"}</h2>
+                    <span className="shrink-0 text-[12px] text-ink-subtle">
                       {g.meeting && !g.meeting.title.includes(istDate(g.meeting.held_at)) ? `${istDate(g.meeting.held_at)} · ` : ""}
                       {g.items.length} recording{g.items.length === 1 ? "" : "s"}
                     </span>
                     {g.items[0].recorder && (
-                      <span className="inline-flex items-center gap-1 text-[12px] text-ink-subtle">
-                        <Avatar user={g.items[0].recorder} size="xs" /> {g.items[0].recorder.name}
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-ink-subtle" title={g.items[0].recorder.name}>
+                        <Avatar user={g.items[0].recorder} size="xs" /> <span className="min-w-0 truncate">{g.items[0].recorder.name}</span>
                       </span>
                     )}
                   </header>

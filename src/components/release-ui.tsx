@@ -312,7 +312,7 @@ export function ReleaseRow({ r, showApp = true, onOpen }: { r: Release; showApp?
         {showApp && r.app ? <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} androidIconUrl={r.app.icon_android_url} iosIconUrl={r.app.icon_ios_url} platform={r.platform} className="h-9 w-9 text-sm" /> : <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-canvas ring-1 ring-inset ring-line"><PlatformGlyph platform={r.platform} size={18} /></span>}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {showApp && r.app && <span className="text-sm font-medium text-ink">{r.app.name}</span>}
+            {showApp && r.app && <span className="min-w-0 break-words text-sm font-medium text-ink">{r.app.name}</span>}
             {/* Version and build travel together when the name wraps. */}
             <span className="whitespace-nowrap">
               <span className="text-sm font-semibold tabular-nums text-ink">v{r.version_name}</span>
@@ -476,8 +476,8 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
               )}
             </span>
             {r.created_by && (
-              <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-ink-subtle">
-                <Avatar user={r.created_by} size="xs" /> {r.created_by.name}
+              <span className="ml-auto inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-ink-subtle" title={r.created_by.name}>
+                <Avatar user={r.created_by} size="xs" /> <span className="min-w-0 truncate">{r.created_by.name}</span>
               </span>
             )}
           </div>
@@ -709,11 +709,11 @@ export function UnreleasedWorkBanner({ className, compact = false }: { className
           {!compact && (
             <p className="mt-1 flex flex-wrap items-center gap-1.5">
               {visible.map((g) => (
-                <button key={`${g.appId}:${g.platform}`} type="button" onClick={() => setForm({ app: g.app, platform: g.platform, task_ids: g.tasks.map((t) => t.id) })} className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink ring-1 ring-inset ring-amber-200 hover:ring-ink" title={`New ${PLATFORM_META[g.platform].label} release for ${g.app.name} with ${g.tasks.map((t) => taskRef(t.number)).join(", ")}`}>
+                <button key={`${g.appId}:${g.platform}`} type="button" onClick={() => setForm({ app: g.app, platform: g.platform, task_ids: g.tasks.map((t) => t.id) })} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink ring-1 ring-inset ring-amber-200 hover:ring-ink" title={`New ${PLATFORM_META[g.platform].label} release for ${g.app.name} with ${g.tasks.map((t) => taskRef(t.number)).join(", ")}`}>
                   <AppTile name={g.app.name} color={g.app.color} iconUrl={g.app.icon_url} androidIconUrl={g.app.icon_android_url} iosIconUrl={g.app.icon_ios_url} platform={g.platform} className="h-4 w-4 rounded-[4px] text-[7px]" />
-                  {g.app.name}
+                  <span className="min-w-0 truncate">{g.app.name}</span>
                   <PlatformGlyph platform={g.platform} size={12} />
-                  <span className="text-ink-subtle">· {g.tasks.length}</span>
+                  <span className="shrink-0 text-ink-subtle">· {g.tasks.length}</span>
                 </button>
               ))}
             </p>
@@ -756,9 +756,9 @@ export function PendingReleaseBanner({ task, className }: { task: TaskCard; clas
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-1.5">
             {pending.map((t) => (
-              <button key={`${t.app.id}:${t.platform}`} type="button" onClick={() => start(t)} className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink ring-1 ring-inset ring-amber-200 hover:ring-ink" title={`Create a ${PLATFORM_META[t.platform].label} release for ${t.app.name}`}>
+              <button key={`${t.app.id}:${t.platform}`} type="button" onClick={() => start(t)} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink ring-1 ring-inset ring-amber-200 hover:ring-ink" title={`Create a ${PLATFORM_META[t.platform].label} release for ${t.app.name}`}>
                 <AppTile name={t.app.name} color={t.app.color} iconUrl={t.app.icon_url} androidIconUrl={t.app.icon_android_url} iosIconUrl={t.app.icon_ios_url} platform={t.platform} className="h-4 w-4 rounded-[4px] text-[7px]" />
-                {t.app.name}
+                <span className="min-w-0 truncate">{t.app.name}</span>
                 <PlatformGlyph platform={t.platform} size={12} />
               </button>
             ))}
@@ -775,7 +775,7 @@ export function PendingReleaseBanner({ task, className }: { task: TaskCard; clas
               <li key={`${t.app.id}:${t.platform}`}>
                 <button type="button" onClick={() => start(t)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-canvas/70">
                   <AppTile name={t.app.name} color={t.app.color} iconUrl={t.app.icon_url} className="h-8 w-8 text-xs" />
-                  <span className="min-w-0 flex-1 text-[13.5px] font-medium text-ink">{t.app.name}</span>
+                  <span className="min-w-0 flex-1 break-words text-[13.5px] font-medium text-ink">{t.app.name}</span>
                   <PlatformBadge platform={t.platform} />
                 </button>
               </li>

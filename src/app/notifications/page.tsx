@@ -143,11 +143,11 @@ export default function InboxPage() {
                     {(KIND_META[n.kind] ?? FALLBACK_META).icon}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className={cn("text-sm", n.read_at ? "text-ink-muted" : "font-medium text-ink")}>{n.message}</p>
+                    <p className={cn("break-words text-sm", n.read_at ? "text-ink-muted" : "font-medium text-ink")}>{n.message}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-subtle">
                       {n.actor && (
-                        <span className="inline-flex items-center gap-1">
-                          <Avatar user={n.actor} size="xs" /> {n.actor.name}
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1" title={n.actor.name}>
+                          <Avatar user={n.actor} size="xs" /> <span className="min-w-0 truncate">{n.actor.name}</span>
                         </span>
                       )}
                       <When iso={n.created_at} />

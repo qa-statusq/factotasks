@@ -31,9 +31,9 @@ const NEW = "__new__";
 export function SeriesBadge({ series, className }: { series: { name: string; color: string } | null | undefined; className?: string }) {
   if (!series) return null;
   return (
-    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface px-1.5 py-[1px] text-[11px] font-semibold text-ink ring-1 ring-inset ring-line", className)} title={`${series.name} — meeting series`}>
+    <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md bg-surface px-1.5 py-[1px] text-[11px] font-semibold text-ink ring-1 ring-inset ring-line", className)} title={`${series.name} — meeting series`}>
       <IconPresentation size={12} className="shrink-0" style={{ color: series.color }} />
-      {series.name}
+      <span className="min-w-0 truncate">{series.name}</span>
     </span>
   );
 }
@@ -62,11 +62,11 @@ export function ScopeLabel({ scope, apps, className, size = "sm" }: { scope: Par
   if (!ids.length) return <span className={cn("text-ink-subtle", className)}>{scope?.scoped ? "Selected apps" : "All apps"}</span>;
   const chosen = ids.map((id) => apps?.find((a) => a.id === id)).filter((a): a is AppOverview => !!a);
   return (
-    <span className={cn("inline-flex flex-wrap items-center gap-1.5", className)}>
+    <span className={cn("inline-flex max-w-full flex-wrap items-center gap-1.5", className)}>
       {chosen.map((a) => (
-        <span key={a.id} className="inline-flex items-center gap-1 text-ink-muted" title={a.name}>
+        <span key={a.id} className="inline-flex min-w-0 max-w-full items-center gap-1 text-ink-muted" title={a.name}>
           <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className={size === "sm" ? "h-4 w-4 rounded-[4px] text-[8px]" : "h-5 w-5 rounded-[5px] text-[9px]"} />
-          {chosen.length <= 4 && a.name}
+          {chosen.length <= 4 && <span className="min-w-0 truncate">{a.name}</span>}
         </span>
       ))}
       {chosen.length > 4 && <span className="text-ink-subtle">{ids.length} apps</span>}
@@ -107,9 +107,9 @@ export function AppScopePicker({ apps, value, onChange, allowNone = false }: { a
           .map((a) => {
             const sel = value.app_ids.includes(a.id);
             return (
-              <button key={a.id} type="button" onClick={() => toggleApp(a.id)} className={cn(chip, sel ? on : off)} aria-pressed={sel}>
+              <button key={a.id} type="button" onClick={() => toggleApp(a.id)} className={cn(chip, "min-w-0 max-w-full", sel ? on : off)} aria-pressed={sel} title={a.name}>
                 <AppTile name={a.name} color={a.color} iconUrl={a.icon_url} className="h-4.5 w-4.5 rounded-[4px] text-[8px]" />
-                {a.name}
+                <span className="min-w-0 truncate">{a.name}</span>
               </button>
             );
           })}

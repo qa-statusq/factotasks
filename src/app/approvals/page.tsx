@@ -179,13 +179,13 @@ export default function ApprovalsPage() {
                         {r.app && <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} className="h-9 w-9 text-sm" />}
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <span className="text-sm font-semibold text-ink">
+                            <span className="min-w-0 break-words text-sm font-semibold text-ink">
                               {r.app?.name} v{r.version_name}
                             </span>
                             <PlatformBadge platform={r.platform} />
                             <span className="text-[12px] text-ink-subtle">→ Released{r.planned_date ? ` · ${prettyDate(r.planned_date)}` : ""}</span>
                           </div>
-                          <p className="mt-0.5 text-[12px] text-ink-muted">
+                          <p className="mt-0.5 break-words text-[12px] text-ink-muted">
                             Requested by {r.requested_by?.name ?? "a teammate"}
                             {r.requested_at && (
                               <>
