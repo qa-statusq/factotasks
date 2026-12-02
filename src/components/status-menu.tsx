@@ -91,7 +91,7 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
       aria-expanded={open}
       title={pending ? `Waiting for approval → ${STATUS_META[pending].label}` : canChange ? "Change status" : m.hint}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full font-medium ring-1 ring-inset transition-[background-color,box-shadow,transform] duration-150",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full font-medium ring-1 ring-inset transition-[background-color,color,box-shadow,transform] duration-200",
         size === "sm" ? "h-6 px-2 text-[11.5px]" : "h-8 px-3 text-sm",
         toneClass(task.status),
         canChange && "hover:brightness-95 active:scale-[0.97]",

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useMemo, useState } from "react";
+import { Collapse } from "@/components/ui/collapse";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -286,7 +287,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
             <span className="whitespace-nowrap font-normal normal-case tracking-normal">· {events.length || 1} {events.length === 1 || events.length === 0 ? "entry" : "entries"}</span>
             {!showTimeline && lastEvent && <span className="line-clamp-2 basis-full break-words pl-[19px] font-normal normal-case tracking-normal text-ink-subtle sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0 sm:text-right">last: {describe(lastEvent)}{SEP}<When iso={lastEvent.created_at} /></span>}
           </button>
-          {showTimeline && (
+          <Collapse open={showTimeline}>
           <ol className="mt-2 flex flex-col gap-1.5">
             {events.length === 0 && (
               <li className="text-[12.5px] text-ink-subtle">Added <When iso={r.created_at} />.</li>
@@ -307,7 +308,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
               </li>
             ))}
           </ol>
-          )}
+          </Collapse>
         </div>
       </div>
     </article>

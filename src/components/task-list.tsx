@@ -60,7 +60,7 @@ export const PILL_WIDTH = "sm:min-w-[8.5rem]";
  */
 export const TaskRow = memo(function TaskRow({ task, showApp = true, showDescription = false, trailing, below, renderTrailing, renderBelow, canChange = true }: { task: TaskCard; showApp?: boolean; showDescription?: boolean; trailing?: React.ReactNode; below?: React.ReactNode; /** Called inside the row, so a stable function keeps the memo working (an element made by the parent never would). */ renderTrailing?: (t: TaskCard) => React.ReactNode; renderBelow?: (t: TaskCard) => React.ReactNode; canChange?: boolean }) {
   return (
-    <li className="cv-card group px-3 py-2.5 transition-colors hover:bg-canvas/60 sm:px-4">
+    <li className="cv-card press group px-3 py-2.5 transition-colors hover:bg-canvas/60 sm:px-4">
       {/* Phones: title and context take the full width; status and people sit on a line beneath. */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
         <Link href={`/tasks/${task.id}`} className="min-w-0 sm:flex-1">

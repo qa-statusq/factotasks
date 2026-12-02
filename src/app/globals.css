@@ -83,6 +83,7 @@
   --animate-slide-in-right: slide-in-right 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-offline-marquee: offline-marquee 16s linear infinite;
   --animate-nav-progress: nav-progress 1s ease-in-out infinite;
+  --animate-bump: bump 0.36s cubic-bezier(0.34, 1.45, 0.64, 1);
 
   /* Opacity only: a page swap never slides (sliding reads as "still loading"). */
   @keyframes fade-in {
@@ -148,6 +149,12 @@
   @keyframes nav-progress {
     0% { transform: translateX(-100%); }
     100% { transform: translateX(300%); }
+  }
+  /* A count that just went up pops once (transform only — no layout). */
+  @keyframes bump {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.22); }
+    100% { transform: scale(1); }
   }
 }
 
@@ -343,6 +350,15 @@ body {
     width: var(--tap, 44px);
     height: var(--tap, 44px);
     transform: translate(-50%, -50%);
+  }
+}
+
+/* Touch screens have no hover, so a tapped row gave no sign it was hit: `.press` tints
+   while a finger is down on it (or on a link inside it) — the hover tint, for fingers. */
+@media (hover: none) {
+  .press:active,
+  .press:has(a:active) {
+    background-color: color-mix(in oklab, var(--color-canvas) 60%, transparent);
   }
 }
 

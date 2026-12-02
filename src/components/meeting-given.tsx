@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Collapse } from "@/components/ui/collapse";
 import { useMemo, useState } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -432,8 +433,7 @@ function GivenTasksCard({
                   />
                 )}
               </button>
-              {itemsOpen && (
-                <>
+              <Collapse open={itemsOpen}>
                   {shownItems.length > 0 ? (
                     <ul className="divide-y divide-line/60 border-t border-line/70">
                       {shownItems.map(({ it, match, i }) => (
@@ -498,8 +498,7 @@ function GivenTasksCard({
                         : `Also show the ${items.length - notAdded.length} already added`}
                     </button>
                   )}
-                </>
-              )}
+              </Collapse>
             </div>
           )}
         </div>

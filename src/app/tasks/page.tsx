@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dropdown } from "@/components/ui/dropdown";
 import { Segmented } from "@/components/ui/segmented";
+import { Collapse } from "@/components/ui/collapse";
 import { controlClass } from "@/components/ui/field";
 import { LoadError, Spinner, PageHeader } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
@@ -253,7 +254,7 @@ function TasksScreen() {
         </div>
       </div>
 
-      {showFilters && (
+      <Collapse open={showFilters}>
         <div className="rounded-xl border border-line bg-surface p-3">
           <div className="grid gap-x-3 gap-y-2.5 [grid-template-columns:repeat(auto-fill,minmax(200px,1fr))] [&_button]:h-9 [&_button]:text-[13px]">
             <FilterCell label="Status"><Dropdown value={filters.status || ""} onChange={(v) => set({ status: v || undefined })} options={statusOptions} /></FilterCell>
@@ -277,7 +278,7 @@ function TasksScreen() {
             </button>
           )}
         </div>
-      )}
+      </Collapse>
 
       {loading && !stale ? (
         <ListSkeleton rows={8} />

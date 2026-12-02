@@ -77,7 +77,11 @@ function ScreenContextBar() {
 /** (037) Screens a meetings-only member may open. A task opened from a meeting
  * (/tasks/<id>) stays reachable; the task lists, apps, releases, analytics,
  * people and the dashboard send them to Meetings. */
-const MEETINGS_ONLY_PATHS = /^\/(meetings|recordings|notifications|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
+// iOS Safari applies :active to a tapped element only when a touchstart listener exists; this empty,
+// passive one (added once, never blocks scrolling) lets the `.press` tap tint show on iPhones too.
+if (typeof document !== "undefined") document.addEventListener("touchstart", () => {}, { passive: true });
+
+const MEETINGS_ONLY_PATHS =/^\/(meetings|recordings|notifications|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
 
 function useMeetingsOnlyRedirect(on: boolean) {
   const pathname = usePathname();
@@ -422,18 +426,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
     <div className="px-3 pb-1 pt-3 text-[12px] font-medium text-ink-muted [@media(min-height:54rem)]:pt-4">{text}</div>
   );
 
-  const countBadge = (n: number, tone: "amber" | "brand" = "amber") =>
-    n > 0 ? (
-      <span
-        title={String(n)}
-        className={cn(
-          "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ring-1 ring-inset",
-          tone === "amber" ? "bg-amber-100 text-amber-800 ring-amber-600/15" : "bg-ink text-on-ink ring-ink"
-        )}
-      >
-        {compactCount(n)}
-      </span>
-    ) : null;
+  const countBadge = (n: number, tone: "amber" | "brand" = "amber") => <CountBadge n={n} tone={tone} />;
 
   const Nav = (
     <div className="flex h-full min-h-0 flex-col">
@@ -537,7 +530,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
         <div className="flex items-center gap-1">
           <Link href="/notifications" aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className="tap relative rounded-md p-1.5 text-ink-muted hover:bg-canvas hover:text-ink">
             <IconBell size={20} />
-            {unread > 0 && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand-600 ring-2 ring-surface" />}
+            {unread > 0 && <BumpOnRise value={unread} className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand-600 ring-2 ring-surface" />}
           </Link>
           <Link href="/profile" aria-label="Profile" title="Profile" className="rounded-full p-0.5 transition-shadow hover:ring-2 hover:ring-brand-200">
             <Avatar user={me} size="md" />
@@ -566,4 +559,41 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
 function SignedInRunner() {
   const { me, isAdmin } = useSession();
   return me && isAdmin ? <TranscriptRunner /> : null;
+}
+
+/**
+ * A span that pops once (animate-bump) each time `value` goes UP after the first few
+ * seconds on the page — a new notification or approval catches the eye; the counts
+ * arriving on page load don't. Remounting via key restarts the CSS animation.
+ */
+function BumpOnRise({ value, className, children, title }: { value: number; className?: string; children?: React.ReactNode; title?: string }) {
+  const prev = useRef(value);
+  const since = useRef(0);
+  const [pops, setPops] = useState(0);
+  useEffect(() => {
+    if (!since.current) since.current = Date.now();
+    if (value > prev.current && Date.now() - since.current > 3000) setPops((p) => p + 1);
+    prev.current = value;
+  }, [value]);
+  return (
+    <span key={pops} title={title} className={cn(className, pops > 0 && "animate-bump")}>
+      {children}
+    </span>
+  );
+}
+
+function CountBadge({ n, tone }: { n: number; tone: "amber" | "brand" }) {
+  if (n <= 0) return null;
+  return (
+    <BumpOnRise
+      value={n}
+      title={String(n)}
+      className={cn(
+        "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ring-1 ring-inset",
+        tone === "amber" ? "bg-amber-100 text-amber-800 ring-amber-600/15" : "bg-ink text-on-ink ring-ink"
+      )}
+    >
+      {compactCount(n)}
+    </BumpOnRise>
+  );
 }
