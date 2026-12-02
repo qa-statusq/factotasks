@@ -5,6 +5,7 @@ import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { taskRef } from "@/lib/domain";
+import { resyncShipStatus } from "@/lib/releases";
 import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin } from "@/lib/tasks";
 import { canSeeTask, visibleAppIds } from "@/lib/visibility";
 import { deleteFile } from "@/lib/google-drive";
@@ -193,6 +194,9 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     // A part of the edit that failed must not come back as saved.
     return serverError(e);
   }
+  // Apps changed: a removed app may have been a shipped one, so Partly released / Done that
+  // shipping set is re-derived from what the task ships on now.
+  if (targets || general_app_ids?.length) await resyncShipStatus([id], u, "apps changed");
   const card = await loadCard(id);
   const actor = displayName(u.firstName, u.lastName) || u.email;
   const fields = [...Object.keys(v.patch), ...(v.assignees ? ["assignees"] : [])];

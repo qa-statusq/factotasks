@@ -159,7 +159,7 @@ export function ReleaseFormSheet({ release, apps, appId, initial, onClose }: { r
     }
     setBusy(true);
     setError("");
-    const { ok, data } = release ? await postJson<{ error?: string; mode?: string; closed?: number; asked?: number; skipped?: string[] }>(`/api/releases/${release.id}`, body, "PATCH") : await postJson<{ error?: string; mode?: string; closed?: number }>("/api/releases", body);
+    const { ok, data } = release ? await postJson<{ error?: string; mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[] }>(`/api/releases/${release.id}`, body, "PATCH") : await postJson<{ error?: string; mode?: string; closed?: number }>("/api/releases", body);
     if (!ok) {
       setBusy(false);
       setError(data?.error || "Couldn't save the release.");

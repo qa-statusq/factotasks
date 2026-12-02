@@ -4,7 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUniqueViolation, isUuid } from "@/lib/validate";
-import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, settleShippedTasks, applyReleased, AlreadyReleased, openReleaseTasks, RELEASE_SELECT, shapeRelease } from "@/lib/releases";
+import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, settleShippedTasks, applyReleased, AlreadyReleased, openReleaseTasks, resyncShipStatus, RELEASE_SELECT, shapeRelease } from "@/lib/releases";
 import { getSettings, needsApproval } from "@/lib/settings";
 import { canSeeApp } from "@/lib/visibility";
 import { adminIds, notifyUsers } from "@/lib/notify";
@@ -118,14 +118,24 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   }
   // Links and un-shipping only AFTER the guarded write succeeded: a refused edit (409) must not
   // leave a released version whose tasks look unreleased, or half-relinked tasks.
-  if (unreleasing) await sb.from("task_targets").update({ released_at: null }).eq("release_id", id);
+  const curLabel = `${app?.name ?? "App"} ${PLATFORM_META[cur.platform as "android" | "ios"].label} v${cur.version_name as string}`;
+  // Tasks whose shipped state this save takes back: their status is re-derived (resyncShipStatus).
+  const unshipped: string[] = [];
+  if (unreleasing) {
+    const { data: un, error: unErr } = await sb.from("task_targets").update({ released_at: null }).eq("release_id", id).not("released_at", "is", null).select("task_id");
+    if (unErr) return serverError(unErr);
+    unshipped.push(...(un ?? []).map((x) => x.task_id as string));
+  }
   // A version moved to the other platform no longer ships the old platform's targets: unlink them,
   // or releasing it later would stamp (and close) work it never contained.
   if (p.platform && p.platform !== cur.platform && !ids) {
-    const { error: uErr } = await sb.from("task_targets").update({ release_id: null, released_at: null }).eq("release_id", id).neq("platform", p.platform);
+    const { data: un, error: uErr } = await sb.from("task_targets").update({ release_id: null, released_at: null }).eq("release_id", id).neq("platform", p.platform).select("task_id, released_at");
     if (uErr) return serverError(uErr);
+    unshipped.push(...(un ?? []).map((x) => x.task_id as string));
   }
-  const added = ids ? await setReleaseTasks(id, cur.app_id as string, (p.platform ?? (cur.platform as "android" | "ios")), ids) : [];
+  if (unshipped.length) await resyncShipStatus(unshipped, u, unreleasing ? `${curLabel} moved back from Released` : `${curLabel} moved to another platform`);
+  // Only an admin takes an already-shipped task back out of a version.
+  const { added, kept } = ids ? await setReleaseTasks(id, cur.app_id as string, (p.platform ?? (cur.platform as "android" | "ios")), ids, { unship: u.role === "admin", actor: u, label: curLabel }) : { added: [], kept: [] as number[] };
   // A shipped version's release date was corrected: everything shipped in it follows the new date.
   if (cur.status === "released" && !unreleasing && p.released_at && p.released_at !== cur.released_at) {
     await sb.from("task_targets").update({ released_at: p.released_at }).eq("release_id", id).not("released_at", "is", null);
@@ -215,7 +225,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
       }
     }
   });
-  return memberJson(u, { release: rel, mode, closed: closed.length, asked: asked.length, skipped: skipped.map((s) => taskRef(s.number)) });
+  return memberJson(u, { release: rel, mode, closed: closed.length, asked: asked.length, skipped: skipped.map((s) => taskRef(s.number)), kept: kept.map((n) => taskRef(n)) });
 }
 
 /** Delete (admin only). Linked tasks keep existing — their release link is cleared. */
@@ -228,9 +238,14 @@ async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ i
   const sb = getSupabase();
   const { data: cur } = await sb.from("releases").select("platform, version_name, app:apps(name)").eq("id", id).maybeSingle();
   if (!cur) return fail("Release not found", 404);
+  const app = (Array.isArray(cur.app) ? cur.app[0] : cur.app) as { name: string } | null;
+  // Its tasks leave it un-shipped: the FK alone would null release_id and leave them "shipped"
+  // in a version that no longer exists. Statuses this version caused are re-derived after.
+  const { data: un, error: unErr } = await sb.from("task_targets").update({ release_id: null, released_at: null }).eq("release_id", id).not("released_at", "is", null).select("task_id");
+  if (unErr) return serverError(unErr);
   const { error } = await sb.from("releases").delete().eq("id", id);
   if (error) return serverError(error);
-  const app = (Array.isArray(cur.app) ? cur.app[0] : cur.app) as { name: string } | null;
+  if (un?.length) await resyncShipStatus(un.map((x) => x.task_id as string), u, `${app?.name ?? "App"} v${cur.version_name as string} was deleted`);
   after(() => logActivity({ action: "release.delete", entityType: "release", entityId: id, summary: `Deleted ${app?.name ?? "App"} ${cur.platform} v${cur.version_name}` }));
   return ok();
 }

@@ -31,7 +31,12 @@ export function invalidateReleases(appId?: string) {
 }
 
 /** What a save that ships the version did, as one toast. */
-export function reportSave(toast: ReturnType<typeof useToast>["toast"], res: { mode?: string; closed?: number; asked?: number; skipped?: string[] } | null, version: string, fallback: string) {
+export function reportSave(toast: ReturnType<typeof useToast>["toast"], res: { mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[] } | null, version: string, fallback: string) {
+  // A member unticked a task that already shipped in this version: only an admin can take it out.
+  if (res?.kept?.length) {
+    toast(`v${version} saved`, "info", `Still in this version (already shipped — only an admin can remove it): ${res.kept.join(", ")}.`);
+    return;
+  }
   // Tasks a member added to a version that is already out: they wait for an admin.
   if (res?.asked || res?.skipped?.length) {
     const parts = [

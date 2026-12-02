@@ -118,22 +118,107 @@ export function shapeRelease(r: Record<string, unknown>): Release {
  * this release: link the new ones, unlink the ones no longer chosen (never a
  * target that has already shipped).
  */
-/** Link exactly `ids` to this version; returns the tasks newly linked (for settling when it is already out). */
-export async function setReleaseTasks(releaseId: string, appId: string, platform: "android" | "ios", ids: string[]): Promise<{ id: string; number: number; title: string }[]> {
+/**
+ * Link exactly `ids` to this version; returns the tasks newly linked (for settling when it is
+ * already out). An unticked task leaves the version. One that had already SHIPPED in it leaves
+ * only with `unship` (admins): its target goes back to pending and the task's status is
+ * re-derived (see resyncShipStatus). Without `unship` a shipped task stays and is listed in `kept`.
+ */
+export async function setReleaseTasks(releaseId: string, appId: string, platform: "android" | "ios", ids: string[], opts: { unship?: boolean; actor?: SessionUser | null; label?: string } = {}): Promise<{ added: { id: string; number: number; title: string }[]; kept: number[] }> {
   const sb = getSupabase();
-  const { data: cur } = await sb.from("task_targets").select("task_id").eq("release_id", releaseId);
+  const { data: cur, error: cErr } = await sb.from("task_targets").select("task_id, released_at, task:tasks(number)").eq("release_id", releaseId);
+  if (cErr) throw cErr;
   const current = new Set((cur || []).map((t) => t.task_id as string));
   const wanted = new Set(ids);
-  const toClear = [...current].filter((id) => !wanted.has(id));
+  const leaving = (cur || []).filter((t) => !wanted.has(t.task_id as string));
+  const pendingOut = leaving.filter((t) => !t.released_at).map((t) => t.task_id as string);
+  const shippedOut = leaving.filter((t) => !!t.released_at);
+  const kept: number[] = [];
+  if (pendingOut.length) {
+    const { error } = await sb.from("task_targets").update({ release_id: null }).eq("release_id", releaseId).in("task_id", pendingOut).is("released_at", null);
+    if (error) throw error;
+    // An unshipped task in a RELEASED version is a member's addition still waiting for approval
+    // (settlePendingShip). Taken out, its request goes too — approving it later would mark the
+    // task shipped in a version it is no longer in.
+    const { data: waiting } = await sb.from("tasks").select("id").in("id", pendingOut).in("requested_status", ["partial", "done"]).like("request_note", "Added to %(already released)");
+    for (const w of waiting || []) {
+      await sb.rpc("task_clear_request", { p_task: w.id as string, p_actor: opts.actor?.uid ?? null, p_kind: "withdraw", p_note: `Removed from ${opts.label ?? "the version"}` });
+    }
+  }
+  if (shippedOut.length) {
+    if (opts.unship) {
+      const out = shippedOut.map((t) => t.task_id as string);
+      const { error } = await sb.from("task_targets").update({ release_id: null, released_at: null }).eq("release_id", releaseId).in("task_id", out);
+      if (error) throw error;
+      await resyncShipStatus(out, opts.actor ?? null, `Removed from ${opts.label ?? "the version"}`);
+    } else for (const t of shippedOut) kept.push(embedded<{ number: number }>(t.task)?.number ?? 0);
+  }
   let toSet = ids.filter((id) => !current.has(id));
-  if (toClear.length) await sb.from("task_targets").update({ release_id: null }).eq("release_id", releaseId).in("task_id", toClear).is("released_at", null);
-  if (!toSet.length) return [];
+  if (!toSet.length) return { added: [], kept };
   // A cancelled task is never newly put into a version (one already in it stays until unticked).
   const { data: live } = await sb.from("tasks").select("id").in("id", toSet).neq("status", "cancelled");
   toSet = (live || []).map((t) => t.id as string);
-  if (!toSet.length) return [];
+  if (!toSet.length) return { added: [], kept };
   const { data: linked } = await sb.from("task_targets").update({ release_id: releaseId }).in("task_id", toSet).eq("app_id", appId).eq("platform", platform).is("released_at", null).select("task:tasks(id, number, title)");
-  return (linked || []).map((r) => embedded<{ id: string; number: number; title: string }>(r.task)).filter((t): t is { id: string; number: number; title: string } => !!t);
+  return { added: (linked || []).map((r) => embedded<{ id: string; number: number; title: string }>(r.task)).filter((t): t is { id: string; number: number; title: string } => !!t), kept };
+}
+
+const SHIP_STATUSES = new Set(["partial", "done"]);
+
+/**
+ * Re-derive the status of tasks whose SHIPPED targets just changed (a target taken out of a
+ * released version, a version pulled back from Released or deleted, the task's apps edited).
+ * Only statuses that shipping itself sets are touched:
+ *  - Partly released: every remaining target shipped → Done; none shipped → back to the status
+ *    it had before shipping moved it (from the status log; To do if unknown).
+ *  - Done that came from a release (its log line starts "Shipped"): not every target shipped
+ *    any more → Partly released, or the earlier status when none are.
+ * A Done set by hand, Cancelled, and a task waiting on an approval request are left alone.
+ * Each change goes through task_apply_status (status-log line, working-time timers).
+ */
+export async function resyncShipStatus(taskIds: string[], actor: SessionUser | null, reason: string): Promise<{ id: string; from: string; to: string }[]> {
+  const ids = [...new Set(taskIds)];
+  if (!ids.length) return [];
+  const sb = getSupabase();
+  const [{ data: rows, error: rErr }, { data: tg, error: tErr }] = await Promise.all([
+    sb.from("tasks").select("id, status, requested_status").in("id", ids),
+    sb.from("task_targets").select("task_id, released_at").in("task_id", ids),
+  ]);
+  if (rErr) throw rErr;
+  if (tErr) throw tErr;
+  const cands = (rows || []).filter((r) => SHIP_STATUSES.has(r.status as string) && !r.requested_status);
+  if (!cands.length) return [];
+  const { data: logs, error: lErr } = await sb.from("task_status_log").select("task_id, from_status, to_status, note, created_at").in("task_id", cands.map((r) => r.id as string)).in("kind", ["change", "approve"]).order("created_at", { ascending: false }).limit(500);
+  if (lErr) throw lErr;
+  const changed: { id: string; from: string; to: string }[] = [];
+  for (const r of cands) {
+    const id = r.id as string;
+    const status = r.status as string;
+    const mine = (tg || []).filter((x) => x.task_id === id);
+    const total = mine.length;
+    const shipped = mine.filter((x) => !!x.released_at);
+    const history = (logs || []).filter((l) => l.task_id === id); // newest first
+    if (status === "done") {
+      const lastDone = history.find((l) => l.to_status === "done");
+      if (!lastDone || !String(lastDone.note ?? "").startsWith("Shipped")) continue; // Done by hand stays Done
+    }
+    // Its status before shipping moved it: the from-status of the newest step into partial/done from elsewhere.
+    const entry = history.find((l) => SHIP_STATUSES.has(l.to_status as string) && !SHIP_STATUSES.has((l.from_status as string | null) ?? ""));
+    const before = entry?.from_status && entry.from_status !== "cancelled" ? (entry.from_status as string) : "todo";
+    const to = total > 0 && shipped.length === total ? "done" : shipped.length > 0 ? "partial" : before;
+    if (to === status) continue;
+    const last = shipped.map((x) => x.released_at as string).sort().pop() ?? null;
+    const { error } = await sb.rpc("task_apply_status", {
+      p_task: id,
+      p_to: to,
+      p_actor: actor?.uid ?? null,
+      p_kind: "change",
+      p_note: to === "done" ? `Shipped on every target — ${reason}` : to === "partial" ? `Shipped on ${shipped.length} of ${total} targets — ${reason}` : `No longer shipped — ${reason}`,
+      p_completed_at: to === "done" ? last : null,
+    });
+    if (!error) changed.push({ id, from: status, to });
+  }
+  return changed;
 }
 
 /** Targets in this release that have not shipped yet — what a "released" closes. */
