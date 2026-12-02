@@ -7,7 +7,7 @@ import { displayName } from "@/lib/name";
 import { loadMeeting } from "@/lib/meetings";
 import { canAccessMeeting } from "@/lib/series-access";
 import { logActivity } from "@/lib/activity";
-import { buildMom, readMom, saveDraft, setFinal, momEditorIds, type MomView } from "@/lib/mom";
+import { buildMom, readMom, saveDraft, setFinal, discardDraft, momEditorIds, type MomView } from "@/lib/mom";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -50,13 +50,14 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
  *   { action: "save", draft }                                     admins and MOM editors
  *   { action: "finalize" }                                        admins and MOM editors
  *   { action: "unfinalize" }                                      admins
+ *   { action: "discard" }                                         admins (drops a draft)
  */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
   const { u, m, canEdit } = g;
   const b0 = await readJsonObject(req);
-  const adminOnly = b0.action === "make" || b0.action === "unfinalize";
+  const adminOnly = b0.action === "make" || b0.action === "unfinalize" || b0.action === "discard";
   if (adminOnly ? u.role !== "admin" : !canEdit) return NextResponse.json({ error: adminOnly ? "Only an admin can do that" : "You can't edit this MOM" }, { status: 403 });
   const b = b0;
   const me = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
@@ -71,6 +72,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   else if (b.action === "finalize" || b.action === "unfinalize") {
     r = await setFinal(m.id, b.action === "finalize", me);
     if (!("error" in r)) after(() => logActivity({ action: `meeting.mom.${b.action}`, entityType: "meeting", entityId: m.id, summary: `${b.action === "finalize" ? "Finalized" : "Unfinalized"} the MOM of “${m.title}”` }));
+  } else if (b.action === "discard") {
+    r = await discardDraft(m.id);
+    if (!("error" in r)) after(() => logActivity({ action: "meeting.mom.discard", entityType: "meeting", entityId: m.id, summary: `Discarded the MOM draft of “${m.title}”` }));
   } else return fail("Unknown action");
   if ("error" in r) return fail(r.error, r.status);
   if (u.role !== "admin" && r.draft) r = { ...r, draft: { ...r.draft, recipients: [], warning: null } };

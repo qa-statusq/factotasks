@@ -15,7 +15,7 @@ import { copyText } from "@/lib/compat";
 import { openMail, devicePlatform } from "@/lib/compose-mail";
 import { cn } from "@/lib/cn";
 import { When } from "@/components/ui/live-time";
-import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile } from "@/components/ui/icons";
+import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile, IconTrash } from "@/components/ui/icons";
 import type { MomDraft, MomView } from "@/lib/mom";
 
 /* ------------------------------------------------------------------ */
@@ -208,6 +208,10 @@ export function MomCard({
     )
       setSettings(false);
   }
+  async function discard() {
+    if (!(await confirm({ title: "Discard this MOM draft?", message: "The draft and any edits to its lines are removed. You can make the MOM again any time.", confirmLabel: "Discard", tone: "danger" }))) return;
+    if (await act({ action: "discard" }, "make", "MOM draft discarded")) setSettings(true);
+  }
   const saveEdits = () =>
     draft && act({ action: "save", draft }, "save", "Changes saved");
   async function finalize() {
@@ -364,6 +368,11 @@ export function MomCard({
             >
               {busy === "final" ? <Spinner /> : <IconLock size={13} />}{" "}
               Unfinalize MOM
+            </Button>
+          )}
+          {isAdmin && editable && draft && (
+            <Button variant="danger" size="sm" onClick={discard} disabled={!!busy} title="Remove this draft">
+              <IconTrash size={13} /> Discard draft
             </Button>
           )}
           {editable && draft && (

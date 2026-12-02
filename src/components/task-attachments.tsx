@@ -39,10 +39,34 @@ const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base"
 // Files upload this many at a time (one at a time made a batch of screenshots crawl).
 const PARALLEL_UPLOADS = 3;
 
+/** Thrown when the person stops an upload: the row just goes, no error is shown. */
+class UploadCancelled extends Error {
+  constructor() {
+    super("Upload cancelled");
+  }
+}
+const stopIfCancelled = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new UploadCancelled();
+};
+/** Abort the request when the upload is cancelled (and stop listening once it settles). */
+function bindAbort(x: XMLHttpRequest, signal?: AbortSignal): () => void {
+  if (!signal) return () => undefined;
+  const stop = () => x.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  return () => signal.removeEventListener("abort", stop);
+}
+
 /** PUT/POST with upload progress (XHR is the only browser API that reports it). */
-function postWithProgress(url: string, body: FormData, onProgress: (ratio: number) => void): Promise<{ ok: boolean; data: { error?: string; attachment?: TaskAttachment } | null }> {
-  return new Promise((resolve) => {
+function postWithProgress(url: string, body: FormData, onProgress: (ratio: number) => void, signal?: AbortSignal): Promise<{ ok: boolean; data: { error?: string; attachment?: TaskAttachment } | null }> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new UploadCancelled());
     const x = new XMLHttpRequest();
+    const unbind = bindAbort(x, signal);
+    x.onabort = () => {
+      unbind();
+      reject(new UploadCancelled());
+    };
+    x.onloadend = unbind;
     x.open("POST", url);
     x.withCredentials = true;
     x.upload.onprogress = (e) => {
@@ -65,9 +89,16 @@ function postWithProgress(url: string, body: FormData, onProgress: (ratio: numbe
 }
 
 /** One PUT of a piece of a large file to its storage upload session, with progress. */
-function putPiece(url: string, body: Blob | null, range: string, onProgress: (loaded: number) => void): Promise<{ status: number; range: string | null }> {
-  return new Promise((resolve) => {
+function putPiece(url: string, body: Blob | null, range: string, onProgress: (loaded: number) => void, signal?: AbortSignal): Promise<{ status: number; range: string | null }> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new UploadCancelled());
     const x = new XMLHttpRequest();
+    const unbind = bindAbort(x, signal);
+    x.onabort = () => {
+      unbind();
+      reject(new UploadCancelled());
+    };
+    x.onloadend = unbind;
     x.open("PUT", url);
     x.setRequestHeader("Content-Range", range);
     x.upload.onprogress = (e) => onProgress(e.loaded);
@@ -85,9 +116,11 @@ function putPiece(url: string, body: Blob | null, range: string, onProgress: (lo
  * pieces — a dropped connection resumes from the last piece the storage
  * confirmed — and the panel then checks and records it.
  */
-async function uploadLarge<T extends TaskAttachment>(base: string, file: File, extra: Record<string, string>, onProgress: (ratio: number) => void, onSaving: () => void): Promise<T> {
+async function uploadLarge<T extends TaskAttachment>(base: string, file: File, extra: Record<string, string>, onProgress: (ratio: number) => void, onSaving: () => void, signal?: AbortSignal): Promise<T> {
+  stopIfCancelled(signal);
   const start = await postJson<{ url?: string; token?: string; chunk?: number; error?: string }>(`${base}/upload`, { name: file.name, size: file.size, ...extra });
   if (!start.ok || !start.data?.url || !start.data.token) throw new Error(start.data?.error || "Couldn't start the upload");
+  stopIfCancelled(signal); // stopped while the session was opening: nothing has been sent
   const { url, token } = start.data;
   const piece = start.data.chunk || 32 * 1024 * 1024;
   const total = file.size;
@@ -97,7 +130,7 @@ async function uploadLarge<T extends TaskAttachment>(base: string, file: File, e
   let tries = 0;
   for (;;) {
     const end = Math.min(offset + piece, total);
-    const r = await putPiece(url, file.slice(offset, end), `bytes ${offset}-${end - 1}/${total}`, (loaded) => onProgress(Math.min(0.999, (offset + loaded) / total)));
+    const r = await putPiece(url, file.slice(offset, end), `bytes ${offset}-${end - 1}/${total}`, (loaded) => onProgress(Math.min(0.999, (offset + loaded) / total)), signal);
     if (r.status === 200 || r.status === 201) break;
     if (r.status === 308) {
       offset = next(r.range);
@@ -108,11 +141,14 @@ async function uploadLarge<T extends TaskAttachment>(base: string, file: File, e
     // Network drop or a server hiccup: ask where it stands, then carry on from there.
     if (++tries > 4 || (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429)) throw new Error(r.status === 404 || r.status === 410 ? "The upload expired — add the file again" : "Upload failed — check the connection and add the file again");
     await new Promise((res) => setTimeout(res, 1000 * tries));
-    const s = await putPiece(url, null, `bytes */${total}`, () => undefined);
+    stopIfCancelled(signal);
+    const s = await putPiece(url, null, `bytes */${total}`, () => undefined, signal);
     if (s.status === 200 || s.status === 201) break;
     if (s.status === 308) offset = next(s.range);
   }
   onProgress(1);
+  // Last moment to stop: once the panel records it, it's an attachment (removed like any other).
+  stopIfCancelled(signal);
   onSaving();
   const done = await postJson<{ attachment?: T; error?: string }>(`${base}/upload`, { token }, "PUT");
   if (!done.ok || !done.data?.attachment) throw new Error(done.data?.error || "Couldn't save the file");
@@ -131,6 +167,8 @@ let uploadSeq = 0;
 function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cacheKey, onLanded, limitText }: { base: string; max: number; count: number; cacheKey: string; onLanded: (mine: T[]) => void; limitText: string }) {
   const { toast } = useToast();
   const [uploading, setUploading] = useState<UploadRow[]>([]);
+  // One stop switch per file in the current batch (Cancel on its row, or Cancel all).
+  const stops = useRef(new Map<number, AbortController>());
   async function upload(files: FileList | File[], extra: Record<string, string> = {}) {
     if (uploading.some((u) => u.phase === "waiting" || u.phase === "sending" || u.phase === "saving")) {
       toast("Still uploading — add more files once this batch finishes", "error");
@@ -149,9 +187,11 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
     // A picture shows at once from the device (no waiting for the upload to see what is going up).
     const thumbs = list.map((f) => (/^image\/(png|jpeg|webp|gif)$/.test(f.type) ? URL.createObjectURL(f) : undefined));
     const ids = list.map(() => ++uploadSeq);
+    for (const id of ids) stops.current.set(id, new AbortController());
     setUploading(list.map((f, i) => ({ id: ids[i], name: f.name, size: f.size, progress: 0, phase: "waiting", thumb: thumbs[i] })));
     const set = (i: number, p: Partial<UploadRow>) => setUploading((cur) => cur.map((x) => (x.id === ids[i] ? { ...x, ...p } : x)));
     let added = 0;
+    let cancelled = 0;
     // Files upload several at a time and so FINISH in any order; the task still lists
     // them in the order they were picked — placed locally as each one lands, then
     // the server is told the order once, at the end (one request, only if needed).
@@ -160,19 +200,22 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
     const place = () => onLanded(landed.filter((a): a is T => !!a));
     const queue = list.map((f, i) => [f, i] as const);
     const one = async (original: File, i: number) => {
-      set(i, { phase: "sending" });
+      const signal = stops.current.get(ids[i])?.signal;
       try {
+        stopIfCancelled(signal); // cancelled while it was still waiting its turn
+        set(i, { phase: "sending" });
         const file = await compressImage(original);
+        stopIfCancelled(signal);
         if (file.size > LIMITS.attachmentBytes) throw new Error(`${original.name} is over ${Math.round(LIMITS.attachmentBytes / 1024 / 1024)} MB`);
         set(i, { size: file.size });
         let attachment: T;
         if (file.size > LIMITS.attachmentInlineBytes) {
-          attachment = await uploadLarge<T>(base, file, extra, (ratio) => set(i, { progress: ratio, phase: "sending" }), () => set(i, { phase: "saving" }));
+          attachment = await uploadLarge<T>(base, file, extra, (ratio) => set(i, { progress: ratio, phase: "sending" }), () => set(i, { phase: "saving" }), signal);
         } else {
           const fd = new FormData();
           fd.append("file", file, file.name);
           for (const [k, v] of Object.entries(extra)) fd.append(k, v);
-          const { ok, data } = await postWithProgress(base, fd, (ratio) => set(i, { progress: ratio, phase: ratio >= 0.999 ? "saving" : "sending" }));
+          const { ok, data } = await postWithProgress(base, fd, (ratio) => set(i, { progress: ratio, phase: ratio >= 0.999 ? "saving" : "sending" }), signal);
           if (!ok || !data?.attachment) throw new Error(data?.error || "Upload failed");
           attachment = data.attachment as T;
         }
@@ -182,7 +225,12 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
         place();
         set(i, { progress: 1, phase: "done" });
       } catch (e) {
-        set(i, { phase: "error", error: (e as Error).message });
+        if (e instanceof UploadCancelled) {
+          cancelled++;
+          setUploading((cur) => cur.filter((x) => x.id !== ids[i]));
+        } else set(i, { phase: "error", error: (e as Error).message });
+      } finally {
+        stops.current.delete(ids[i]);
       }
     };
     const worker = async () => {
@@ -194,7 +242,7 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
       const picked = landed.filter((a): a is T => !!a).map((a) => a.id);
       if (picked.join() !== finished.join()) await postJson(base, { order: picked }, "PATCH");
       mutate(cacheKey);
-    }
+    } else if (cancelled) toast(cancelled === 1 ? "Upload cancelled" : `${cancelled} uploads cancelled`);
     window.setTimeout(() => {
       setUploading((cur) => cur.filter((x) => x.phase === "error"));
       thumbs.forEach((t) => t && URL.revokeObjectURL(t));
@@ -203,14 +251,43 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
 
   const busy = uploading.some((u) => u.phase === "waiting" || u.phase === "sending" || u.phase === "saving");
   const dismiss = (id: number) => setUploading((cur) => cur.filter((x) => x.id !== id));
-  return { uploading, upload, busy, dismiss };
+  /** Stop one file (its row goes at once), or every file still going up when no id is given. */
+  const cancel = (id?: number) => {
+    const which = id == null ? [...stops.current.keys()] : [id];
+    for (const k of which) stops.current.get(k)?.abort();
+    setUploading((cur) => cur.filter((x) => !which.includes(x.id) || x.phase === "saving" || x.phase === "done" || x.phase === "error"));
+  };
+  // Leaving the page stops what is still going up (a half-sent file never becomes an attachment).
+  useEffect(() => {
+    const m = stops.current;
+    return () => m.forEach((c) => c.abort());
+  }, []);
+  // Closing or reloading the tab mid-upload asks first (the browser's own "Leave site?" prompt).
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [busy]);
+  return { uploading, upload, busy, dismiss, cancel };
 }
 
 /** The progress rows under a files card while a batch goes up. A failure says why on its own line (it wraps inside the card) and can be dismissed. */
-function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismiss: (id: number) => void }) {
+function UploadRows({ uploading, onDismiss, onCancel }: { uploading: UploadRow[]; onDismiss: (id: number) => void; onCancel: (id?: number) => void }) {
   if (!uploading.length) return null;
+  const stoppable = uploading.filter((u) => u.phase === "waiting" || u.phase === "sending").length;
   return (
     <ul className="border-t border-line/80 px-4 py-2 sm:px-5">
+      {stoppable > 1 && (
+        <li className="flex justify-end pb-0.5">
+          <button type="button" onClick={() => onCancel()} className="text-[12px] font-medium text-ink-muted hover:text-red-600">
+            Cancel all
+          </button>
+        </li>
+      )}
       {uploading.map((u) => (
         <li key={u.id} className="py-1.5 text-xs">
           <div className={cn("flex items-center gap-2", u.phase === "error" ? "text-red-600" : "text-ink-muted")}>
@@ -226,6 +303,11 @@ function UploadRows({ uploading, onDismiss }: { uploading: UploadRow[]; onDismis
               </button>
             ) : (
               <span className="shrink-0 whitespace-nowrap tabular-nums">{u.phase === "waiting" ? "Waiting…" : u.phase === "sending" ? `${Math.round(u.progress * 100)}% · ${fmtBytes(u.size)}` : u.phase === "saving" ? "Saving…" : "Attached"}</span>
+            )}
+            {(u.phase === "waiting" || u.phase === "sending") && (
+              <button type="button" onClick={() => onCancel(u.id)} className="tap -mr-1 shrink-0 rounded p-0.5 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Cancel uploading ${u.name}`} title="Cancel this upload">
+                <IconX size={13} />
+              </button>
             )}
           </div>
           {u.phase === "error" && u.error && <p className={cn("mt-0.5 break-words text-[11.5px] leading-snug text-red-600", u.thumb ? "pl-[52px]" : "pl-5")}>{u.error}</p>}
@@ -296,7 +378,7 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
   const { confirm } = useDialog();
   const { me, isAdmin } = useSession();
   const inputRef = useRef<HTMLInputElement>(null);
-  const { uploading, upload, dismiss } = useAttachmentUpload<TaskAttachment>({ base, max, count: items.length, cacheKey, onLanded, limitText });
+  const { uploading, upload, dismiss, cancel } = useAttachmentUpload<TaskAttachment>({ base, max, count: items.length, cacheKey, onLanded, limitText });
   const [dragging, setDragging] = useState(false);
   // The viewer walks the files in the order they are shown (pictures, then other files).
   const [preview, setPreview] = useState<TaskAttachment | null>(null);
@@ -431,7 +513,7 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
         </ul>
       )}
 
-      <UploadRows uploading={uploading} onDismiss={dismiss} />
+      <UploadRows uploading={uploading} onDismiss={dismiss} onCancel={cancel} />
 
       {preview && (
         <AttachmentViewer items={[...images, ...files]} startId={preview.id} base={base} onClose={() => setPreview(null)} />
@@ -479,7 +561,7 @@ export function MeetingFilesCard({ meetingId }: { meetingId: string }) {
   const [dragging, setDragging] = useState(false);
   const [open, setOpen] = useState<MeetingItem | null>(null);
   const [gone, setGone] = useState<Set<string>>(new Set());
-  const { uploading, upload, busy, dismiss } = useAttachmentUpload<MeetingFile>({
+  const { uploading, upload, busy, dismiss, cancel } = useAttachmentUpload<MeetingFile>({
     base: key,
     max: LIMITS.attachmentsPerMeeting,
     count: files.length,
@@ -621,7 +703,7 @@ export function MeetingFilesCard({ meetingId }: { meetingId: string }) {
         </ul>
       )}
 
-      <UploadRows uploading={uploading} onDismiss={dismiss} />
+      <UploadRows uploading={uploading} onDismiss={dismiss} onCancel={cancel} />
 
       {open && <AttachmentViewer items={open.files} base={key} onClose={() => setOpen(null)} />}
     </Card>

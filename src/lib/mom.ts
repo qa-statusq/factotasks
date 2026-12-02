@@ -211,7 +211,7 @@ function viewOf(c: MomState, defaultDue: string): MomView {
   };
 }
 
-async function save(meetingId: string, next: MomState): Promise<Fail | null> {
+async function save(meetingId: string, next: MomState | null): Promise<Fail | null> {
   const { error } = await getSupabase().from("meetings").update({ mom: next }).eq("id", meetingId);
   if (error) {
     console.error("[mom] save failed:", error);
@@ -393,6 +393,15 @@ export async function setFinal(meetingId: string, final: boolean, by: string): P
   const next: MomState = final ? { ...c, status: "final", finalized_at: now, finalized_by: by, updated_at: now } : { ...c, status: "draft", finalized_at: null, finalized_by: null, updated_at: now };
   const err = await save(meetingId, next);
   return err ?? viewOf(next, c.deadline ?? c.draft.deadline);
+}
+
+/** Throw the draft away (the meeting goes back to "no MOM yet"). Refused while it is finalized. */
+export async function discardDraft(meetingId: string): Promise<MomView | Fail> {
+  const s = await loadState(meetingId);
+  if (!s) return { error: "Meeting not found", status: 404 };
+  if (s.state.status === "final") return { error: "The MOM is finalized — unfinalize it first", status: 409 };
+  const err = await save(meetingId, null);
+  return err ?? viewOf({}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null));
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Collapse } from "@/components/ui/collapse";
+import { cn } from "@/lib/cn";
 import { useMemo, useState } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -376,7 +377,7 @@ function GivenTasksCard({
         {data.checked && momFinal && <p className="text-[11.5px] text-ink-subtle">The MOM is final — unfinalize it first to change this list.</p>}
       </header>
 
-      <div className="grid grid-cols-1 divide-y divide-line/70 lg:grid-cols-[minmax(0,1fr)_240px] lg:divide-x lg:divide-y-0">
+      <div className={cn("grid grid-cols-1 divide-y divide-line/70 lg:divide-x lg:divide-y-0", data.people.length > 0 && "lg:grid-cols-[minmax(0,1fr)_240px]")}>
         <div className="min-w-0 p-3 sm:p-4">
           {data.tasks.length ? (
             <TaskRows tasks={data.tasks} />
@@ -503,6 +504,7 @@ function GivenTasksCard({
           )}
         </div>
 
+        {data.people.length > 0 && (
         <div className="min-w-0 p-3 sm:p-4">
           <h3 className="mb-2 text-[12px] font-medium text-ink-muted">
             Who added
@@ -534,11 +536,7 @@ function GivenTasksCard({
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="text-[12px] text-ink-subtle">
-              The meeting has no members to check.
-            </p>
-          )}
+          ) : null}
           {people.length > PEEK && (
             <button
               type="button"
@@ -549,6 +547,7 @@ function GivenTasksCard({
             </button>
           )}
         </div>
+        )}
       </div>
     </section>
   );

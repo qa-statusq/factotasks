@@ -55,9 +55,12 @@ export function openMail(d: MailDraft): { bodyIncluded: boolean; target: MailTar
   if (!bodyIncluded) links = build(d, false);
 
   if (p === "desktop") {
-    const w = window.open(links.gmailWeb, "_blank", "noopener");
-    // Pop-ups blocked: open it in this tab instead of doing nothing.
-    if (!w) window.location.href = links.gmailWeb;
+    // NOT the "noopener" feature: with it window.open always returns null (by spec), which read as
+    // "pop-up blocked" and opened Gmail a second time in this tab. Cut the link back by hand instead.
+    const w = window.open(links.gmailWeb, "_blank");
+    if (w) w.opener = null;
+    // Really blocked: open it in this tab instead of doing nothing.
+    else window.location.href = links.gmailWeb;
     return { bodyIncluded, target: "gmail-web" };
   }
   if (p === "android") {
