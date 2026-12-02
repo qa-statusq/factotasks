@@ -4,7 +4,7 @@ import type { Meeting, MeetingSeries } from "./types";
 import { istDate } from "./time";
 import { SHARED_ORDER_ID, NO_APPS_ID } from "./meeting-agenda";
 
-export const MEETING_SELECT = `id, title, held_at, notes, status, finalized_at, created_at, series_id, app_ids, auto_close, series:meeting_series(id, name, color), creator:users!meetings_created_by_fkey(${USER_BRIEF_COLS}), meeting_notes(count)`;
+export const MEETING_SELECT = `id, title, held_at, notes, status, finalized_at, created_at, series_id, app_ids, auto_close, series:meeting_series(id, name, color, banner_at), creator:users!meetings_created_by_fkey(${USER_BRIEF_COLS}), meeting_notes(count)`;
 
 export function shapeMeeting(r: Record<string, unknown>): Meeting {
   const counts = r.meeting_notes as { count: number }[] | undefined;
@@ -20,16 +20,16 @@ export function shapeMeeting(r: Record<string, unknown>): Meeting {
     note_count: counts?.[0]?.count ?? 0,
     auto_close: (r.auto_close as boolean | null) ?? null,
     series_id: (r.series_id as string | null) ?? null,
-    series: embedded<{ id: string; name: string; color: string }>(r.series),
+    series: embedded<{ id: string; name: string; color: string; banner_at?: string | null }>(r.series),
     app_ids: (r.app_ids as string[] | null) ?? [],
   };
 }
 
-export const SERIES_SELECT = "id, name, color, app_ids, app_order, auto_close, recur_weekday, recur_time, created_at";
+export const SERIES_SELECT = "id, name, color, app_ids, app_order, auto_close, recur_weekday, recur_time, banner_at, created_at";
 export const SERIES_NAME_MAX = 60;
 
 export function shapeSeries(r: Record<string, unknown>): MeetingSeries {
-  return { id: r.id as string, name: r.name as string, color: r.color as string, app_ids: (r.app_ids as string[] | null) ?? [], app_order: (r.app_order as string[] | null) ?? [], auto_close: (r.auto_close as boolean | null) ?? true, recur_weekday: (r.recur_weekday as number | null) ?? null, recur_time: (r.recur_time as string | null) ?? null, created_at: r.created_at as string };
+  return { id: r.id as string, name: r.name as string, color: r.color as string, app_ids: (r.app_ids as string[] | null) ?? [], app_order: (r.app_order as string[] | null) ?? [], auto_close: (r.auto_close as boolean | null) ?? true, recur_weekday: (r.recur_weekday as number | null) ?? null, recur_time: (r.recur_time as string | null) ?? null, banner_at: (r.banner_at as string | null) ?? null, created_at: r.created_at as string };
 }
 
 /** (036) The weekly schedule in a create / edit body: both set, or both cleared. */

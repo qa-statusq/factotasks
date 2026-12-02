@@ -20,7 +20,8 @@ import { postJson, deleteJson } from "@/lib/http";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { SHARED_ORDER_ID } from "@/lib/meeting-agenda";
 import { cn } from "@/lib/cn";
-import { IconPresentation, IconPlus, IconTrash, IconBack, IconUsers, IconApps, IconCheck, IconCalendar } from "@/components/ui/icons";
+import { IconPresentation, IconPlus, IconTrash, IconBack, IconUsers, IconApps, IconCheck, IconCalendar, IconImage } from "@/components/ui/icons";
+import { SeriesBannerField } from "@/components/series-banner-field";
 import { Dropdown } from "@/components/ui/dropdown";
 import { fmtYmd } from "@/lib/time";
 import { WEEKDAYS, addDays, nextOccurrence } from "@/lib/recur";
@@ -204,6 +205,12 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
       <Section icon={<IconPresentation size={15} />} title={series ? "Name" : "New series"} hint="Shown on every meeting of the series and on the agenda. The colour is picked for you.">
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Mobile Apps Weekly Meeting" maxLength={60} autoFocus={!series} className="max-w-md" />
       </Section>
+
+      {series && (
+        <Section icon={<IconImage size={15} />} title="Banner" hint="Shown across the top of this series&apos; meeting cards, so they are recognised at a glance. A 3 : 1 image (1200 × 400) in PNG, JPG or WebP, up to 5 MB. Without one, each meeting gets the default banner with its own name.">
+          <SeriesBannerField series={series} />
+        </Section>
+      )}
 
       <Section icon={<IconApps size={15} />} title="Covers" hint="The apps whose tasks and releases make up the agenda. An app outside this list reaches the meeting only through tasks attached to the series.">
         <AppScopePicker apps={apps} value={scope} onChange={setScope} />

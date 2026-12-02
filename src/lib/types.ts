@@ -281,6 +281,8 @@ export interface MeetingSeries {
   /** (036) Repeats weekly: 1 = Monday … 7 = Sunday (null = no), at this India time ('HH:MM'). Created the day before. */
   recur_weekday?: number | null;
   recur_time?: string | null;
+  /** (046) Version of its uploaded banner (null = none: the default banner is drawn). */
+  banner_at?: string | null;
   /** (021) Team members who take part (admins only see this). */
   member_ids?: string[];
   /** (041) Members who may edit and finalize the MOM draft (admins only see this). */
@@ -303,7 +305,8 @@ export interface Meeting {
   created_by?: UserBrief | null;
   note_count?: number;
   series_id?: string | null;
-  series?: { id: string; name: string; color: string } | null;
+  /** banner_at (046): the series' uploaded banner version; absent/null = the default banner. */
+  series?: { id: string; name: string; color: string; banner_at?: string | null } | null;
   /** (021) null = follow the series' auto_close. */
   auto_close?: boolean | null;
   /** Scope: empty = every app. A member's meeting pack lists only the apps they may see (028). */

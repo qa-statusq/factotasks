@@ -630,6 +630,11 @@ alter table meetings add column if not exists mom jsonb;
 -- Who besides admins may edit and finalize a meeting's MOM draft (making it and unfinalizing stay
 -- with admins): per series, and per one-time meeting (series_id null). Must be people of the meeting.
 alter table meeting_series add column if not exists mom_editor_ids uuid[] not null default '{}';
+-- (046) A banner image per series (Shared Drive "Series banners"); banner_at is its version.
+alter table meeting_series add column if not exists banner_file_id text;
+alter table meeting_series add column if not exists banner_mime    text;
+alter table meeting_series add column if not exists banner_size    bigint;
+alter table meeting_series add column if not exists banner_at      timestamptz;
 alter table meetings add column if not exists mom_editor_ids uuid[] not null default '{}';
 
 -- (041) A recording's transcript, made piece by piece, then a summary and the action items.
