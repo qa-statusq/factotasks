@@ -25,7 +25,14 @@ async function guard(params: Promise<{ id: string }>) {
   return { u, m, canEdit };
 }
 
-const send = (u: { role: string }, v: MomView, canEdit: boolean) => memberJson(u, { mom: { ...v, can_edit: canEdit } });
+/** How many times one MOM editor (not an admin) may make a meeting's MOM. */
+const EDITOR_MAKES = 2;
+const makesLeft = (u: { uid: string; role: string }, v: MomView) => (u.role === "admin" ? null : Math.max(0, EDITOR_MAKES - (v.makes?.[u.uid] ?? 0)));
+const send = (u: { uid: string; role: string }, v: MomView, canEdit: boolean) => {
+  const rest: MomView = { ...v };
+  delete rest.makes;
+  return memberJson(u, { mom: { ...rest, can_edit: canEdit, makes_left: canEdit ? makesLeft(u, v) : 0 } });
+};
 
 /**
  * (041) The meeting's MOM. Admins and MOM editors get the draft; everyone else on the meeting
@@ -46,10 +53,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
 /**
  * Body:
- *   { action: "make", deadline?, include_open?, include_done? }   admins
+ *   { action: "make", deadline?, include_open?, include_done? }   admins; MOM editors twice per meeting each
  *   { action: "save", draft }                                     admins and MOM editors
  *   { action: "finalize" }                                        admins and MOM editors
- *   { action: "unfinalize" }                                      admins
+ *   { action: "unfinalize" }                                      admins and MOM editors
  *   { action: "discard" }                                         admins (drops a draft)
  */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -57,7 +64,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if ("res" in g) return g.res;
   const { u, m, canEdit } = g;
   const b0 = await readJsonObject(req);
-  const adminOnly = b0.action === "make" || b0.action === "unfinalize" || b0.action === "discard";
+  const adminOnly = b0.action === "discard";
   if (adminOnly ? u.role !== "admin" : !canEdit) return NextResponse.json({ error: adminOnly ? "Only an admin can do that" : "You can't edit this MOM" }, { status: 403 });
   const b = b0;
   const me = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
@@ -65,9 +72,14 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (b.action === "make") {
     const limited = await rateLimited(u.uid, "mom", 15, 600);
     if (limited) return limited;
+    // A MOM editor makes it at most twice per meeting (each time costs AI allowance and replaces edits).
+    if (u.role !== "admin") {
+      const cur = await readMom(m.id);
+      if (cur && makesLeft(u, cur) === 0) return fail(`You can make this meeting's MOM ${EDITOR_MAKES} times — edit the lines instead, or ask an admin`, 429);
+    }
     const deadline = b.deadline == null || b.deadline === "" ? null : parseDate(b.deadline);
     if (b.deadline && !deadline) return fail("Pick a valid date");
-    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me });
+    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me, countFor: u.role === "admin" ? undefined : u.uid });
   } else if (b.action === "save") r = await saveDraft(m.id, b.draft);
   else if (b.action === "finalize" || b.action === "unfinalize") {
     r = await setFinal(m.id, b.action === "finalize", me);

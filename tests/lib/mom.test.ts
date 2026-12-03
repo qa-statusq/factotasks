@@ -245,6 +245,21 @@ describe("buildMom", () => {
     expect(v.draft!.groups[0].sections[0].lines[0]).toMatchObject({ topic: "Overtime column in the", text: "Overtime column in the monthly report" });
   });
 
+  it("counts each MOM editor's makes, and a discard keeps the counts", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    ok(await buildMom(MID, { deadline: DEADLINE, signer: "E", countFor: "ed1" }));
+    let v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "E", countFor: "ed1" }));
+    expect(v.makes).toEqual({ ed1: 2 });
+    v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "Admin" })); // admins aren't counted
+    expect(v.makes).toEqual({ ed1: 2 });
+    const { discardDraft } = await import("@/lib/mom");
+    v = ok(await discardDraft(MID));
+    expect(v.draft).toBeNull();
+    expect(v.makes).toEqual({ ed1: 2 });
+    expect(state.mom).toEqual({ makes: { ed1: 2 } });
+  });
+
   it("a greeting edited in one format isn't carried into the other", async () => {
     state.cards = [mk(1, { status: "todo" })];
     state.given = ["k1"];

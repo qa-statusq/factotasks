@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
 import { canAccessMeeting } from "@/lib/series-access";
+import { momEditorIds } from "@/lib/mom";
 import { USER_BRIEF_COLS, brief, embeddedUser } from "@/lib/users";
 import type { TaskCard, UserBrief } from "@/lib/types";
 
@@ -25,6 +26,8 @@ export interface GivenPack {
   people: (UserBrief & { count: number })[];
   /** Admins: action items heard in the meeting's transcripts (empty until one is made). */
   action_items: GivenActionItem[];
+  /** This person runs the check (an admin, or one of the meeting's MOM editors): sees every task, marks the list done or opens it again. */
+  can_check: boolean;
 }
 
 async function guard(params: Promise<{ id: string }>) {
@@ -35,16 +38,18 @@ async function guard(params: Promise<{ id: string }>) {
   const m = await loadMeeting(id);
   if (!m) return { res: fail("Meeting not found", 404) };
   if (!(await canAccessMeeting(u, m))) return { res: NextResponse.json({ error: "Meetings are managed by admins" }, { status: 403 }) };
-  return { u, m };
+  // Admins, and the members picked to edit this meeting's MOM: they run the task check too.
+  const manager = u.role === "admin" || (await momEditorIds(m as { id: string; series_id: string | null })).includes(u.uid);
+  return { u, m, manager };
 }
 
 /** (041) The tasks given in a meeting, for the "did everyone add their tasks?" check. */
 async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
-  const { u, m } = g;
+  const { u, m, manager } = g;
   const sb = getSupabase();
-  const admin = u.role === "admin";
+  const admin = manager;
   const [tasks, meta, people, transcripts] = await Promise.all([
     sb.from("tasks").select("task_card, created_by").eq("origin_meeting_id", m.id).order("created_at", { ascending: true }).limit(500),
     sb.from("meetings").select(`tasks_checked_at, checker:users!meetings_tasks_checked_by_fkey(${USER_BRIEF_COLS})`).eq("id", m.id).maybeSingle(),
@@ -90,16 +95,17 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     tasks: mine.map((c) => c.card),
     people: admin ? peopleOut : [],
     action_items: items,
+    can_check: manager,
   };
   return memberJson(u, out);
 }
 
-/** Admin: mark the list checked (every task is in) or open it again. Body: { checked: boolean }. */
+/** Admins and MOM editors: mark the list checked (every task is in) or open it again. Body: { checked: boolean }. */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const g = await guard(params);
   if ("res" in g) return g.res;
-  const { u, m } = g;
-  if (u.role !== "admin") return NextResponse.json({ error: "Only an admin can mark the tasks checked" }, { status: 403 });
+  const { u, m, manager } = g;
+  if (!manager) return NextResponse.json({ error: "Only an admin or a MOM editor can mark the tasks checked" }, { status: 403 });
   const b = await readJsonObject(req);
   if (typeof b.checked !== "boolean") return fail("Say whether the tasks are checked");
   if (!b.checked) {

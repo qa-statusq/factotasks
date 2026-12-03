@@ -124,9 +124,9 @@ export function MeetingFollowUp({
           momFinal={mom?.status === "final"}
         />
       </SectionBoundary>
-      {/* Admins once the list is checked; MOM editors once a draft exists; everyone else once it's final. */}
+      {/* Admins and MOM editors once the list is checked (or a draft exists); everyone else once it's final. */}
       {mom &&
-        (isAdmin
+        (isAdmin || mom.can_edit
           ? !!given.checked || !!mom.draft
           : !!mom.draft && (mom.status === "final" || !!mom.can_edit)) && (
           <SectionBoundary name="meeting-mom">
@@ -157,7 +157,8 @@ function GivenTasksCard({
   momFinal: boolean;
 }) {
   const key = `/api/meetings/${meeting.id}/given`;
-  const { isAdmin } = useSession();
+  // Admins and the meeting's MOM editors run the check (every task, who is missing, mark done / open again).
+  const isAdmin = useSession().isAdmin || !!data.can_check;
   const composer = useTaskComposer();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);

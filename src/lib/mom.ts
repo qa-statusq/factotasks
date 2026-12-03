@@ -72,6 +72,8 @@ interface MomState {
   finalized_at?: string | null;
   finalized_by?: string | null;
   updated_at?: string;
+  /** How many times each MOM editor (not admins) has made it: they may twice per meeting. */
+  makes?: Record<string, number>;
 }
 
 /** What the meeting page gets. */
@@ -87,6 +89,10 @@ export interface MomView {
   include_open: boolean;
   /** (048) The series' MOM format (timeline for one-time meetings). */
   template: MomTemplate;
+  /** Server-side only (the route turns it into makes_left for the person asking). */
+  makes?: Record<string, number>;
+  /** For the person asking: makes left (null = no limit, admins). */
+  makes_left?: number | null;
 }
 
 type Fail = { error: string; status: number };
@@ -254,6 +260,7 @@ function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView
     include_done: !!c.include_done,
     include_open: !!c.include_open,
     template,
+    makes: c.makes ?? {},
   };
 }
 
@@ -273,7 +280,7 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; signer: string }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; signer: string; countFor?: string }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
@@ -392,7 +399,9 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   // Keep only lines of tasks still in the mail, so the cache never grows without bound.
   const keep: Record<string, { h: string; t: string; k?: string }> = {};
   for (const t of cards) if (lines[t.id]) keep[t.id] = lines[t.id];
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now };
+  const makes = { ...(state.makes ?? {}) };
+  if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
+  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes };
   const err = await save(meetingId, next);
   return err ?? viewOf(next, deadline, tpl);
 }
@@ -463,8 +472,10 @@ export async function discardDraft(meetingId: string): Promise<MomView | Fail> {
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
   if (s.state.status === "final") return { error: "The MOM is finalized — unfinalize it first", status: 409 };
-  const err = await save(meetingId, null);
-  return err ?? viewOf({}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
+  // The editors' make counts stay with the meeting (a discard never hands out new tries).
+  const kept: MomState | null = s.state.makes && Object.keys(s.state.makes).length ? { makes: s.state.makes } : null;
+  const err = await save(meetingId, kept);
+  return err ?? viewOf(kept ?? {}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
 }
 
 /**
