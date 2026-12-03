@@ -12,6 +12,7 @@ import { StatusBadge } from "@/components/ui/task-chips";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
 import { useTaskComposer } from "@/components/task-composer";
+import { VoiceTasksButton } from "@/components/meeting-voice-button";
 import { useCachedFetch, mutate } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { taskRef } from "@/lib/domain";
@@ -132,7 +133,6 @@ export function MeetingFollowUp({
           <SectionBoundary name="meeting-mom">
             <MomCard
               meetingId={meeting.id}
-              title={seriesName || meeting.title}
               view={mom}
               checked={!!given.checked}
               onChange={refreshMom}
@@ -340,6 +340,14 @@ function GivenTasksCard({
           <Button variant="secondary" size="sm" onClick={() => addTask()}>
             <IconPlus size={14} /> New task
           </Button>
+          <VoiceTasksButton
+            meeting={meeting}
+            seriesName={seriesName}
+            onCreated={() => {
+              refresh();
+              mutate(`/api/meetings/${meeting.id}`);
+            }}
+          />
           {data.checked ? (
             <>
               <Button

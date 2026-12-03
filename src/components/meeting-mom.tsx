@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/misc";
@@ -15,7 +15,7 @@ import { copyText } from "@/lib/compat";
 import { openMail, devicePlatform } from "@/lib/compose-mail";
 import { cn } from "@/lib/cn";
 import { When } from "@/components/ui/live-time";
-import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile, IconTrash } from "@/components/ui/icons";
+import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile, IconTrash, IconCopy } from "@/components/ui/icons";
 import type { MomDraft, MomView } from "@/lib/mom";
 import type { Me } from "@/lib/types";
 
@@ -50,7 +50,7 @@ export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text:
       text.push("");
     }
     if (g.app) {
-      html.push(`<p style="margin:14px 0 6px;font-size:15px"><b><u>${esc(g.app)}</u></b></p>`);
+      html.push(`<p style="margin:14px 0 8px;font-size:15px;font-weight:bold;color:#111">${esc(g.app)}</p>`);
       text.push(g.app, "");
     }
     for (const s of g.sections) {
@@ -157,13 +157,11 @@ function EditableText({
 
 export function MomCard({
   meetingId,
-  title,
   view,
   checked,
   onChange,
 }: {
   meetingId: string;
-  title: string;
   view: MomView & { can_edit?: boolean };
   checked: boolean;
   onChange: () => void;
@@ -185,8 +183,16 @@ export function MomCard({
   const canMake = isAdmin || (!!view.can_edit && (view.makes_left ?? 0) > 0);
   const [settings, setSettings] = useState(canMake && !view.draft);
   const final = view.status === "final";
-  const editable = canManage && !final;
+  // Someone (maybe in another tab) is making it right now: everything waits, and the card
+  // checks every few seconds so the new MOM shows the moment it's ready.
+  const makingElsewhere = busy !== "make" ? view.making : null;
+  const editable = canManage && !final && !makingElsewhere;
   const format = draft?.template ?? view.template;
+  useEffect(() => {
+    if (!makingElsewhere) return;
+    const t = setInterval(onChange, 5000);
+    return () => clearInterval(t);
+  }, [makingElsewhere, onChange]);
 
   async function act(
     body: Record<string, unknown>,
@@ -194,10 +200,19 @@ export function MomCard({
     okMsg: string,
   ) {
     setBusy(which);
-    const r = await postJson<{ mom?: MomView; error?: string }>(url, body);
+    // "Make" waits for the AI wording (the server allows 2 minutes); every change carries the copy it
+    // was made on, so a change someone else made in the meantime is never overwritten.
+    const r = await postJson<{ mom?: MomView; error?: string }>(
+      url,
+      body.action === "make" ? body : { ...body, base: view.updated_at ?? null },
+      "POST",
+      body.action === "make" ? 125_000 : 20_000,
+    );
     setBusy(null);
     if (!r.ok || !r.data?.mom) {
       toast(r.data?.error || "Couldn't save the MOM", "error");
+      // Someone else got there first (or is making it): show the latest.
+      if (r.status === 409 || r.status === 0) onChange();
       return false;
     }
     mutate(url, { mom: { ...r.data.mom, can_edit: view.can_edit, makes_left: r.data.mom.makes_left ?? view.makes_left } });
@@ -306,44 +321,35 @@ export function MomCard({
 
   return (
     <section className={cn("overflow-hidden rounded-xl border bg-surface", final ? "border-emerald-200" : "border-line")}>
-      {final && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] text-emerald-800 sm:px-4">
-          <IconLock size={13} className="shrink-0" />
-          <span className="font-semibold">Final MOM</span>
-          <span className="text-emerald-700">
-            {view.finalized_by ? `· finalized by ${view.finalized_by}` : ""}
-            {view.finalized_at && (
-              <>
-                {" · "}
-                <When iso={view.finalized_at} />
-              </>
-            )}
-          </span>
-          <span className="w-full text-[11.5px] text-emerald-700 sm:ml-auto sm:w-auto">Everyone on the meeting can read it</span>
-        </div>
-      )}
-
-      <header className="flex flex-col gap-3 border-b border-line/80 px-3 py-3 sm:px-4 lg:flex-row lg:items-center">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", final ? "bg-emerald-50 text-emerald-700" : "bg-canvas text-ink-muted")}>
-            <IconFile size={15} />
+      {/* Header: what it is, its state, and what can be done with it. */}
+      <header className={cn("flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center", final ? "bg-emerald-50/70" : "")}>
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", final ? "bg-emerald-100 text-emerald-700" : "bg-canvas text-ink-muted ring-1 ring-inset ring-line")}>
+            {final ? <IconLock size={15} /> : <IconFile size={15} />}
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-ink">
+            <h2 className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink">
               Minutes of the meeting
-              {!final && draft && <Badge tone="warning">Draft</Badge>}
-              <span className="rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-subtle ring-1 ring-inset ring-line">{format === "points" ? "Discussion points" : "With timeline"}</span>
+              {final ? <Badge tone="success">Final</Badge> : draft ? <Badge tone="warning">Draft</Badge> : null}
             </h2>
             <p className="mt-0.5 text-[12px] text-ink-subtle">
-              {final
-                ? "Copy it or open it in Gmail to send."
-                : draft
-                  ? dirty
-                    ? "Unsaved changes — save them or finalize."
-                    : editable
-                      ? "Click any line to change it. Finalize when it reads right."
-                      : "Being prepared."
-                  : `Made from the ${checked ? "checked " : ""}tasks of ${title}.`}
+              {format === "points" ? "Discussion points" : "With timeline"}
+              {" · "}
+              {final ? (
+                <>
+                  Finalized{view.finalized_by ? ` by ${view.finalized_by}` : ""}
+                  {view.finalized_at && (
+                    <>
+                      {" · "}
+                      <When iso={view.finalized_at} />
+                    </>
+                  )}
+                </>
+              ) : draft ? (
+                dirty ? "Unsaved changes" : editable ? "Click any line to change it" : "Being prepared"
+              ) : (
+                checked ? "Not made yet" : "Mark the task list done, then make it"
+              )}
             </p>
           </div>
         </div>
@@ -351,9 +357,6 @@ export function MomCard({
           <div className="flex flex-wrap items-center gap-2">
             {rendered && (
               <>
-                <Button variant="secondary" size="sm" onClick={async () => ((await copyText(draft.subject)) ? toast("Subject copied") : toast("Couldn't copy", "error"))}>
-                  Copy subject
-                </Button>
                 <Button variant="secondary" size="sm" onClick={async () => ((await copyRich(rendered.html, rendered.text)) ? toast("Mail copied — paste it into the mail body") : toast("Couldn't copy", "error"))}>
                   Copy mail
                 </Button>
@@ -364,85 +367,125 @@ export function MomCard({
                 )}
               </>
             )}
-            {(editable || (final && canManage)) && <span className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden />}
             {final && canManage && (
               <Button variant="secondary" size="sm" onClick={() => act({ action: "unfinalize" }, "final", "Back to draft — edit and finalize again")} disabled={!!busy}>
-                {busy === "final" ? <Spinner /> : <IconLock size={13} />} Unfinalize
+                {busy === "final" ? <Spinner /> : null} Unfinalize
               </Button>
             )}
             {isAdmin && editable && (
-              <Button variant="danger" size="sm" onClick={discard} disabled={!!busy} title="Remove this draft">
-                <IconTrash size={13} /> Discard
+              <Button variant="secondary" size="sm" onClick={discard} disabled={!!busy} title="Remove this draft" aria-label="Discard draft">
+                <IconTrash size={13} />
               </Button>
             )}
             {editable && dirty && (
               <Button variant="secondary" size="sm" onClick={saveEdits} disabled={!!busy}>
-                {busy === "save" ? <Spinner /> : null} Save changes
+                {busy === "save" ? <Spinner /> : null} Save
               </Button>
             )}
             {editable && (
               <Button size="sm" onClick={finalize} disabled={!!busy || total === 0}>
-                {busy === "final" ? <Spinner /> : <IconCheck size={14} />} Finalize MOM
+                {busy === "final" ? <Spinner /> : <IconCheck size={14} />} Finalize
               </Button>
             )}
           </div>
         )}
-        {editable && draft && total === 0 && <p className="w-full text-[11.5px] text-ink-subtle">Add at least one line to finalize — or make the MOM again.</p>}
       </header>
 
-      {canMake && !final && (settings || !draft) && (
-        <div className="border-b border-line/70 bg-canvas/50 px-3 py-3.5 sm:px-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:gap-x-5">
-            {format === "points" ? (
-              <p className="max-w-sm text-[12px] text-ink-muted">
-                <span className="font-medium text-ink">Discussion points</span> — app by app, each a short topic and what was decided. No dates. (Change the format in the series settings.)
+      {makingElsewhere && (
+        <div className="flex items-center gap-2.5 border-t border-line/70 bg-canvas/50 px-4 py-3 text-[12.5px] text-ink-muted sm:px-5">
+          <Spinner />
+          <span>
+            <span className="font-medium text-ink">{makingElsewhere.by}</span> is making the MOM right now — it will show here in a moment.
+          </span>
+        </div>
+      )}
+
+      {canMake && !final && !makingElsewhere && (settings || !draft) && (
+        <div className="border-t border-line/70">
+          <div className="grid gap-x-6 gap-y-4 px-4 py-4 text-[12.5px] sm:grid-cols-[9rem_minmax(0,1fr)] sm:px-5">
+            <p className="font-medium text-ink sm:pt-0.5">Format</p>
+            <div className="min-w-0">
+              <p className="font-medium text-ink">{format === "points" ? "Discussion points" : "With timeline"}</p>
+              <p className="mt-0.5 text-[12px] text-ink-subtle">
+                {format === "points"
+                  ? "App by app — each point a short topic and what was decided. No dates."
+                  : "App by app — tasks with the date they are due."}{" "}
+                Set per series in the series settings.
               </p>
-            ) : (
-              <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
-                Tasks to complete by
-                <DateInput value={deadline} onChange={setDeadline} clearable={false} />
-              </label>
-            )}
-            <div className="flex flex-col gap-2 pb-0.5">
-              <Switch checked={includeOpen} onChange={setIncludeOpen} label="Also list the meeting's other open tasks (carried tasks are always listed)" />
-              <Switch checked={includeDone} onChange={setIncludeDone} label="List tasks already completed" />
             </div>
-            <div className="flex flex-col items-stretch gap-1 sm:ml-auto sm:items-end">
-              <div className="flex items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
-                {draft && (
-                  <Button variant="secondary" size="sm" onClick={() => setSettings(false)}>
-                    Cancel
-                  </Button>
-                )}
-                <Button size="sm" onClick={make} disabled={!!busy || !deadline || (!checked && !draft)} title={!checked ? "Mark the task list done first" : undefined}>
-                  {busy === "make" ? <Spinner /> : null} {draft ? "Make again" : "Make MOM"}
-                </Button>
-              </div>
-              {!isAdmin && view.makes_left != null && <p className="text-[11.5px] text-ink-subtle">You can make it {view.makes_left} more time{view.makes_left === 1 ? "" : "s"} for this meeting.</p>}
+
+            {format !== "points" && (
+              <>
+                <p className="font-medium text-ink sm:pt-2">Tasks due by</p>
+                <div className="w-full max-w-[14rem]">
+                  <DateInput value={deadline} onChange={setDeadline} clearable={false} />
+                </div>
+              </>
+            )}
+
+            <p className="font-medium text-ink sm:pt-0.5">Also include</p>
+            <div className="flex min-w-0 flex-col gap-3">
+              <Switch checked={includeOpen} onChange={setIncludeOpen} label="The meeting's other open tasks" description="Pending tasks carried from earlier meetings are always included." />
+              <Switch checked={includeDone} onChange={setIncludeDone} label="Tasks already completed" />
             </div>
           </div>
-          {!checked && <p className="mt-2 text-[11.5px] text-amber-700">Mark the task list done first, so the MOM has every task.</p>}
+
+          <div className="flex flex-col gap-2 border-t border-line/70 bg-canvas/40 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+            <p className={cn("min-w-0 flex-1 text-[12px]", !checked ? "text-amber-700" : "text-ink-subtle")}>
+              {!checked
+                ? "Mark the task list done first, so the MOM has every task."
+                : !isAdmin && view.makes_left != null
+                  ? `You can make it ${view.makes_left} more time${view.makes_left === 1 ? "" : "s"} for this meeting.`
+                  : draft
+                    ? "Making it again rebuilds every line from the tasks as they are now."
+                    : "The lines are written from the checked tasks — this takes up to a minute."}
+            </p>
+            <div className="flex items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
+              {draft && (
+                <Button variant="secondary" size="sm" onClick={() => setSettings(false)} disabled={!!busy}>
+                  Cancel
+                </Button>
+              )}
+              <Button size="sm" onClick={make} disabled={!!busy || !deadline || (!checked && !draft)}>
+                {busy === "make" ? <Spinner /> : null} {busy === "make" ? "Making…" : draft ? "Make again" : "Make MOM"}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
       {!isAdmin && view.can_edit && !final && !draft && !canMake && (
-        <p className="border-b border-line/70 px-3 py-3 text-[12.5px] text-ink-subtle sm:px-4">You have made this meeting&apos;s MOM twice already — ask an admin to make it again.</p>
+        <p className="border-t border-line/70 px-4 py-3 text-[12.5px] text-ink-subtle sm:px-5">You have made this meeting&apos;s MOM twice already — ask an admin to make it again.</p>
       )}
 
-      {busy === "make" && !draft && (
-        <div className="flex items-center gap-2 px-3 py-8 text-[13px] text-ink-muted sm:px-4">
-          <Spinner /> Writing the lines…
+      {busy === "make" && (
+        <div className="flex items-center gap-2 border-t border-line/70 px-4 py-6 text-[13px] text-ink-muted sm:px-5">
+          <Spinner /> Writing the lines — this can take up to a minute. Keep this page open.
         </div>
       )}
 
       {draft && (
-        <div className={cn("px-2 py-3 sm:px-5 sm:py-5", final ? "bg-emerald-50/40" : "bg-canvas/60")}>
-          {editable && (
-            <div className="mx-auto mb-3 flex max-w-3xl flex-col gap-2">
-              {canMake && !settings && (
-                <button type="button" onClick={() => setSettings(true)} className="self-end text-[12px] text-ink-subtle hover:text-ink hover:underline">
-                  Make again with new tasks or a new date…
-                </button>
-              )}
+        <>
+          {/* The mail's envelope: subject and who it goes to. */}
+          <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-y border-line/70 bg-canvas/40 px-4 py-3 text-[12.5px] sm:px-5">
+            <dt className="text-ink-subtle">Subject</dt>
+            <dd className="flex min-w-0 items-start gap-1.5">
+              <EditableText value={draft.subject} editable={editable} onSave={(v) => edit((d) => ({ ...d, subject: v }))} className="min-w-0 font-semibold text-ink" />
+              <button type="button" onClick={async () => ((await copyText(draft.subject)) ? toast("Subject copied") : toast("Couldn't copy", "error"))} className="tap shrink-0 rounded p-0.5 text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Copy subject" title="Copy subject">
+                <IconCopy size={13} />
+              </button>
+            </dd>
+            {isAdmin && (
+              <>
+                <dt className="text-ink-subtle">To</dt>
+                <dd className="min-w-0 truncate text-ink-muted" title={draft.recipients.map((r) => r.email).join(", ")}>
+                  {draft.recipients.length ? draft.recipients.map((r) => r.name || r.email).join(", ") : <span className="text-ink-subtle">Add the people in the mail</span>}
+                </dd>
+              </>
+            )}
+          </dl>
+
+          {editable && (!checked || draft.warning || (canMake && !settings)) && (
+            <div className="flex flex-col gap-2 px-4 pt-3 sm:px-5">
               {!checked && (
                 <p className="flex items-start gap-1.5 rounded-md bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
                   <IconAlert size={13} className="mt-0.5 shrink-0" /> The task list is open again. Add what was missed, mark it done, then make the MOM again.
@@ -453,79 +496,81 @@ export function MomCard({
                   <IconAlert size={13} className="mt-0.5 shrink-0" /> {draft.warning}
                 </p>
               )}
+              {canMake && !settings && (
+                <button type="button" onClick={() => setSettings(true)} className="self-end text-[12px] text-ink-subtle hover:text-ink hover:underline">
+                  Make again with new tasks or a new date…
+                </button>
+              )}
             </div>
           )}
 
-          <article className={cn("mx-auto max-w-3xl overflow-hidden rounded-lg border bg-surface shadow-sm", final ? "border-emerald-200" : "border-line")}>
-            <div className="flex flex-col gap-1 border-b border-line/70 bg-canvas/40 px-4 py-2.5 text-[12.5px] sm:px-6">
-              {isAdmin && (
-                <div className="flex min-w-0 gap-2">
-                  <span className="w-14 shrink-0 text-ink-subtle">To</span>
-                  <span className="min-w-0 truncate text-ink-muted">
-                    {draft.recipients.length ? draft.recipients.map((r) => r.name || r.email).join(", ") : "No members on this meeting — add them in the mail"}
-                  </span>
-                </div>
-              )}
-              <div className="flex min-w-0 gap-2">
-                <span className="w-14 shrink-0 text-ink-subtle">Subject</span>
-                <EditableText value={draft.subject} editable={editable} onSave={(v) => edit((d) => ({ ...d, subject: v }))} className="min-w-0 font-semibold text-ink" />
-              </div>
-            </div>
-
-            <div className="break-words px-4 py-4 text-[13.5px] leading-relaxed text-ink sm:px-6 sm:py-5">
+          {/* The mail itself, as it will read. */}
+          <div className="break-words px-4 py-5 text-[13.5px] leading-[1.65] text-ink sm:px-5 sm:py-6">
+            <div className="max-w-[78ch]">
               <EditableText value={draft.greeting} editable={editable} onSave={(v) => edit((d) => ({ ...d, greeting: v }))} />
-              <div className="mt-2">
+              <div className="mt-2 text-ink-muted">
                 <EditableText value={draft.intro} editable={editable} multiline onSave={(v) => edit((d) => ({ ...d, intro: v }))} />
               </div>
-              {total === 0 && <p className="mt-3 text-ink-subtle">No tasks to list.</p>}
+              {total === 0 && <p className="mt-4 text-ink-subtle">No tasks to list.</p>}
 
-              {draft.groups.map((g, gi) => (
-                <div key={g.app ?? "all"} className={cn("mt-5", gi > 0 && "border-t border-line/70 pt-5")}>
-                  {g.app && <p className="mb-1.5 text-[14.5px] font-bold text-ink underline underline-offset-4">{g.app}</p>}
-                  {g.sections.map((s, si) => (
-                    <div key={s.key} className={cn(s.key !== "points" && "mt-2")}>
-                      {s.heading && <p className="font-semibold">{s.heading}</p>}
-                      <ul className={cn("ml-4 list-disc sm:ml-5", s.key === "points" && "space-y-1.5")}>
-                        {s.lines.map((l) => (
-                          <li key={l.task_id || l.text} className="group">
-                            <span className="inline-flex w-full max-w-full items-start gap-1">
-                              <span className="min-w-0 flex-1">
-                                {s.key === "points" && l.topic !== undefined && (
-                                  <>
-                                    <EditableText value={l.topic || "Topic"} editable={editable} className="font-semibold" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))} />
-                                    <span className="font-semibold">: </span>
-                                  </>
-                                )}
-                                <EditableText value={l.text} editable={editable} multiline onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, text: v } : x)))} />
-                              </span>
-                              {editable && (
-                                <button
-                                  type="button"
-                                  onClick={() => mapLine(gi, si, (ls) => ls.filter((x) => x !== l))}
-                                  className="mt-0.5 shrink-0 rounded p-1 text-ink-subtle opacity-60 hover:bg-canvas sm:p-0.5 sm:opacity-40 hover:text-red-600 hover:opacity-100 focus:opacity-100 group-hover:opacity-100"
-                                  aria-label="Leave this line out"
-                                  title="Leave this line out"
-                                >
-                                  <IconX size={12} />
-                                </button>
-                              )}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <div className="mt-6 flex flex-col gap-7">
+                {draft.groups.map((g, gi) => {
+                  const count = g.sections.reduce((n, s) => n + s.lines.length, 0);
+                  return (
+                    <section key={g.app ?? "all"}>
+                      {g.app && (
+                        <div className="mb-3 flex items-baseline gap-2 border-b border-line/80 pb-1.5">
+                          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{g.app}</h3>
+                          <span className="text-[11.5px] text-ink-subtle">
+                            {count} {format === "points" ? (count === 1 ? "point" : "points") : count === 1 ? "task" : "tasks"}
+                          </span>
+                        </div>
+                      )}
+                      {g.sections.map((s, si) => (
+                        <div key={s.key} className={cn(s.key !== "points" && "mt-3 first:mt-0")}>
+                          {s.heading && <p className="mb-1 text-[13px] font-semibold text-ink">{s.heading}</p>}
+                          <ul className="ml-5 list-disc space-y-1.5 marker:text-ink-subtle">
+                            {s.lines.map((l) => (
+                              <li key={l.task_id || l.text} className="group pl-0.5">
+                                <span className="inline-flex w-full max-w-full items-start gap-1">
+                                  <span className="min-w-0 flex-1">
+                                    {s.key === "points" && l.topic !== undefined && (
+                                      <>
+                                        <EditableText value={l.topic || "Topic"} editable={editable} className="font-semibold" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))} />
+                                        <span className="font-semibold">: </span>
+                                      </>
+                                    )}
+                                    <EditableText value={l.text} editable={editable} multiline onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, text: v } : x)))} />
+                                  </span>
+                                  {editable && (
+                                    <button
+                                      type="button"
+                                      onClick={() => mapLine(gi, si, (ls) => ls.filter((x) => x !== l))}
+                                      className="mt-0.5 shrink-0 rounded p-1 text-ink-subtle opacity-60 hover:bg-canvas sm:p-0.5 sm:opacity-0 hover:text-red-600 hover:opacity-100 focus:opacity-100 group-hover:opacity-100"
+                                      aria-label="Leave this line out"
+                                      title="Leave this line out"
+                                    >
+                                      <IconX size={12} />
+                                    </button>
+                                  )}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </section>
+                  );
+                })}
+              </div>
 
-              <div className="mt-6">
-                <p>Best regards,</p>
+              <div className="mt-8">
+                <p className="text-ink-muted">Best regards,</p>
                 <p className="font-semibold">{signer.name}</p>
               </div>
             </div>
-          </article>
-          {editable && <p className="mx-auto mt-2 max-w-3xl text-[11.5px] text-ink-subtle">Signed with the name of whoever copies or sends it.</p>}
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

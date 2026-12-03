@@ -1,0 +1,194 @@
+import { generateJson, type GeminiPart } from "@/lib/gemini";
+import { LANGUAGE } from "@/lib/transcript/language";
+import { parseHead, extractOpus } from "@/lib/transcript/webm-opus";
+import { muxOggOpus, makeOpusHead, isOpusHead } from "@/lib/transcript/ogg";
+import { LIMITS } from "@/lib/domain";
+
+/**
+ * Tasks spoken (or pasted as rough notes) inside a meeting, turned into clean task drafts for the
+ * person to check before anything is created; and the "Fix wording" of one typed task.
+ * The AI only words what was said: it never adds a detail, a person or a date.
+ */
+
+export interface TaskDraft {
+  title: string;
+  description: string;
+  /** What was said for this task, in the speaker's own words (to check the meaning wasn't lost). */
+  heard: string;
+  /** A name exactly from the people list, when the task was clearly given to someone. */
+  owner: string | null;
+  /** An app name exactly from the app list, when the task is clearly about one app. */
+  app: string | null;
+  /** YYYY-MM-DD when a deadline was said. */
+  due: string | null;
+}
+
+export interface DraftContext {
+  people: string[];
+  apps: string[];
+  /** Today in India, YYYY-MM-DD, with its weekday (to turn "Friday" into a date). */
+  today: string;
+  meetingTitle: string;
+}
+
+/** Longest dictation (the browser stops at 10 minutes; a little slack for the container). */
+export const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
+export const MAX_NOTES_CHARS = 12_000;
+const MAX_DRAFTS = 40;
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Plain-English task wording: the same rules for spoken tasks, notes and "Fix wording". */
+const WORDING = [
+  "Keep the MEANING exactly. Translate what was meant, not word by word. Never add a detail, reason, step, person, app or date that was not said, and never drop a concrete detail that was said.",
+  "Keep the team's own terms exactly: screen, report, module, feature and app names, product words (KBY, MiniFASNet, punch, liveness…), numbers, versions and prices.",
+  "Simple, everyday English that the whole team understands — the way a team member writes a task. Correct grammar and spelling. No filler words, no formal or fancy words (never \"facilitate\", \"leverage\", \"streamline\", \"ensure\", \"robust\", \"seamless\", \"utilise\", \"comprehensive\").",
+  "title: one short line, at most about 12 words, starting with a verb (\"Add\", \"Fix\", \"Show\", \"Check\", \"Remove\", \"Change\", \"Finalise\", \"Discuss\"), no full stop at the end. Do NOT start it with a person's name or an app name.",
+  "description: only the details that were said and that the title doesn't already carry (which screen, what exactly, a condition, who provides what) — one to three short sentences, each ending with a full stop. Empty when the title says it all. No greetings, no \"as discussed\".",
+  "No emojis, no markdown, no status words.",
+];
+
+const SCHEMA = {
+  type: "object",
+  properties: {
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+          heard: { type: "string" },
+          owner: { type: "string", nullable: true },
+          app: { type: "string", nullable: true },
+          due: { type: "string", nullable: true },
+        },
+        required: ["title", "description", "heard", "owner", "app", "due"],
+      },
+    },
+  },
+  required: ["tasks"],
+};
+
+function system(ctx: DraftContext, from: "audio" | "notes"): string {
+  const wd = WEEKDAYS[new Date(`${ctx.today}T12:00:00Z`).getUTCDay()];
+  return [
+    from === "audio"
+      ? `A team lead is DICTATING the tasks given in the meeting "${ctx.meetingTitle}", one after another. Turn every task they say into a task for the team's task tracker.`
+      : `These are rough notes of the tasks given in the meeting "${ctx.meetingTitle}" (typed fast, often in Gujarati or Gujarati-English, with spelling mistakes). Turn every task in them into a task for the team's task tracker.`,
+    ...(from === "audio" ? LANGUAGE : ["The notes may be Gujarati (in Gujarati or Latin letters), Hindi or English, mixed. Read them for meaning."]),
+    "",
+    "Rules:",
+    "- One task per thing to be done. Split a sentence that gives two different jobs; join what is said twice about the same job into one task. Leave out chit-chat, thinking aloud, corrections (\"no, not that…\") — use what they settled on.",
+    "- A decision with nothing to do is not a task, unless it is said as one.",
+    "- Keep who does what exactly as said: an instruction for everyone meanwhile (\"abhi default values thi chalavanu\") stays separate from the job one person does in parallel.",
+    ...WORDING.map((r) => `- ${r}`),
+    `- heard: what was said for this task, in the ${from === "audio" ? "speaker's" : "notes'"} own words and language (Gujarati in Latin letters is fine), shortened to at most 200 characters.`,
+    `- owner: ONLY when the task is clearly given to someone (named or addressed: "Yashbhai, tame…", "Kishan karshe") AND that person is in the people list below; write the name exactly as in the list. "bhai", "ben", "sir" are not part of the name. Unclear, or not in the list: null. Never guess.`,
+    "- app: ONLY when the task is clearly about one app named for it and that app is in the app list below; write it exactly as in the list. Otherwise null.",
+    `- due: ONLY when a deadline was said, as a date YYYY-MM-DD. Today is ${wd}, ${ctx.today} (India). "kale" = tomorrow, "parmdivas" = the day after, "Friday sudhi" = the coming Friday (next week's if today is Friday), "aavta week" = next Monday, "aavti meeting" / "next meeting" = null. Otherwise null.`,
+    `- At most ${MAX_DRAFTS} tasks. Nothing to do was said: an empty list.`,
+    "",
+    ctx.people.length ? `People (the ONLY possible owners): ${ctx.people.join(", ")}.` : "No people list: owner is always null.",
+    ctx.apps.length ? `Apps (the ONLY possible apps): ${ctx.apps.join(", ")}.` : "No app list: app is always null.",
+  ].join("\n");
+}
+
+const oneLine = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const para = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max) : "");
+
+/** The model's answer, checked: names and apps only from the lists, real dates, bounded sizes. */
+export function cleanDrafts(raw: unknown, ctx: DraftContext): TaskDraft[] {
+  const list = raw && typeof raw === "object" && Array.isArray((raw as { tasks?: unknown }).tasks) ? ((raw as { tasks: unknown[] }).tasks) : [];
+  const pick = (v: unknown, from: string[]) => {
+    const s = oneLine(v, 120).toLowerCase();
+    return (s && from.find((x) => x.toLowerCase() === s)) || null;
+  };
+  const out: TaskDraft[] = [];
+  for (const r of list.slice(0, MAX_DRAFTS)) {
+    if (!r || typeof r !== "object") continue;
+    const t = r as Record<string, unknown>;
+    const title = oneLine(t.title, LIMITS.title).replace(/[.。]+$/, "");
+    if (!title) continue;
+    const due = typeof t.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.due) && !Number.isNaN(Date.parse(t.due)) && t.due >= ctx.today ? t.due : null;
+    out.push({
+      title: title.charAt(0).toUpperCase() + title.slice(1),
+      description: para(t.description, 2000),
+      heard: oneLine(t.heard, 240),
+      owner: pick(t.owner, ctx.people),
+      app: pick(t.app, ctx.apps),
+      due,
+    });
+  }
+  return out;
+}
+
+/**
+ * A browser recording as audio the AI reads: Chrome/Edge/Firefox record WebM, which is rewrapped
+ * as Ogg Opus (no re-encoding); Safari's MP4/AAC goes as it is.
+ */
+export async function audioPart(bytes: Uint8Array, mime: string): Promise<GeminiPart | null> {
+  if (!bytes.length) return null;
+  const base = mime.split(";")[0].trim().toLowerCase();
+  if (base.endsWith("/webm")) {
+    const parsed = parseHead(bytes);
+    if (!parsed || !("info" in parsed)) return null;
+    const { info } = parsed;
+    const body = new Blob([bytes.slice(info.firstCluster)]).stream();
+    const { packets } = await extractOpus(body, info, 0, Number.POSITIVE_INFINITY);
+    if (!packets.length) return null;
+    const head = isOpusHead(info.codecPrivate) ? info.codecPrivate : makeOpusHead(info.channels);
+    return { inline_data: { mime_type: "audio/ogg", data: Buffer.from(muxOggOpus(head, packets)).toString("base64") } };
+  }
+  const ok = ["audio/mp4", "audio/aac", "audio/ogg", "audio/mpeg", "audio/wav", "audio/x-m4a"];
+  if (!ok.includes(base)) return null;
+  return { inline_data: { mime_type: base === "audio/x-m4a" ? "audio/mp4" : base, data: Buffer.from(bytes).toString("base64") } };
+}
+
+export async function draftTasks(input: { audio: GeminiPart } | { notes: string }, ctx: DraftContext): Promise<TaskDraft[]> {
+  const from = "audio" in input ? "audio" : "notes";
+  const parts: GeminiPart[] = "audio" in input ? [input.audio, { text: "List the tasks dictated in this recording." }] : [{ text: `Notes:\n"""\n${input.notes}\n"""` }];
+  const raw = await generateJson<unknown>(parts, {
+    system: system(ctx, from),
+    schema: SCHEMA,
+    temperature: 0.2,
+    maxOutputTokens: 8192,
+    attemptMs: 60_000,
+    deadline: Date.now() + 100_000,
+  });
+  return cleanDrafts(raw, ctx);
+}
+
+/* ---------------- Fix wording (one typed task) ---------------- */
+
+const POLISH_SCHEMA = {
+  type: "object",
+  properties: { title: { type: "string" }, description: { type: "string" } },
+  required: ["title", "description"],
+};
+
+export async function polishTask(title: string, description: string): Promise<{ title: string; description: string }> {
+  const raw = await generateJson<{ title?: unknown; description?: unknown }>(
+    [{ text: `Title:\n${title}\n\nDescription:\n${description || "(empty)"}` }],
+    {
+      system: [
+        "Rewrite one task of a software team's task tracker in clear, correct, simple English. The text may be Gujarati or Hindi (in their own script or Latin letters), English, or a mix, with spelling mistakes.",
+        "",
+        "Rules:",
+        ...WORDING.map((r) => `- ${r}`),
+        "- A title or description that is already clear stays almost exactly as it is — fix only what is wrong.",
+        "- Keep line breaks and lists of the description where they help. An empty description stays empty.",
+      ].join("\n"),
+      schema: POLISH_SCHEMA,
+      temperature: 0.2,
+      maxOutputTokens: 4096,
+      attemptMs: 30_000,
+      deadline: Date.now() + 45_000,
+    },
+  );
+  const t = oneLine(raw?.title, LIMITS.title).replace(/[.。]+$/, "");
+  return {
+    title: t ? t.charAt(0).toUpperCase() + t.slice(1) : title,
+    description: description.trim() ? para(raw?.description, LIMITS.description) || description : "",
+  };
+}

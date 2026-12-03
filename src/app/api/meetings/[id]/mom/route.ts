@@ -68,24 +68,21 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (adminOnly ? u.role !== "admin" : !canEdit) return NextResponse.json({ error: adminOnly ? "Only an admin can do that" : "You can't edit this MOM" }, { status: 403 });
   const b = b0;
   const me = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
+  // The copy the person was looking at (its saved stamp): a change made by someone else since is never overwritten.
+  const base = typeof b.base === "string" || b.base === null ? (b.base as string | null) : undefined;
   let r;
   if (b.action === "make") {
     const limited = await rateLimited(u.uid, "mom", 15, 600);
     if (limited) return limited;
-    // A MOM editor makes it at most twice per meeting (each time costs AI allowance and replaces edits).
-    if (u.role !== "admin") {
-      const cur = await readMom(m.id);
-      if (cur && makesLeft(u, cur) === 0) return fail(`You can make this meeting's MOM ${EDITOR_MAKES} times — edit the lines instead, or ask an admin`, 429);
-    }
     const deadline = b.deadline == null || b.deadline === "" ? null : parseDate(b.deadline);
     if (b.deadline && !deadline) return fail("Pick a valid date");
-    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me, countFor: u.role === "admin" ? undefined : u.uid });
-  } else if (b.action === "save") r = await saveDraft(m.id, b.draft);
+    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me, countFor: u.role === "admin" ? undefined : u.uid, makeLimit: EDITOR_MAKES });
+  } else if (b.action === "save") r = await saveDraft(m.id, b.draft, base);
   else if (b.action === "finalize" || b.action === "unfinalize") {
-    r = await setFinal(m.id, b.action === "finalize", me);
+    r = await setFinal(m.id, b.action === "finalize", me, base);
     if (!("error" in r)) after(() => logActivity({ action: `meeting.mom.${b.action}`, entityType: "meeting", entityId: m.id, summary: `${b.action === "finalize" ? "Finalized" : "Unfinalized"} the MOM of “${m.title}”` }));
   } else if (b.action === "discard") {
-    r = await discardDraft(m.id);
+    r = await discardDraft(m.id, base);
     if (!("error" in r)) after(() => logActivity({ action: "meeting.mom.discard", entityType: "meeting", entityId: m.id, summary: `Discarded the MOM draft of “${m.title}”` }));
   } else return fail("Unknown action");
   if ("error" in r) return fail(r.error, r.status);

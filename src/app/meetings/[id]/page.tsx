@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useRef } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { useLeave } from "@/lib/nav-history";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -21,6 +21,8 @@ import { StickyAside } from "@/components/ui/sticky-aside";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
 import { AddTaskSheet } from "@/components/add-task-sheet";
 import { MeetingFollowUp } from "@/components/meeting-given";
+import { VoiceTasksButton } from "@/components/meeting-voice-button";
+import type { GivenPack } from "@/app/api/meetings/[id]/given/route";
 import { SectionBoundary } from "@/components/section-boundary";
 import { SeriesBadge, ScopeLabel, MeetingStatusBadge } from "@/components/meeting-series";
 import { useToast } from "@/components/ui/toast";
@@ -89,6 +91,16 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
   const readOnly = finalized;
   const canUnpin = isAdmin && !finalized;
   const canAdd = !finalized;
+  // Voice tasks: once the meeting has started (tasks are then given in it), for admins and its MOM editors.
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    const left = Date.parse(m.held_at) - Date.now();
+    if (left > 12 * 3600_000) return; // too far: opening the page later shows it
+    const t = window.setTimeout(() => setStarted(true), Math.max(0, left + 500));
+    return () => window.clearTimeout(t);
+  }, [m.held_at]);
+  const { data: given } = useCachedFetch<GivenPack>(started && canAdd ? `/api/meetings/${m.id}/given` : null);
+  const canVoice = started && canAdd && (isAdmin || !!given?.can_check);
   const [noteTask, setNoteTask] = useState<TaskCard | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -224,6 +236,16 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             >
               <IconPlus size={14} /> New task
             </Button>
+          )}
+          {canVoice && (
+            <VoiceTasksButton
+              meeting={m}
+              seriesName={pack.series?.name ?? null}
+              onCreated={() => {
+                mutate(cacheKey);
+                mutate(`/api/meetings/${m.id}/given`);
+              }}
+            />
           )}
           {canAdd && (
             <Button variant="secondary" size="sm" onClick={() => setAdding(true)} title="Pin a task that already exists to this meeting's agenda (to discuss it). A task given in this meeting: use New task.">

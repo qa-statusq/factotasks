@@ -18,7 +18,8 @@ import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/cn";
 import { LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
-import { IconAndroid, IconApple, IconCheck, IconSearch } from "@/components/ui/icons";
+import { IconAndroid, IconApple, IconCheck, IconSearch, IconSparkle } from "@/components/ui/icons";
+import { postJson } from "@/lib/http";
 import { Segmented } from "@/components/ui/segmented";
 import type { AppOverview, UserBrief } from "@/lib/types";
 
@@ -476,6 +477,14 @@ export function TaskFormSheet({
         <Field label="Description" hint="Steps, links, acceptance criteria. Plain text — links and T-12 references become clickable.">
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="What needs to happen?" maxLength={LIMITS.description} />
         </Field>
+        <FixWording
+          title={title}
+          description={description}
+          onUse={(t, d) => {
+            setTitle(t);
+            setDescription(d);
+          }}
+        />
 
         <Field label="Where it ships">
           {appsData ? <TargetPicker apps={apps} value={targets} onChange={changeTargets} general={generalApps} onGeneral={changeGeneral} /> : appsErr ? <LoadError title="Couldn't load the apps" onRetry={appsRetry} /> : <div className={cn(controlClass, "flex h-10 items-center gap-2 text-ink-subtle")}><Spinner className="h-3.5 w-3.5" /> Loading apps…</div>}
@@ -543,5 +552,71 @@ export function TaskFormSheet({
         <button type="submit" className="hidden" aria-hidden tabIndex={-1} />
       </form>
     </Sheet>
+  );
+}
+
+/**
+ * "Fix wording": the title and description in clear, simple English (Gujarati / mixed text is fine),
+ * shown next to the original — nothing changes until "Use this".
+ */
+function FixWording({ title, description, onUse }: { title: string; description: string; onUse: (title: string, description: string) => void }) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [offer, setOffer] = useState<{ title: string; description: string; from: string } | null>(null);
+  const source = `${title}\u0000${description}`;
+  // An offer for text that has since been edited is out of date: dropped.
+  const shown = offer && offer.from === source ? offer : null;
+  const empty = !title.trim() && !description.trim();
+
+  async function fix() {
+    setBusy(true);
+    const r = await postJson<{ title?: string; description?: string; error?: string }>("/api/tasks/polish", { title, description }, "POST", 50_000);
+    setBusy(false);
+    if (!r.ok || typeof r.data?.title !== "string") return toast(r.data?.error || "Couldn't fix the wording — try again", "error");
+    const t = r.data.title;
+    const d = r.data.description ?? "";
+    if (t === title.trim() && d === description.trim()) return toast("The wording already reads well");
+    setOffer({ title: t, description: d, from: source });
+  }
+
+  if (shown)
+    return (
+      <div className="-mt-1 overflow-hidden rounded-lg border border-line bg-canvas/50">
+        <div className="flex items-center gap-1.5 border-b border-line/70 px-3 py-2 text-[12px] font-semibold text-ink">
+          <IconSparkle size={13} className="text-ink-muted" /> Suggested wording
+        </div>
+        <div className="flex flex-col gap-1 px-3 py-2.5 text-[13px]">
+          <p className="font-semibold text-ink">{shown.title}</p>
+          {shown.description && <p className="whitespace-pre-line text-ink-muted">{shown.description}</p>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line/70 px-3 py-2">
+          <Button type="button" variant="secondary" size="sm" onClick={() => setOffer(null)}>
+            Keep mine
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              onUse(shown.title, shown.description);
+              setOffer(null);
+            }}
+          >
+            <IconCheck size={13} /> Use this
+          </Button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="-mt-2 flex justify-end">
+      <button
+        type="button"
+        onClick={fix}
+        disabled={busy || empty}
+        title={empty ? "Write the task first" : "Rewrite the title and description in clear, simple English — you choose whether to use it"}
+        className="tap inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-canvas hover:text-ink disabled:opacity-50 disabled:hover:bg-transparent"
+      >
+        {busy ? <Spinner /> : <IconSparkle size={13} />} {busy ? "Fixing…" : "Fix wording"}
+      </button>
+    </div>
   );
 }

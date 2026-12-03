@@ -95,6 +95,11 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 18-min pieces (inline, no upload) all sent at once (one per key) + one text merge (falls back to the pieces' points).
   Driven in the background by `components/transcript-runner` (any open tab, one per browser) and by the store-check cron
   (`advanceIdle`) when no tab is open. `lib/gemini.ts`: minimal thinking; a busy/slow model hands over to the next at once; 429 rotates keys.
+- Voice tasks (`components/meeting-voice-tasks`, `lib/task-drafts.ts`, `/api/meetings/[id]/task-drafts`): admins and MOM editors
+  speak (up to 10 min, WebM rewrapped to Ogg) or paste notes -> Gemini drafts (title, description, heard, owner/app only from the
+  lists, due as a date) -> review list (people, app, due per task; kept in localStorage) -> created one by one via POST /api/tasks
+  (a created row locks, so a retry never duplicates). "Fix wording" in the task form (`/api/tasks/polish`, everyone) only offers.
+- MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
 - A released version shows in ONE meeting: the one whose window holds `releases.marked_released_at` (042, set by trigger;

@@ -72,9 +72,14 @@ const handler: Handler = (c: Call) => {
     return { data: { id: MID, title: "Weekly sync · 26 Nov 2026", held_at: "2026-11-26T05:30:00Z", series_id: state.series ? "s1" : null, mom: state.mom, series: state.series } };
   }
   if (c.table === "meetings" && c.ops[0][0] === "update") {
+    // Compare-and-set like the real query: only when the saved stamp is still the one read.
+    const cur = (state.mom as { updated_at?: string } | null)?.updated_at ?? null;
+    const f = c.ops.find((o) => o[0] === "filter");
+    const expect = f ? (f[1][2] as string) : null;
+    if (cur !== expect) return { data: [] };
     saved = (c.ops[0][1][0] as { mom: unknown }).mom;
     state.mom = saved;
-    return {};
+    return { data: [{ id: MID }] };
   }
   if (c.table === "meeting_series" && c.ops[0][0] === "select") return { data: { mom_editor_ids: ["s-editor"] } };
   if (c.table === "tasks" && c.ops[0][1][0] === "id") return { data: state.given.map((id) => ({ id })) };
@@ -257,7 +262,37 @@ describe("buildMom", () => {
     v = ok(await discardDraft(MID));
     expect(v.draft).toBeNull();
     expect(v.makes).toEqual({ ed1: 2 });
-    expect(state.mom).toEqual({ makes: { ed1: 2 } });
+    expect(state.mom).toMatchObject({ makes: { ed1: 2 } });
+  });
+
+  it("two people at once: a make in progress blocks the other, and a stale copy never overwrites", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    // Someone is making it right now.
+    state.mom = { making: { by: "Yash", at: new Date().toISOString() }, updated_at: "2026-12-03T10:00:00.000Z" };
+    const busy = await buildMom(MID, { deadline: DEADLINE, signer: "Sanket" });
+    expect(busy).toMatchObject({ status: 409 });
+    expect((busy as { error: string }).error).toMatch(/Yash is making/);
+    // A mark left by a request that died no longer blocks.
+    state.mom = { making: { by: "Yash", at: new Date(Date.now() - 10 * 60_000).toISOString() }, updated_at: "2026-12-03T10:00:00.000Z" };
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "Sanket" }));
+    expect(v.making).toBeNull();
+    expect((state.mom as { making?: unknown }).making).toBeNull();
+    // An edit made on an older copy is refused; on the current copy it saves.
+    const { saveDraft, setFinal } = await import("@/lib/mom");
+    expect(await saveDraft(MID, v.draft, "2026-01-01T00:00:00.000Z")).toMatchObject({ status: 409 });
+    const saved2 = ok(await saveDraft(MID, v.draft, v.updated_at));
+    // Finalizing twice (two people clicking together) is harmless.
+    const f1 = ok(await setFinal(MID, true, "A", saved2.updated_at));
+    expect(ok(await setFinal(MID, true, "B", saved2.updated_at)).finalized_by).toBe("A");
+    expect(f1.finalized_by).toBe("A");
+  });
+
+  it("an editor's third make is refused", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    state.mom = { makes: { ed1: 2 }, updated_at: "2026-12-03T10:00:00.000Z" };
+    expect(await buildMom(MID, { deadline: DEADLINE, signer: "E", countFor: "ed1", makeLimit: 2 })).toMatchObject({ status: 429 });
   });
 
   it("a greeting edited in one format isn't carried into the other", async () => {

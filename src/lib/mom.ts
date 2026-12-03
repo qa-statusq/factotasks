@@ -74,7 +74,18 @@ interface MomState {
   updated_at?: string;
   /** How many times each MOM editor (not admins) has made it: they may twice per meeting. */
   makes?: Record<string, number>;
+  /** Someone is making it right now (the AI wording takes a while): everyone else waits. */
+  making?: { by: string; at: string } | null;
 }
+
+/** A "making" mark older than this is from a request that died: it no longer blocks. */
+export const MAKING_STALE_MS = 150_000;
+const makingNow = (c: MomState) => (c.making && Date.now() - Date.parse(c.making.at) < MAKING_STALE_MS ? c.making : null);
+const busyFail = (c: MomState): Fail | null => {
+  const mk = makingNow(c);
+  return mk ? { error: `${mk.by} is making the MOM right now — it will show here in a moment`, status: 409 } : null;
+};
+const STALE: Fail = { error: "Someone else just changed the MOM — showing the latest. Try again.", status: 409 };
 
 /** What the meeting page gets. */
 export interface MomView {
@@ -93,6 +104,8 @@ export interface MomView {
   makes?: Record<string, number>;
   /** For the person asking: makes left (null = no limit, admins). */
   makes_left?: number | null;
+  /** Who is making it right now (others wait); null when nobody. */
+  making: { by: string; at: string } | null;
 }
 
 type Fail = { error: string; status: number };
@@ -261,17 +274,26 @@ function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView
     include_open: !!c.include_open,
     template,
     makes: c.makes ?? {},
+    making: makingNow(c),
   };
 }
 
-async function save(meetingId: string, next: MomState | null): Promise<Fail | null> {
-  const { error } = await getSupabase().from("meetings").update({ mom: next }).eq("id", meetingId);
+/**
+ * Write the MOM only if nobody changed it since it was read (compare-and-set on its updated_at
+ * stamp): two people clicking at the same moment can't overwrite each other — the second is told.
+ */
+async function save(meetingId: string, next: MomState | null, was: MomState): Promise<Fail | null> {
+  let q = getSupabase().from("meetings").update({ mom: next }).eq("id", meetingId);
+  q = was.updated_at ? q.filter("mom->>updated_at", "eq", was.updated_at) : q.or("mom.is.null,mom->>updated_at.is.null");
+  const { data, error } = await q.select("id");
   if (error) {
     console.error("[mom] save failed:", error);
     return { error: "Couldn't save the MOM", status: 500 };
   }
-  return null;
+  return Array.isArray(data) && data.length ? null : STALE;
 }
+/** The caller saw an older copy than the saved one (its base stamp): refuse instead of overwriting. */
+const staleBase = (c: MomState, base: string | null | undefined) => base !== undefined && (base ?? null) !== (c.updated_at ?? null);
 
 /** The saved mail and the settings to make it with. */
 export async function readMom(meetingId: string): Promise<MomView | null> {
@@ -280,12 +302,39 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; signer: string; countFor?: string }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; signer: string; countFor?: string; makeLimit?: number }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
   const { m, series, state, heldYmd, template: tpl } = s;
   if (state.status === "final") return { error: "The MOM is finalized — unfinalize it first to make it again", status: 409 };
+  const busy = busyFail(state);
+  if (busy) return busy;
+  if (opts.countFor && (state.makes?.[opts.countFor] ?? 0) >= (opts.makeLimit ?? Infinity))
+    return { error: `You can make this meeting's MOM ${opts.makeLimit} times — edit the lines instead, or ask an admin`, status: 429 };
+  // Claim it: the mark goes in only if nobody changed the MOM since it was read, so of two
+  // people clicking "Make" together exactly one goes ahead; the other is told who is making it.
+  const claimAt = new Date().toISOString();
+  const claimed: MomState = { ...state, making: { by: opts.signer, at: claimAt }, updated_at: claimAt };
+  const claimErr = await save(meetingId, claimed, state);
+  if (claimErr) {
+    if (claimErr !== STALE) return claimErr;
+    const again = await loadState(meetingId);
+    return (again && busyFail(again.state)) || STALE;
+  }
+  // Any failure below hands the claim back (the saved MOM stays as it was).
+  const release = async <T,>(r: T): Promise<T> => {
+    await save(meetingId, { ...state, making: null, updated_at: new Date().toISOString() }, claimed);
+    return r;
+  };
+  try {
+    return await makeClaimed();
+  } catch (e) {
+    await release(null);
+    throw e;
+  }
+
+  async function makeClaimed(): Promise<MomView | Fail> {
   const deadline = opts.deadline && /^\d{4}-\d{2}-\d{2}$/.test(opts.deadline) ? opts.deadline : defaultDeadline(heldYmd, series?.recur_weekday ?? null);
   const includeDone = !!opts.includeDone;
   const includeOpen = !!opts.includeOpen;
@@ -296,14 +345,14 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     sb.rpc("meeting_pack", { p_meeting: meetingId, p_user: null }),
     sb.from("tasks").select("id").eq("origin_meeting_id", meetingId).limit(500),
   ]);
-  if (pack.error || given.error) return { error: "Couldn't read the meeting's tasks", status: 500 };
+  if (pack.error || given.error) return release({ error: "Couldn't read the meeting's tasks", status: 500 } as Fail);
   const p = (pack.data ?? {}) as { pending?: { id: string }[]; carried?: string[]; window?: { from: string } };
   const ids = [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(p.carried ?? []), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
   // Their state NOW (the mail goes out after the meeting).
   const cards: TaskCard[] = [];
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await sb.from("tasks").select("task_card").in("id", ids.slice(i, i + 200));
-    if (error) return { error: "Couldn't read the tasks", status: 500 };
+    if (error) return release({ error: "Couldn't read the tasks", status: 500 } as Fail);
     for (const r of data ?? []) cards.push(r.task_card as TaskCard);
   }
   // "Completed": done since the previous meeting (any time, for a first meeting).
@@ -401,9 +450,10 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   for (const t of cards) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes };
-  const err = await save(meetingId, next);
+  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
+  }
 }
 
 /** An edited mail from the browser: same shape, bounded sizes, nothing else kept. */
@@ -442,40 +492,51 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
 }
 
 /** Save the admin's edits (drafts only). */
-export async function saveDraft(meetingId: string, raw: unknown): Promise<MomView | Fail> {
+export async function saveDraft(meetingId: string, raw: unknown, base?: string | null): Promise<MomView | Fail> {
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
   const c = s.state;
+  const busy = busyFail(c);
+  if (busy) return busy;
+  if (staleBase(c, base)) return STALE;
   if (!c.draft) return { error: "Make the MOM first", status: 409 };
   if (c.status === "final") return { error: "The MOM is finalized — unfinalize it to edit", status: 409 };
   const draft = cleanDraft(raw, c.draft);
   if (!draft) return { error: "That MOM couldn't be read", status: 400 };
   const next: MomState = { ...c, draft: { ...draft, warning: null }, updated_at: new Date().toISOString() };
-  const err = await save(meetingId, next);
+  const err = await save(meetingId, next, c);
   return err ?? viewOf(next, c.deadline ?? draft.deadline, s.template);
 }
 
 /** Finalize (everyone on the meeting sees it) or take it back to a draft. */
-export async function setFinal(meetingId: string, final: boolean, by: string): Promise<MomView | Fail> {
+export async function setFinal(meetingId: string, final: boolean, by: string, base?: string | null): Promise<MomView | Fail> {
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
   const c = s.state;
+  const busy = busyFail(c);
+  if (busy) return busy;
   if (!c.draft) return { error: "Make the MOM first", status: 409 };
+  // Already where it was asked to go (another person got there first): nothing to do.
+  if ((c.status === "final") === final) return viewOf(c, c.deadline ?? c.draft.deadline, s.template);
+  if (staleBase(c, base)) return STALE;
   const now = new Date().toISOString();
   const next: MomState = final ? { ...c, status: "final", finalized_at: now, finalized_by: by, updated_at: now } : { ...c, status: "draft", finalized_at: null, finalized_by: null, updated_at: now };
-  const err = await save(meetingId, next);
+  const err = await save(meetingId, next, c);
   return err ?? viewOf(next, c.deadline ?? c.draft.deadline, s.template);
 }
 
 /** Throw the draft away (the meeting goes back to "no MOM yet"). Refused while it is finalized. */
-export async function discardDraft(meetingId: string): Promise<MomView | Fail> {
+export async function discardDraft(meetingId: string, base?: string | null): Promise<MomView | Fail> {
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
+  const busy = busyFail(s.state);
+  if (busy) return busy;
+  if (staleBase(s.state, base)) return STALE;
   if (s.state.status === "final") return { error: "The MOM is finalized — unfinalize it first", status: 409 };
   // The editors' make counts stay with the meeting (a discard never hands out new tries).
-  const kept: MomState | null = s.state.makes && Object.keys(s.state.makes).length ? { makes: s.state.makes } : null;
-  const err = await save(meetingId, kept);
-  return err ?? viewOf(kept ?? {}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
+  const kept: MomState = { makes: s.state.makes ?? {}, updated_at: new Date().toISOString() };
+  const err = await save(meetingId, kept, s.state);
+  return err ?? viewOf(kept, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
 }
 
 /**

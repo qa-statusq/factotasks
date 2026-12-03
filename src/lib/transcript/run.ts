@@ -5,6 +5,7 @@ import { generateJson, uploadFile, deleteFile, geminiModel, nextQuotaReset, Gemi
 import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
+import { LANGUAGE } from "./language";
 import { safeText } from "@/lib/safe-text";
 
 /**
@@ -245,12 +246,6 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
   return info;
 }
 
-const LANGUAGE = [
-  "The meeting is MOSTLY GUJARATI, spoken the way an Indian software team speaks it: Gujarati sentences full of English words (app, release, build, API, screen, report, punch, face, liveness, login, server, ticket, testing, demo, feature, update, store, ads, design, timeline, client…), sometimes a whole sentence in English or Hindi. Listen to ALL of it carefully: the English words inside Gujarati sentences carry the subject (what), the Gujarati carries the action and who does it.",
-  "Understand Gujarati verbs and their tense: \"karvanu chhe\" / \"karvu padshe\" = has to be done; \"kari dejo\" / \"kari nakhjo\" = please do it; \"kari daish\" / \"kari laish\" = I will do it; \"thai jashe\" = it will be done; \"joi lejo\" / \"check kari lejo\" = check it; \"nakki karo\" = decide / finalise; \"puchhi lejo\" / \"vaat kari lejo\" = ask / discuss with someone; \"aagal na meeting ma batavjo\" = show in the next meeting; \"nathi karvanu\" / \"rehva do\" = not to be done (a decision).",
-  "Gujarati phrases that mark a task or a promise: \"karvanu chhe\", \"kari dejo\", \"kari nakhjo\", \"joi lejo\", \"check kari lejo\", \"mokli dejo\", \"banavi dejo\", \"update kari dejo\", \"add kari dejo\", \"thai jashe\", \"kari daish\" / \"kari dais\" (I will do it), \"tame joi lo\", \"aavta week sudhi\", \"kale sudhi\", \"Monday sudhi\" (deadline). Hindi: \"karna hai\", \"kar dena\", \"kar lena\", \"ho jayega\", \"kar dunga\", \"dekh lena\".",
-  "Names are often said with \"bhai\", \"ben\" or \"sir\" (\"Kishanbhai\", \"Bhavik sir\").",
-];
 
 const RULES = [
   "Write each point in SIMPLE, everyday English, the way a team member writes a task for the team — plain words, no formal or fancy vocabulary. Translate the MEANING of what was said, not word by word, and keep the team's own English terms exactly as spoken (screen names, report names, feature names, product words).",
