@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
 import { taskRef } from "@/lib/domain";
 import { resyncShipStatus } from "@/lib/releases";
-import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin } from "@/lib/tasks";
+import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin, meetingNotHeldYet } from "@/lib/tasks";
 import { canSeeTask, visibleAppIds } from "@/lib/visibility";
 import { deleteFile } from "@/lib/google-drive";
 import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/task-access";
@@ -159,6 +159,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     }
     if (curErr || was === (v.patch.origin_meeting_id ?? null) || (was && !(await canUseOriginMeeting(u, was)))) delete v.patch.origin_meeting_id;
     else if (v.patch.origin_meeting_id && !(await canUseOriginMeeting(u, v.patch.origin_meeting_id))) return fail("You can only link a task to a meeting you take part in");
+    else if (v.patch.origin_meeting_id && (await meetingNotHeldYet(v.patch.origin_meeting_id))) delete v.patch.origin_meeting_id;
   }
   const refErr = await validateTaskRefs(v.patch, v.assignees, { id }, await visibleAppIds(u));
   if (refErr) return fail(refErr);

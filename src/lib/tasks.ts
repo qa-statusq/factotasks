@@ -281,6 +281,17 @@ export async function loadCard(taskId: string): Promise<TaskCard | null> {
  * that meeting (people add what they wrote down once the meeting is over): it joins the meeting's
  * task list — while the admin hasn't marked the list done yet. Returns the meeting id, or null.
  */
+/**
+ * A task can be "given in" a meeting only once that meeting has started. Before then (a weekly
+ * meeting is created days ahead) a task made from its page is an agenda item for it, not one of its
+ * follow-up tasks: it reaches the meeting through its series instead.
+ */
+export async function meetingNotHeldYet(meetingId: string): Promise<boolean> {
+  const { data } = await getSupabase().from("meetings").select("held_at").eq("id", meetingId).maybeSingle();
+  const at = Date.parse((data as { held_at?: string } | null)?.held_at ?? "");
+  return Number.isFinite(at) && at > Date.now();
+}
+
 export async function autoOrigin(seriesId: string): Promise<string | null> {
   const { data, error } = await getSupabase().from("meetings").select("id, status, tasks_checked_at").eq("series_id", seriesId).lte("held_at", new Date().toISOString()).order("held_at", { ascending: false }).limit(1).maybeSingle();
   if (error || !data) return null;

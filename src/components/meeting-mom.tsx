@@ -415,7 +415,7 @@ export function MomCard({
             <Switch
               checked={includeOpen}
               onChange={setIncludeOpen}
-              label="Also list the meeting's other open tasks"
+              label="Also list the meeting's other open tasks (carried tasks are always listed)"
             />
             <Switch
               checked={includeDone}

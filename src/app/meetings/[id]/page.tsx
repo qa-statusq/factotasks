@@ -212,9 +212,9 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
                   series_name: pack.series?.name ?? null,
                   // A meeting about one app: the task ships on it (both platforms; trimmed to what the app has).
                   app_id: m.app_ids?.length === 1 && !isNoApps(m.app_ids) ? m.app_ids[0] : null,
-                  // (041) Made from the meeting page: given in this meeting (counts in its task check).
-                  origin_meeting_id: m.id,
-                  origin_meeting_title: m.title,
+                  // (041) Made from the meeting page once it has started: given in this meeting (counts in its
+                  // task check). Before it starts, the task is an agenda item for it, through its series.
+                  ...(Date.parse(m.held_at) <= Date.now() ? { origin_meeting_id: m.id, origin_meeting_title: m.title } : {}),
                   onCreated: () => {
                     mutate(cacheKey);
                     mutate(`/api/meetings/${m.id}/given`);
