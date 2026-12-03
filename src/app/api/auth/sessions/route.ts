@@ -21,7 +21,7 @@ async function handleGET() {
     .eq("user_id", u.uid)
     .eq("token_version", u.tv)
     .is("revoked_at", null)
-    .gte("created_at", since)
+    .gte("last_seen", since)
     .order("last_seen", { ascending: false })
     .limit(50);
   if (error) return serverError(error);

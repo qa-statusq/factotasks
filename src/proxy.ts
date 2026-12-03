@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 // whose deflate helper needs CompressionStream — absent in some runtimes — and
 // we only ever verify a JWS here. JWTPayload is a TYPE-only import.
 import { jwtVerify } from "jose/jwt/verify";
+import { SignJWT } from "jose/jwt/sign";
 import type { JWTPayload } from "jose";
 
 /** A task's or meeting's file: /api/{tasks|meetings}/<id>/attachments/<attachment> (not the large-upload endpoint beside it). */
@@ -12,6 +13,31 @@ const COOKIE = "ft_session";
 
 // Hoisted: same key bytes every request; no need to re-encode per call.
 const SECRET = new TextEncoder().encode(process.env.AUTH_SECRET);
+
+/** A sign-in lasts 7 days from its LAST use: a token older than this is re-issued on the next request. */
+const RENEW_AFTER_S = 12 * 60 * 60;
+const SESSION_S = 7 * 24 * 60 * 60;
+
+/**
+ * Rolling sign-in. Tokens used to expire 7 days after sign-in whatever the person was doing — one
+ * ran out in the middle of a recorded meeting, the tab was signed out and the recording stopped.
+ * Now any request with a token older than 12 h gets a fresh 7-day one (same claims), so a session
+ * ends only after 7 days of not using the panel. Whether the session is still VALID (revoked,
+ * password changed, deactivated) is still checked against the database on every API call.
+ */
+async function renewed(payload: JWTPayload, res: NextResponse): Promise<NextResponse> {
+  const iat = typeof payload.iat === "number" ? payload.iat : 0;
+  if (Date.now() / 1000 - iat < RENEW_AFTER_S) return res;
+  try {
+    const claims: Record<string, unknown> = { uid: payload.uid, role: payload.role, email: payload.email, tv: payload.tv, mc: payload.mc };
+    if (typeof payload.sid === "string") claims.sid = payload.sid;
+    const token = await new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("7d").sign(SECRET);
+    res.cookies.set(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: SESSION_S });
+  } catch {
+    /* keep the current token; it is still valid */
+  }
+  return res;
+}
 
 async function decode(token: string | undefined): Promise<JWTPayload | null> {
   if (!token) return null;
@@ -173,7 +199,7 @@ export async function proxy(req: NextRequest) {
     return withCsp(NextResponse.redirect(url));
   }
 
-  return rendered();
+  return renewed(payload, rendered());
 }
 
 export const config = {

@@ -102,6 +102,10 @@ export interface GenerateOptions {
   keyIndex?: number;
   /** Start with this key (parallel calls spread over the keys); the others follow in turn. */
   startKey?: number;
+  /** Ask other models first (a second opinion): these go last. */
+  avoidModels?: string[];
+  /** Told which model gave the answer. */
+  onModel?: (model: string) => void;
 }
 
 /**
@@ -139,7 +143,9 @@ const lighter = (t: Think, msg: string): Think | undefined => (t === "minimal" ?
 export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<string> {
   const now = Date.now();
   const all = modelOrder().filter((m) => (missing.get(m) ?? 0) <= now);
-  const models = [...all.filter((m) => (busy.get(m) ?? 0) <= now), ...all.filter((m) => (busy.get(m) ?? 0) > now)];
+  const ready = [...all.filter((m) => (busy.get(m) ?? 0) <= now), ...all.filter((m) => (busy.get(m) ?? 0) > now)];
+  const avoid = new Set(opts.avoidModels ?? []);
+  const models = [...ready.filter((m) => !avoid.has(m)), ...ready.filter((m) => avoid.has(m))];
   const n = keys().length;
   if (!n) throw new GeminiError("Action items aren't set up yet (no Gemini API key on the server)", 503);
   const keyList = opts.keyIndex != null ? [opts.keyIndex] : Array.from({ length: n }, (_, i) => ((opts.startKey ?? 0) + i) % n);
@@ -153,7 +159,9 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
       // Not enough time left for a real answer: give up now (the caller retries later) rather than be cut off.
       if (left < 12_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now", 504);
       try {
-        return await generateWith(model, k, parts, { ...opts, attemptMs: Math.min(opts.attemptMs ?? 120_000, left - 2000) });
+        const text = await generateWith(model, k, parts, { ...opts, attemptMs: Math.min(opts.attemptMs ?? 120_000, left - 2000) });
+        opts.onModel?.(model);
+        return text;
       } catch (e) {
         last = e;
         if (!(e instanceof GeminiError) || ![429, 404, 500, 502, 503, 504].includes(e.status)) throw e;

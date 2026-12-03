@@ -16,14 +16,22 @@ import type { TaskCard } from "./types";
  *
  * Life cycle: admin makes it (draft) → edits → finalizes (everyone on the meeting sees it) →
  * may unfinalize to change it again.
+ *
+ * (048) Two formats, set per series: "timeline" (sections by completion date, in progress, on hold…)
+ * and "points" (no dates: "Topic: what was decided / will be done"). Both are grouped app by app,
+ * tasks on no app last under General. The signature is the person sending it (added when the mail
+ * is shown or copied, from their own name and email).
  */
 
-export type MomSectionKey = "completed" | "due" | "progress" | "pending" | "hold" | "unknown" | "release";
+export type MomSectionKey = "completed" | "due" | "progress" | "pending" | "hold" | "unknown" | "release" | "points";
+export type MomTemplate = "timeline" | "points";
 
 export interface MomLine {
   task_id: string;
   number: number;
   text: string;
+  /** (points format) The point's short topic, shown in bold before the text. */
+  topic?: string;
 }
 export interface MomSection {
   key: MomSectionKey;
@@ -31,11 +39,13 @@ export interface MomSection {
   lines: MomLine[];
 }
 export interface MomGroup {
-  /** null when the whole mail is about one app (or none): no app headings. */
+  /** The app the tasks are on ("General Tasks" / "General Action Points" for tasks on no app); null only on old drafts. */
   app: string | null;
   sections: MomSection[];
 }
 export interface MomDraft {
+  /** (048) Absent on drafts made before formats existed (= timeline). */
+  template?: MomTemplate;
   subject: string;
   greeting: string;
   intro: string;
@@ -52,7 +62,8 @@ export interface MomDraft {
 
 /** What meetings.mom holds: the saved mail (draft or final) and the per-task AI wording cache. */
 interface MomState {
-  lines?: Record<string, { h: string; t: string }>;
+  /** Per task: hash of its text (and format) → the worded line (t) and, for points, its topic (k). */
+  lines?: Record<string, { h: string; t: string; k?: string }>;
   deadline?: string;
   include_done?: boolean;
   include_open?: boolean;
@@ -74,6 +85,8 @@ export interface MomView {
   deadline: string;
   include_done: boolean;
   include_open: boolean;
+  /** (048) The series' MOM format (timeline for one-time meetings). */
+  template: MomTemplate;
 }
 
 type Fail = { error: string; status: number };
@@ -132,6 +145,8 @@ function sectionOf(t: TaskCard, deadline: string, doneSince: string, includeDone
 }
 
 const ORDER: MomSectionKey[] = ["completed", "due", "progress", "pending", "hold", "unknown", "release"];
+/** Every key a saved draft may hold. */
+const ALL_KEYS: MomSectionKey[] = [...ORDER, "points"];
 function heading(k: MomSectionKey, deadline: string): string {
   const d = slashDate(deadline);
   switch (k) {
@@ -149,43 +164,67 @@ function heading(k: MomSectionKey, deadline: string): string {
       return "Timeline Unknown:";
     case "release":
       return "Consideration in the Upcoming Release:";
+    case "points":
+      return "";
   }
 }
 
-const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-const hashOf = (t: TaskCard) => createHash("sha1").update(`${t.title}\n${t.description ?? ""}`).digest("hex").slice(0, 16);
+/** The heading for tasks on no app. */
+const generalLabel = (tpl: MomTemplate) => (tpl === "points" ? "General Action Points" : "General Tasks");
 
-const STYLE = `Rewrite each meeting task into ONE line for the Minutes of Meeting mail.
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+const hashOf = (t: TaskCard, tpl: MomTemplate) => createHash("sha1").update(`${STYLE_VERSION}|${tpl}|${t.title}\n${t.description ?? ""}`).digest("hex").slice(0, 16);
+/** Bumped when the wording rules change, so cached lines are written again. */
+const STYLE_VERSION = 2;
+
+/** Shared by both formats: stay with what the task's creator wrote, in plain words. */
+const PLAIN = `- Stay close to the creator's OWN words: keep their terms, screen / report / feature / module names, app names, people, numbers, prices, versions, dates and platforms exactly as written. Do NOT swap their words for fancier or more formal ones, and do NOT make the line more general or abstract than the task.
+- Use the description only to add a detail the title needs to be understood (which screen, which report, who provides what, a condition). Never drop a concrete detail of the title.
+- Fix spelling and grammar, write out obvious short forms, make it a complete sentence. A title that is already clear stays almost as it is.
+- Plain, common words the whole team understands ("add", "show", "fix", "check", "remove", "change", "discuss", "finalise", "decide") — never "facilitate", "leverage", "streamline", "robust", "seamless", "ensure", "comprehensive", "utilise".
+- No emojis, no markdown, no status words ("pending", "in progress"). Never invent anything that is not in the title or description.`;
+
+const STYLE = `Turn each task of a meeting into ONE line for the Minutes of Meeting mail. The line says what the task's creator meant, in simple English.
 Rules:
-- Use the title and the description together; keep every concrete detail that matters (names, app names, versions, prices, numbers, dates, platforms, who provides what).
-- Clear and to the point. No filler ("Task to", "We need to", "Please"), no status words, no emojis, no markdown.
-- Start with a verb or a noun phrase and end with a period, the way these example lines do:
-  "Development & Release for the US-based app (BytX)."
-  "Set up AdMob ads in the BytX app for the first release (flag-based implementation)."
-  "Update the Birthday App plans with new pricing and create a new plan: Weekly – ₹99, Monthly – ₹159, Yearly – ₹299."
-  "Add the casino game web link to the Birthday App (link will be provided by Bhavik sir)."
-- English, correct spelling and grammar, at most about 30 words.
-- Never invent anything that isn't in the title or description.
+${PLAIN}
+- Start with a verb (or a noun phrase for a feature) and end with a period; at most about 25 words.
+Examples (task → line):
+  "liveness check approach finalisation" → "Finalise the approach for the liveness check."
+  "overtime col in monthly report" → "Add the overtime column in the Monthly Report."
+  "bday app icon - another variant + ab test" → "Update the app icon with another variant for the Birthday App and start A/B testing."
+  "Black video after upload in statusq template" → "Fix the issue where videos appear black after uploading to the StatusQ template."
 Return JSON {"lines":[{"i":<the number given>,"t":"<line>"}]} with one entry per task.`;
 
-/** The AI wording for the given tasks. Returns task id → line. */
-async function wordLines(tasks: TaskCard[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+const POINTS_STYLE = `Turn each task of a meeting into ONE point of the Minutes of Meeting mail, as a short topic and a plain sentence — the way a team member writes the minutes.
+Rules:
+- k (topic): 2–5 words in Title Case from the task's own words — the feature, screen, report or subject (e.g. "Support Ticket – First Login", "Overtime Configuration", "Real-Time Liveness Check"). No period.
+- t (text): one or two simple sentences: what was decided or what will be done — who (if the task says), what, where, any condition or reason given. Plain present or future tense ("Employees will not be able to …", "The QA team will check …", "The plan and timeline will be shared in the next meeting."). End with a period. Do not start by repeating the topic.
+${PLAIN}
+Examples (task → point):
+  "liveness check approach finalisation" → {"k":"Liveness Check Approach","t":"The approach for the real-time liveness check will be finalised."}
+  "Support ticket not on first login - emp data not available" → {"k":"Support Ticket – First Login","t":"Employees will not be able to create support tickets on their first login, as their data is not available yet."}
+Return JSON {"lines":[{"i":<the number given>,"k":"<topic>","t":"<text>"}]} with one entry per task.`;
+
+/** The AI wording for the given tasks. Returns task id → line (and topic, for the points format). */
+async function wordLines(tasks: TaskCard[], tpl: MomTemplate): Promise<Map<string, { t: string; k?: string }>> {
+  const out = new Map<string, { t: string; k?: string }>();
+  const item = tpl === "points" ? { type: "object", properties: { i: { type: "integer" }, k: { type: "string" }, t: { type: "string" } }, required: ["i", "k", "t"] } : { type: "object", properties: { i: { type: "integer" }, t: { type: "string" } }, required: ["i", "t"] };
   for (let s = 0; s < tasks.length; s += 60) {
     const batch = tasks.slice(s, s + 60);
-    const input = batch.map((t, i) => `${i + 1}. Title: ${t.title}${t.description ? `\n   Description: ${t.description.replace(/\s+/g, " ").slice(0, 500)}` : ""}`).join("\n");
-    const r = await generateJson<{ lines?: { i: number; t: string }[] }>([{ text: input }], {
-      system: STYLE,
+    const input = batch.map((t, i) => `${i + 1}. Title: ${t.title}${t.description ? `\n   Description: ${t.description.replace(/\s+/g, " ").slice(0, 600)}` : ""}`).join("\n");
+    const r = await generateJson<{ lines?: { i: number; t: string; k?: string }[] }>([{ text: input }], {
+      system: tpl === "points" ? POINTS_STYLE : STYLE,
       temperature: 0.2,
       maxOutputTokens: 8192,
       attemptMs: 60_000,
       deadline: Date.now() + 150_000,
-      schema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { i: { type: "integer" }, t: { type: "string" } }, required: ["i", "t"] } } }, required: ["lines"] },
+      schema: { type: "object", properties: { lines: { type: "array", items: item } }, required: ["lines"] },
     });
     for (const l of r.lines ?? []) {
       const t = batch[l.i - 1];
       const text = safeText(l.t ?? "").replace(/\s+/g, " ").trim();
-      if (t && text) out.set(t.id, text.slice(0, 400));
+      const topic = safeText(l.k ?? "").replace(/\s+/g, " ").replace(/[.:]+$/, "").trim();
+      if (t && text) out.set(t.id, { t: text.slice(0, 500), ...(tpl === "points" && topic ? { k: topic.slice(0, 80) } : {}) });
     }
   }
   return out;
@@ -195,10 +234,16 @@ async function loadState(meetingId: string) {
   const { data: m, error } = await getSupabase().from("meetings").select("id, title, held_at, series_id, mom, series:meeting_series(name, recur_weekday)").eq("id", meetingId).maybeSingle();
   if (error || !m) return null;
   const series = (Array.isArray(m.series) ? m.series[0] : m.series) as { name: string; recur_weekday: number | null } | null;
-  return { m, series, state: ((m.mom as MomState | null) ?? {}) as MomState, heldYmd: istDayKey(m.held_at as string) };
+  // (048) Read on its own and allowed to fail, so the MOM keeps working before the migration runs.
+  let template: MomTemplate = "timeline";
+  if (m.series_id) {
+    const { data: t } = await getSupabase().from("meeting_series").select("mom_template").eq("id", m.series_id as string).maybeSingle();
+    if ((t as { mom_template?: string } | null)?.mom_template === "points") template = "points";
+  }
+  return { m, series, template, state: ((m.mom as MomState | null) ?? {}) as MomState, heldYmd: istDayKey(m.held_at as string) };
 }
 
-function viewOf(c: MomState, defaultDue: string): MomView {
+function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView {
   return {
     draft: c.draft ?? null,
     status: c.draft ? (c.status ?? "draft") : null,
@@ -208,6 +253,7 @@ function viewOf(c: MomState, defaultDue: string): MomView {
     deadline: c.deadline ?? defaultDue,
     include_done: !!c.include_done,
     include_open: !!c.include_open,
+    template,
   };
 }
 
@@ -223,7 +269,7 @@ async function save(meetingId: string, next: MomState | null): Promise<Fail | nu
 /** The saved mail and the settings to make it with. */
 export async function readMom(meetingId: string): Promise<MomView | null> {
   const s = await loadState(meetingId);
-  return s ? viewOf(s.state, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null)) : null;
+  return s ? viewOf(s.state, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template) : null;
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
@@ -231,7 +277,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
-  const { m, series, state, heldYmd } = s;
+  const { m, series, state, heldYmd, template: tpl } = s;
   if (state.status === "final") return { error: "The MOM is finalized — unfinalize it first to make it again", status: 409 };
   const deadline = opts.deadline && /^\d{4}-\d{2}-\d{2}$/.test(opts.deadline) ? opts.deadline : defaultDeadline(heldYmd, series?.recur_weekday ?? null);
   const includeDone = !!opts.includeDone;
@@ -257,24 +303,25 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const doneSince = p.window?.from ?? "1970-01-01T00:00:00Z";
 
   const placed = cards.map((t) => ({ t, k: sectionOf(t, deadline, doneSince, includeDone) })).filter((x): x is { t: TaskCard; k: MomSectionKey } => !!x.k);
+  const GENERAL = generalLabel(tpl);
   const appsOf = (t: TaskCard) => {
     const names = new Set<string>([...(t.targets ?? []).map((x) => x.app.name), ...(t.general_apps ?? []).map((a) => a.name)]);
-    return names.size ? [...names] : ["General"];
+    return names.size ? [...names] : [GENERAL];
   };
   const appNames = new Set(placed.flatMap((x) => appsOf(x.t)));
 
   // Words: cached lines for unchanged tasks, the AI for the rest, the title when the AI can't be used.
   const lines = { ...(state.lines ?? {}) };
-  const need = placed.map((x) => x.t).filter((t) => lines[t.id]?.h !== hashOf(t));
+  const need = placed.map((x) => x.t).filter((t) => lines[t.id]?.h !== hashOf(t, tpl));
   let warning: string | null = null;
   if (need.length) {
     if (!geminiConfigured()) warning = "AI isn't set up on the server, so task titles are used as written.";
     else {
       try {
-        const worded = await wordLines(need);
+        const worded = await wordLines(need, tpl);
         for (const t of need) {
           const w = worded.get(t.id);
-          if (w) lines[t.id] = { h: hashOf(t), t: w };
+          if (w) lines[t.id] = { h: hashOf(t, tpl), t: w.t, ...(w.k ? { k: w.k } : {}) };
         }
         if (need.some((t) => !worded.has(t.id))) warning = "A few lines couldn't be shortened, so their titles are used as written.";
       } catch (e) {
@@ -283,7 +330,10 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       }
     }
   }
-  const textOf = (t: TaskCard) => (lines[t.id]?.h === hashOf(t) ? lines[t.id].t : t.title);
+  const fresh = (t: TaskCard) => lines[t.id]?.h === hashOf(t, tpl);
+  const textOf = (t: TaskCard) => (fresh(t) ? lines[t.id].t : t.title);
+  // Without the AI a point is the title as written, under a topic made of its first words.
+  const topicOf = (t: TaskCard) => (fresh(t) && lines[t.id].k ? lines[t.id].k! : t.title.split(/\s+/).slice(0, 4).join(" "));
   const sortTasks = (a: TaskCard, b: TaskCard) => (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.number - b.number;
   const sectionsFor = (items: { t: TaskCard; k: MomSectionKey }[]): MomSection[] =>
     ORDER.map((k) => ({
@@ -295,13 +345,21 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
         .sort(sortTasks)
         .map((t) => ({ task_id: t.id, number: t.number, text: textOf(t) })),
     })).filter((x) => x.lines.length > 0);
-  const groups: MomGroup[] =
-    appNames.size > 1
-      ? [...appNames]
-          .sort((a, b) => (a === "General" ? 1 : b === "General" ? -1 : a.localeCompare(b)))
-          .map((app) => ({ app, sections: sectionsFor(placed.filter((x) => appsOf(x.t).includes(app))) }))
-          .filter((g) => g.sections.length > 0)
-      : [{ app: null, sections: sectionsFor(placed) }];
+  // The points format: one list per app, open work first (in the timeline's order), no headings.
+  const pointsFor = (items: { t: TaskCard; k: MomSectionKey }[]): MomSection[] => {
+    const lines = [...items]
+      .sort((a, b) => ORDER.indexOf(a.k) - ORDER.indexOf(b.k) || sortTasks(a.t, b.t))
+      .map((x) => ({ task_id: x.t.id, number: x.t.number, text: textOf(x.t), topic: topicOf(x.t) }));
+    return lines.length ? [{ key: "points", heading: "", lines }] : [];
+  };
+  // Always app by app (every app its own heading), tasks on no app last.
+  const groups: MomGroup[] = [...appNames]
+    .sort((a, b) => (a === GENERAL ? 1 : b === GENERAL ? -1 : a.localeCompare(b)))
+    .map((app) => {
+      const items = placed.filter((x) => appsOf(x.t).includes(app));
+      return { app, sections: tpl === "points" ? pointsFor(items) : sectionsFor(items) };
+    })
+    .filter((g) => g.sections.length > 0);
 
   // Who it goes to: the meeting's people (series members, or a one-time meeting's own people).
   const { data: people } = m.series_id
@@ -314,10 +372,14 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
 
   const base = meetingBaseName(m.title as string, series?.name ?? null);
   const now = new Date().toISOString();
+  // A greeting edited by hand is kept when the mail is made again in the same format.
+  const sameFormat = (state.draft?.template ?? "timeline") === tpl;
+  const [y, mo, d] = parts(heldYmd);
   const draft: MomDraft = {
+    template: tpl,
     subject: `MOM - ${base} - ${longDate(heldYmd)}`,
-    greeting: state.draft?.greeting || "Dear Sir,",
-    intro: `Please check the MOM - ${base} for ${longDate(heldYmd)} ${weekdayOf(heldYmd)}.`,
+    greeting: (sameFormat && state.draft?.greeting) || (tpl === "points" ? "Hi Team," : "Dear Sir,"),
+    intro: tpl === "points" ? `Please find below the Minutes of Meeting (MoM) for the ${base} held on ${weekdayOf(heldYmd)}, ${d} ${MONTHS[mo - 1]} ${y}:` : `Please check the MOM - ${base} for ${longDate(heldYmd)} ${weekdayOf(heldYmd)}.`,
     groups,
     signature: state.draft?.signature || opts.signer,
     recipients,
@@ -328,11 +390,11 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     generated_at: now,
   };
   // Keep only lines of tasks still in the mail, so the cache never grows without bound.
-  const keep: Record<string, { h: string; t: string }> = {};
+  const keep: Record<string, { h: string; t: string; k?: string }> = {};
   for (const t of cards) if (lines[t.id]) keep[t.id] = lines[t.id];
   const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now };
   const err = await save(meetingId, next);
-  return err ?? viewOf(next, deadline);
+  return err ?? viewOf(next, deadline, tpl);
 }
 
 /** An edited mail from the browser: same shape, bounded sizes, nothing else kept. */
@@ -341,7 +403,7 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
   const d = raw as Partial<MomDraft>;
   if (!Array.isArray(d.groups)) return null;
   const str = (v: unknown, max: number) => (typeof v === "string" ? safeText(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
-  const keys = new Set<string>(ORDER);
+  const keys = new Set<string>(ALL_KEYS);
   const groups: MomGroup[] = d.groups
     .slice(0, 60)
     .map((g) => ({
@@ -351,10 +413,10 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
         .filter((x) => x && keys.has(x.key))
         .map((x) => ({
           key: x.key,
-          heading: str(x.heading, 160) || heading(x.key, base.deadline),
+          heading: x.key === "points" ? "" : str(x.heading, 160) || heading(x.key, base.deadline),
           lines: (Array.isArray(x.lines) ? x.lines : [])
             .slice(0, 300)
-            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600) }))
+            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600), ...(x.key === "points" ? { topic: str(l?.topic, 120) } : {}) }))
             .filter((l) => l.text),
         }))
         .filter((x) => x.lines.length),
@@ -381,7 +443,7 @@ export async function saveDraft(meetingId: string, raw: unknown): Promise<MomVie
   if (!draft) return { error: "That MOM couldn't be read", status: 400 };
   const next: MomState = { ...c, draft: { ...draft, warning: null }, updated_at: new Date().toISOString() };
   const err = await save(meetingId, next);
-  return err ?? viewOf(next, c.deadline ?? draft.deadline);
+  return err ?? viewOf(next, c.deadline ?? draft.deadline, s.template);
 }
 
 /** Finalize (everyone on the meeting sees it) or take it back to a draft. */
@@ -393,7 +455,7 @@ export async function setFinal(meetingId: string, final: boolean, by: string): P
   const now = new Date().toISOString();
   const next: MomState = final ? { ...c, status: "final", finalized_at: now, finalized_by: by, updated_at: now } : { ...c, status: "draft", finalized_at: null, finalized_by: null, updated_at: now };
   const err = await save(meetingId, next);
-  return err ?? viewOf(next, c.deadline ?? c.draft.deadline);
+  return err ?? viewOf(next, c.deadline ?? c.draft.deadline, s.template);
 }
 
 /** Throw the draft away (the meeting goes back to "no MOM yet"). Refused while it is finalized. */
@@ -402,7 +464,7 @@ export async function discardDraft(meetingId: string): Promise<MomView | Fail> {
   if (!s) return { error: "Meeting not found", status: 404 };
   if (s.state.status === "final") return { error: "The MOM is finalized — unfinalize it first", status: 409 };
   const err = await save(meetingId, null);
-  return err ?? viewOf({}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null));
+  return err ?? viewOf({}, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
 }
 
 /**

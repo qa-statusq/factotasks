@@ -60,12 +60,13 @@ const WINDOW_FROM = "2026-11-19T05:30:00Z";
 const A = app("app-a", "Alpha");
 const B = app("app-b", "Beta");
 
-type Db = { mom: unknown; cards: TaskCard[]; given: string[]; pending: string[]; series: { name: string; recur_weekday: number | null } | null; packError?: boolean };
+type Db = { mom: unknown; cards: TaskCard[]; given: string[]; pending: string[]; carried?: string[]; template?: "timeline" | "points"; series: { name: string; recur_weekday: number | null } | null; packError?: boolean };
 let state: Db;
 let saved: unknown;
 
 const handler: Handler = (c: Call) => {
-  if (c.rpc === "meeting_pack") return state.packError ? { error: { message: "x" } } : { data: { pending: state.pending.map((id) => ({ id })), window: { from: WINDOW_FROM } } };
+  if (c.rpc === "meeting_pack") return state.packError ? { error: { message: "x" } } : { data: { pending: state.pending.map((id) => ({ id })), carried: state.carried ?? [], window: { from: WINDOW_FROM } } };
+  if (c.table === "meeting_series" && c.ops[0][0] === "select" && String(c.ops[0][1][0]).includes("mom_template")) return { data: { mom_template: state.template ?? "timeline" } };
   if (c.table === "meetings" && c.ops[0][0] === "select" && String(c.ops[0][1][0]).includes("mom_editor_ids")) return { data: { mom_editor_ids: ["e1", "", "e2"] } };
   if (c.table === "meetings" && c.ops[0][0] === "select") {
     return { data: { id: MID, title: "Weekly sync · 26 Nov 2026", held_at: "2026-11-26T05:30:00Z", series_id: state.series ? "s1" : null, mom: state.mom, series: state.series } };
@@ -140,7 +141,7 @@ describe("buildMom", () => {
     const v = ok(await buildMom(MID, { deadline: DEADLINE, includeDone: true, signer: "Admin" }));
     expect(sectionKeys(v.draft!)).toEqual([
       [
-        null,
+        "Alpha",
         [
           ["completed", [1]],
           ["due", [12, 5]], // earlier due date first
@@ -161,7 +162,7 @@ describe("buildMom", () => {
     state.cards = [mk(1, { status: "done", completed_at: "2026-11-20T00:00:00Z" }), mk(2, { status: "todo" })];
     state.given = ["k1", "k2"];
     const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "Admin" }));
-    expect(sectionKeys(v.draft!)).toEqual([[null, [["unknown", [2]]]]]);
+    expect(sectionKeys(v.draft!)).toEqual([["Alpha", [["unknown", [2]]]]]);
   });
 
   it("includeOpen adds the meeting's other open tasks", async () => {
@@ -188,7 +189,7 @@ describe("buildMom", () => {
     expect(v.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([3, 2, 5, 4, 1]);
   });
 
-  it("groups by app when several apps are involved (General last; multi-app tasks under each)", async () => {
+  it("always groups app by app — even one app gets its heading (General last; multi-app tasks under each)", async () => {
     state.cards = [
       mk(1, { status: "todo", targets: [target(B)] }),
       mk(2, { status: "todo", targets: [] }),
@@ -200,8 +201,58 @@ describe("buildMom", () => {
     expect(sectionKeys(v.draft!)).toEqual([
       ["Alpha", [["unknown", [3, 4]]]],
       ["Beta", [["unknown", [1, 3]]]],
-      ["General", [["unknown", [2]]]],
+      ["General Tasks", [["unknown", [2]]]],
     ]);
+  });
+
+  it("always lists the tasks carried from earlier meetings", async () => {
+    state.cards = [mk(1, { status: "todo" }), mk(2, { status: "in_progress" }), mk(3, { status: "todo" })];
+    state.given = ["k1"];
+    state.carried = ["k2"];
+    state.pending = ["k1", "k2", "k3"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(sectionKeys(v.draft!)).toEqual([["Alpha", [["progress", [2]], ["unknown", [1]]]]]);
+  });
+
+  it("points format: Hi Team, a topic per point, no dates, General Action Points", async () => {
+    state.template = "points";
+    vi.mocked(generateJson).mockImplementation(async (parts) => {
+      const text = (parts[0] as { text: string }).text;
+      return { lines: [...text.matchAll(/^(\d+)\. Title: (.*)$/gm)].map((m) => ({ i: Number(m[1]), k: `Topic ${m[2]}.`, t: `${m[2]} will be done.` })) } as never;
+    });
+    state.cards = [mk(1, { status: "on_hold" }), mk(2, { status: "todo", due_date: "2026-12-01" }), mk(3, { status: "todo", targets: [] })];
+    state.given = state.cards.map((t) => t.id);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    const d = v.draft!;
+    expect(v.template).toBe("points");
+    expect(d.template).toBe("points");
+    expect(d.greeting).toBe("Hi Team,");
+    expect(d.intro).toBe("Please find below the Minutes of Meeting (MoM) for the Mobile Weekly held on Thursday, 26 November 2026:");
+    expect(sectionKeys(d)).toEqual([
+      ["Alpha", [["points", [2, 1]]]], // open work in the timeline's order (due before hold)
+      ["General Action Points", [["points", [3]]]],
+    ]);
+    expect(d.groups[0].sections[0].heading).toBe("");
+    expect(d.groups[0].sections[0].lines[0]).toMatchObject({ topic: "Topic T2", text: "T2 will be done." });
+  });
+
+  it("points format without the AI: the title, under its first words as the topic", async () => {
+    state.template = "points";
+    vi.mocked(geminiConfigured).mockReturnValue(false);
+    state.cards = [mk(1, { status: "todo", title: "Overtime column in the monthly report" })];
+    state.given = ["k1"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.groups[0].sections[0].lines[0]).toMatchObject({ topic: "Overtime column in the", text: "Overtime column in the monthly report" });
+  });
+
+  it("a greeting edited in one format isn't carried into the other", async () => {
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    (state.mom as { draft: MomDraft }).draft.greeting = "Hello sir,";
+    state.template = "points";
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(v.draft!.greeting).toBe("Hi Team,");
   });
 
   it("writes subject, intro, recipients (active with e-mail only) and signer", async () => {
@@ -265,14 +316,14 @@ describe("buildMom", () => {
     expect(v.draft!.signature).toBe("Boss");
   });
 
-  it("sanitises AI output (control chars, whitespace, 400-char cap)", async () => {
+  it("sanitises AI output (control chars, whitespace, 500-char cap)", async () => {
     vi.mocked(generateJson).mockResolvedValue({ lines: [{ i: 1, t: "  Do\u0000 the\n\nthing " + "x".repeat(600) }, { i: 99, t: "nobody" }] } as never);
     state.cards = [mk(1, { status: "todo" })];
     state.given = ["k1"];
     const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
     const text = v.draft!.groups[0].sections[0].lines[0].text;
     expect(text.startsWith("Do the thing ")).toBe(true);
-    expect(text).toHaveLength(400);
+    expect(text).toHaveLength(500);
   });
 
   it("falls back to titles with a warning when AI is off, partial or failing", async () => {

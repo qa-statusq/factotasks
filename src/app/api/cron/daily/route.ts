@@ -114,8 +114,8 @@ async function trim() {
   const results = await Promise.allSettled([
     purgeOldActivity(90),
     purgeOldNotifications(60),
-    // Sign-in records outlive their 7-day token by a few weeks, then go.
-    sb.from("user_sessions").delete().lt("created_at", daysAgo(30)),
+    // Sign-ins renew while used (rolling 7 days): a record goes a few weeks after its LAST use.
+    sb.from("user_sessions").delete().lt("last_seen", daysAgo(30)),
     // The error log keeps 30 days (043).
     sb.from("app_errors").delete().lt("at", daysAgo(30)),
   ]);

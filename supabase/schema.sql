@@ -630,6 +630,11 @@ alter table meetings add column if not exists mom jsonb;
 -- Who besides admins may edit and finalize a meeting's MOM draft (making it and unfinalizing stay
 -- with admins): per series, and per one-time meeting (series_id null). Must be people of the meeting.
 alter table meeting_series add column if not exists mom_editor_ids uuid[] not null default '{}';
+-- (048) The series' MOM format: timeline (completion dates, in progress, on hold…) or points ("Topic: …", no dates).
+alter table meeting_series add column if not exists mom_template text not null default 'timeline';
+do $$ begin
+  alter table meeting_series add constraint meeting_series_mom_template_chk check (mom_template in ('timeline','points'));
+exception when duplicate_object then null; end $$;
 -- (046 → 047) Series banners were added and then removed: drop their columns if a database still has them.
 alter table meeting_series drop column if exists banner_file_id;
 alter table meeting_series drop column if exists banner_mime;

@@ -285,6 +285,8 @@ export interface MeetingSeries {
   member_ids?: string[];
   /** (041) Members who may edit and finalize the MOM draft (admins only see this). */
   mom_editor_ids?: string[];
+  /** (048) The MOM format: timeline (completion dates…) or points ("Topic: …", no dates). */
+  mom_template?: "timeline" | "points";
   created_at?: string;
   /** Rollups from the list endpoint. */
   meeting_count?: number;

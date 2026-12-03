@@ -230,7 +230,7 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
         if (u && u.is_active !== false && fullName(u)) people.add(fullName(u));
       }
       for (const u of admins.data ?? []) if (fullName(u)) people.add(fullName(u));
-      const titles = (((pack.data ?? {}) as { pending?: { title?: string }[] }).pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 40).map((t) => t.replace(/s+/g, " ").slice(0, 90));
+      const titles = (((pack.data ?? {}) as { pending?: { title?: string }[] }).pending ?? []).map((t) => t.title).filter((x): x is string => !!x).slice(0, 40).map((t) => t.replace(/\s+/g, " ").slice(0, 90));
       info = {
         people: [...people],
         apps: ((apps.data ?? []) as { name: string }[]).map((a) => a.name).filter(Boolean),
@@ -246,13 +246,15 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
 }
 
 const LANGUAGE = [
-  "The meeting is MOSTLY GUJARATI (with many English technical words: app, release, store, ads, update, feature, design…), sometimes Hindi, sometimes English. Listen carefully and understand the Gujarati.",
+  "The meeting is MOSTLY GUJARATI, spoken the way an Indian software team speaks it: Gujarati sentences full of English words (app, release, build, API, screen, report, punch, face, liveness, login, server, ticket, testing, demo, feature, update, store, ads, design, timeline, client…), sometimes a whole sentence in English or Hindi. Listen to ALL of it carefully: the English words inside Gujarati sentences carry the subject (what), the Gujarati carries the action and who does it.",
+  "Understand Gujarati verbs and their tense: \"karvanu chhe\" / \"karvu padshe\" = has to be done; \"kari dejo\" / \"kari nakhjo\" = please do it; \"kari daish\" / \"kari laish\" = I will do it; \"thai jashe\" = it will be done; \"joi lejo\" / \"check kari lejo\" = check it; \"nakki karo\" = decide / finalise; \"puchhi lejo\" / \"vaat kari lejo\" = ask / discuss with someone; \"aagal na meeting ma batavjo\" = show in the next meeting; \"nathi karvanu\" / \"rehva do\" = not to be done (a decision).",
   "Gujarati phrases that mark a task or a promise: \"karvanu chhe\", \"kari dejo\", \"kari nakhjo\", \"joi lejo\", \"check kari lejo\", \"mokli dejo\", \"banavi dejo\", \"update kari dejo\", \"add kari dejo\", \"thai jashe\", \"kari daish\" / \"kari dais\" (I will do it), \"tame joi lo\", \"aavta week sudhi\", \"kale sudhi\", \"Monday sudhi\" (deadline). Hindi: \"karna hai\", \"kar dena\", \"kar lena\", \"ho jayega\", \"kar dunga\", \"dekh lena\".",
   "Names are often said with \"bhai\", \"ben\" or \"sir\" (\"Kishanbhai\", \"Bhavik sir\").",
 ];
 
 const RULES = [
-  "Write each point in clear, simple English, whatever language was spoken (Gujarati, Hindi, English or mixed). Translate the MEANING, not word by word.",
+  "Write each point in SIMPLE, everyday English, the way a team member writes a task for the team — plain words, no formal or fancy vocabulary. Translate the MEANING of what was said, not word by word, and keep the team's own English terms exactly as spoken (screen names, report names, feature names, product words).",
+  "Keep the context that makes the point useful: WHAT exactly, WHERE (which screen, report, module or app) and any condition or reason that was said. A point must make sense to someone who was not in the meeting.",
   'One point = one thing to do or one decision. Short and specific: start a task with a verb ("Add store listing translations for Indian languages"); state a decision plainly ("Rotational shift will not be added for now").',
   'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name or a person\'s name.',
   "owner: ONLY when the meeting clearly says who will do it — the person is named or directly addressed for that task — AND that person is in the meeting's people list below; write the name exactly as in the list. If it isn't clear, or the person isn't in the list, null. Never guess an owner.",
@@ -273,11 +275,12 @@ function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
-    "First write `gist`: 4–10 short English lines on what was said in this part — who asked whom to do what, about which app, any deadline or decision. Then, from it, pick out ONLY:",
+    "First write `gist`: one short English line for EVERY topic discussed in this part, in order (usually 8–25 lines) — what it was about, who asked whom to do what, about which app or screen, any deadline or decision. Then, from the gist, pick out:",
     '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
     "- new tasks or follow-ups that came up,",
     "- decisions that were taken.",
-    "Ignore everything else: status updates with nothing to do, explanations, small talk, repetition.",
+    "Ignore only what has nothing to act on: small talk, greetings, pure status reports, repetition.",
+    "A work meeting's part almost always contains several tasks or decisions: every gist line where someone is asked, agrees, plans, promises or decides something becomes a point. Return an empty list ONLY when the part is silent or truly has nothing to act on.",
     ...RULES,
     "If nothing in this part qualifies, return an empty list of items.",
     ...contextLines(info),
@@ -289,7 +292,7 @@ function pieceSystem(info: MeetingInfo): string {
 // (No length limits: Google refuses them as "too many states". A runaway answer is caught as cut off.)
 const ITEM_PROPS = {
   kind: { type: "STRING", enum: ["task", "decision"] },
-  text: { type: "STRING", description: "One short English sentence." },
+  text: { type: "STRING", description: "One simple English sentence with its context (what, where)." },
   app: { type: "STRING", nullable: true, description: "Exactly one app name from the list, or null." },
   owner: { type: "STRING", nullable: true, description: "Exactly one person's name from the list, or null." },
   due: { type: "STRING", nullable: true, description: 'The deadline as said, e.g. "Friday", or null.' },
@@ -430,14 +433,38 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
       }
       const intro = `Part ${i + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
       // Parallel parts start on different keys (each key is its own free allowance).
-      const out = await generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 6144, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot });
+      let used = "";
+      const ask = (avoid: string[]) => generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 8192, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot, avoidModels: avoid, onModel: (m) => (used = m) });
+      const out = await ask([]);
       items = cleanItems(out, info);
-      gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 3000);
+      gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000);
+      // A part with real talk but (almost) no points was missed, not empty (seen: 2 of 4 parts of a
+      // 58-minute meeting came back with a gist and no points). Listen once more with another model
+      // and keep the fuller answer; a failure here keeps the first answer.
+      const minutes = pieceMinutes(rec, i, row);
+      if (minutes >= 4 && items.length < Math.max(2, Math.floor(minutes / 6)) && deadline - Date.now() > ATTEMPT_MS / 2) {
+        try {
+          const again = await ask(used ? [used] : []);
+          const more = cleanItems(again, info);
+          if (more.length > items.length) {
+            items = more;
+            gist = safeText(String((again as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000) || gist;
+          }
+        } catch (e) {
+          console.error("[transcript] second listen failed, keeping the first answer:", e instanceof Error ? e.message : e);
+        }
+      }
     } finally {
       if (fileName) void deleteFile(fileName, fileKey);
     }
   }
   await savePiece(rec.id, { i, items, gist, v: PIECE_FORMAT });
+}
+
+/** How long piece i of the recording is, in minutes. */
+function pieceMinutes(rec: TranscribableRecording, i: number, row: Row): number {
+  const start = i * row.piece_sec;
+  return Math.max(0, Math.min(row.piece_sec, rec.duration_sec - start)) / 60;
 }
 
 /** Of several parts' errors, the one that decides what happens next (a day's limit > a broken file > the rest). */
@@ -468,7 +495,8 @@ async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise
       deadline: Math.min(deadline, Date.now() + 90_000),
     });
     const cleaned = cleanItems(out, info);
-    return cleaned.length ? cleaned : all;
+    // Combining repeats shortens the list a little; one that lost most of the points dropped them — keep the parts' points.
+    return cleaned.length >= Math.ceil(all.length * 0.45) ? cleaned : all;
   } catch (e) {
     console.error("[transcript] final list from the AI failed, keeping the parts' points:", e instanceof Error ? e.message : e);
     return all;

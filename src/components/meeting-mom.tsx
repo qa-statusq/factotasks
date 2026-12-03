@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { When } from "@/components/ui/live-time";
 import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile, IconTrash } from "@/components/ui/icons";
 import type { MomDraft, MomView } from "@/lib/mom";
+import type { Me } from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
 /* MOM mail                                                            */
@@ -25,8 +26,20 @@ import type { MomDraft, MomView } from "@/lib/mom";
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** The mail as HTML (pastes into Gmail with headings and bullets) and as plain text. */
-export function renderMom(d: MomDraft): { html: string; text: string } {
+/** Who signs the mail: the person sending it (their own name, job title and email). */
+export interface MomSigner {
+  name: string;
+  title?: string | null;
+  email?: string | null;
+}
+
+export function signerOf(me: Me | null, fallback: string): MomSigner {
+  const name = [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim();
+  return name ? { name, title: me?.title ?? null, email: me?.email ?? null } : { name: fallback };
+}
+
+/** The mail as HTML (pastes into Gmail with headings, bullets and a bold signature) and as plain text. */
+export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text: string } {
   const html: string[] = [
     `<p>${esc(d.greeting)}</p>`,
     `<p>${esc(d.intro)}</p>`,
@@ -34,19 +47,26 @@ export function renderMom(d: MomDraft): { html: string; text: string } {
   const text: string[] = [d.greeting, "", d.intro, ""];
   for (const g of d.groups) {
     if (g.app) {
-      html.push(`<p style="margin:16px 0 4px"><b><u>${esc(g.app)}</u></b></p>`);
+      html.push(`<p style="margin:18px 0 6px;font-size:15px"><b><u>${esc(g.app)}</u></b></p>`);
       text.push(g.app.toUpperCase(), "");
     }
     for (const s of g.sections) {
       if (!s.lines.length) continue;
+      if (s.key === "points") {
+        // "Topic: what was decided / will be done", one paragraph each.
+        html.push(s.lines.map((l) => `<p style="margin:0 0 10px">${l.topic ? `<b>${esc(l.topic)}:</b> ` : ""}${esc(l.text)}</p>`).join(""));
+        for (const l of s.lines) text.push(`${l.topic ? `${l.topic}: ` : ""}${l.text}`, "");
+        continue;
+      }
       html.push(
         `<p style="margin:10px 0 2px"><b>${esc(s.heading)}</b></p><ul style="margin:0 0 6px;padding-left:22px">${s.lines.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul>`,
       );
       text.push(s.heading, ...s.lines.map((l) => `• ${l.text}`), "");
     }
   }
-  html.push(`<p>Best regards,<br>${esc(d.signature)}</p>`);
-  text.push("Best regards,", d.signature);
+  const sig = [`<b>${esc(signer.name)}</b>`, signer.title ? esc(signer.title) : "", signer.email ? `<a href="mailto:${esc(signer.email)}" style="color:#1a73e8">${esc(signer.email)}</a>` : ""].filter(Boolean);
+  html.push(`<p style="margin-top:18px">Best regards,<br>${sig.join("<br>")}</p>`);
+  text.push("Best regards,", signer.name, ...(signer.title ? [signer.title] : []), ...(signer.email ? [signer.email] : []));
   return { html: html.join(""), text: text.join("\n") };
 }
 
@@ -146,7 +166,7 @@ export function MomCard({
   onChange: () => void;
 }) {
   const url = `/api/meetings/${meetingId}/mom`;
-  const { isAdmin } = useSession();
+  const { isAdmin, me } = useSession();
   const { toast } = useToast();
   const { confirm } = useDialog();
   const [busy, setBusy] = useState<null | "make" | "save" | "final">(null);
@@ -254,7 +274,9 @@ export function MomCard({
         .filter((g) => g.sections.length),
     }));
 
-  const rendered = useMemo(() => (draft ? renderMom(draft) : null), [draft]);
+  // Signed by whoever is looking at it (and so sends it): their own name, title and email.
+  const signer = useMemo(() => signerOf(me, draft?.signature ?? ""), [me, draft?.signature]);
+  const rendered = useMemo(() => (draft ? renderMom(draft, signer) : null), [draft, signer]);
   const total =
     draft?.groups.reduce(
       (n, g) => n + g.sections.reduce((m, s) => m + s.lines.length, 0),
@@ -403,14 +425,18 @@ export function MomCard({
 
       {isAdmin && !final && (settings || !draft) && (
         <div className="flex flex-col gap-3 border-b border-line/70 bg-canvas/50 px-3 py-3 sm:flex-row sm:flex-wrap sm:items-end sm:gap-x-4 sm:px-4">
-          <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
-            Tasks to complete by
-            <DateInput
-              value={deadline}
-              onChange={setDeadline}
-              clearable={false}
-            />
-          </label>
+          {view.template === "points" ? (
+            <p className="max-w-xs text-[12px] text-ink-subtle">Discussion points format (set in the series): app by app, each as a topic and what was decided — no dates.</p>
+          ) : (
+            <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
+              Tasks to complete by
+              <DateInput
+                value={deadline}
+                onChange={setDeadline}
+                clearable={false}
+              />
+            </label>
+          )}
           <div className="flex flex-col gap-2 pb-0.5">
             <Switch
               checked={includeOpen}
@@ -524,8 +550,45 @@ export function MomCard({
           )}
           {draft.groups.map((g, gi) => (
             <div key={g.app ?? "all"} className="mt-3">
-              {g.app && <p className="mt-4 font-bold underline">{g.app}</p>}
-              {g.sections.map((s, si) => (
+              {g.app && <p className="mt-5 text-[14.5px] font-bold underline">{g.app}</p>}
+              {g.sections.map((s, si) => s.key === "points" ? (
+                <div key={s.key} className="mt-2 flex flex-col gap-2.5">
+                  {s.lines.map((l) => (
+                    <div key={l.task_id || l.text} className="group flex items-start gap-1">
+                      <p className="min-w-0 flex-1">
+                        {l.topic !== undefined && (
+                          <>
+                            <EditableText
+                              value={l.topic || "Topic"}
+                              editable={editable}
+                              className="font-semibold"
+                              onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))}
+                            />
+                            <span className="font-semibold">: </span>
+                          </>
+                        )}
+                        <EditableText
+                          value={l.text}
+                          editable={editable}
+                          multiline
+                          onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, text: v } : x)))}
+                        />
+                      </p>
+                      {editable && (
+                        <button
+                          type="button"
+                          onClick={() => mapLine(gi, si, (ls) => ls.filter((x) => x !== l))}
+                          className="mt-0.5 shrink-0 rounded p-1 text-ink-subtle opacity-60 hover:bg-canvas sm:p-0.5 sm:opacity-40 hover:text-red-600 hover:opacity-100 focus:opacity-100 group-hover:opacity-100"
+                          aria-label="Leave this point out"
+                          title="Leave this point out"
+                        >
+                          <IconX size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
                 <div key={s.key} className="mt-2">
                   <p className="font-semibold">{s.heading}</p>
                   <ul className="ml-4 list-disc sm:ml-5">
@@ -569,12 +632,13 @@ export function MomCard({
               ))}
             </div>
           ))}
-          <p className="mt-4">Best regards,</p>
-          <EditableText
-            value={draft.signature}
-            editable={editable}
-            onSave={(v) => edit((d) => ({ ...d, signature: v }))}
-          />
+          <div className="mt-5">
+            <p>Best regards,</p>
+            <p className="font-semibold">{signer.name}</p>
+            {signer.title && <p className="text-ink-muted">{signer.title}</p>}
+            {signer.email && <p className="text-brand-700">{signer.email}</p>}
+            <p className="mt-1 text-[11.5px] text-ink-subtle">Signed with your own name — each person who sends the MOM signs it as themselves.</p>
+          </div>
         </div>
       )}
     </section>

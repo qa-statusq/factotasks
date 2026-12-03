@@ -46,6 +46,14 @@ function putChunk(url: string, body: Blob, headers: Record<string, string>, onPr
   });
 }
 
+/** Longest the recorder waits for the person to sign in again before it gives up on the upload. */
+const SIGN_IN_WAIT_MS = 60 * 60_000;
+let signInListener: ((waiting: boolean) => void) | null = null;
+/** The recorder hears here when its uploads wait for a new sign-in (true) and when they go on (false). */
+export function onSignInWait(fn: ((waiting: boolean) => void) | null) {
+  signInListener = fn;
+}
+
 export type ChunkOutcome = { ok: true; done: boolean; recording?: Recording } | { ok: false; error: string };
 
 /**
@@ -55,6 +63,7 @@ export type ChunkOutcome = { ok: true; done: boolean; recording?: Recording } | 
  * Retries up to six times, re-reading where the storage stands in between.
  */
 export async function sendChunk(recordingId: string, body: Blob, at: number, total: number | null, durationSec: number | null, onProgress: (sent: number, at: number, size: number) => void): Promise<ChunkOutcome> {
+  let signedOutSince = 0;
   for (let attempt = 1; attempt <= 6; attempt++) {
     const from = at;
     const part = body;
@@ -64,6 +73,25 @@ export async function sendChunk(recordingId: string, body: Blob, at: number, tot
       { "content-type": "application/octet-stream", "x-chunk-offset": String(from), "x-chunk-total": total == null ? "*" : String(total), ...(durationSec != null ? { "x-duration-sec": String(Math.round(durationSec)) } : {}) },
       (loaded) => onProgress(from + Math.min(loaded, part.size), from, part.size)
     );
+    // The sign-in ended (it renews while used, so this is rare): the capture goes on and this part
+    // waits; signing in again in another tab of this browser lets it continue from where it stopped.
+    if (r.status === 401) {
+      if (!signedOutSince) {
+        signedOutSince = Date.now();
+        signInListener?.(true);
+      }
+      if (Date.now() - signedOutSince > SIGN_IN_WAIT_MS) {
+        signInListener?.(false);
+        return { ok: false, error: "your sign-in ended and nobody signed in again" };
+      }
+      attempt--;
+      await new Promise((res) => setTimeout(res, 10_000));
+      continue;
+    }
+    if (signedOutSince) {
+      signedOutSince = 0;
+      signInListener?.(false);
+    }
     if (r.ok) {
       // The storage kept less than was sent: send the rest from where it stands.
       if (typeof r.received === "number" && !r.done && r.received !== at + body.size) {

@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-047
+supabase/migrations/     numbered incremental migrations 001-048
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -89,6 +89,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - After a meeting (041): tasks carry `origin_meeting_id` ("Add to meeting"); the meeting page lists them, an admin
   marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
   draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
+  Always app by app (General last) plus the carried pending tasks; format per series (048 `mom_template`): timeline | points
+  ("Topic: text", no dates). Signed by the viewer (their name, title, email) when shown, copied or opened in Gmail.
 - Recording action items (041, `lib/transcript/*`, table `recording_transcripts`): NOT a transcript — only tasks/decisions as
   short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 18-min pieces (inline, no upload) all sent at once (one per key) + one text merge (falls back to the pieces' points).
   Driven in the background by `components/transcript-runner` (any open tab, one per browser) and by the store-check cron
@@ -101,6 +103,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.
+  Sign-ins roll: the proxy re-issues a token older than 12 h (7 days from last use). While a meeting is being recorded
+  a dead session never leaves the page (`holdSessionEnd`); chunk uploads wait for a new sign-in in another tab.
 - Attachments: up to 500 MB; files > 24 MB go browser -> Shared Drive in pieces; served through the panel
   (`lib/serve-file.ts`, range support); magic-byte sniffing, generated keys. UI must never name the storage service.
   (README still describes Supabase Storage / 15 MB — outdated since migration 020.)

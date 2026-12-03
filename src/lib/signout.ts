@@ -102,6 +102,27 @@ export async function signOut(): Promise<boolean> {
 }
 
 let leaving = false;
+let holdFn: (() => boolean) | null = null;
+let held = false;
+/**
+ * Something that must not be torn down by a session ending (a meeting being recorded): while
+ * `fn` says so, endDeadSession stays on the page; call releaseSessionEnd() once it is over.
+ */
+export function holdSessionEnd(fn: (() => boolean) | null) {
+  holdFn = fn;
+}
+/** The hold is over: if the session is still dead (nobody signed in again meanwhile), leave for the login screen. */
+export async function releaseSessionEnd() {
+  if (!held) return;
+  held = false;
+  try {
+    const r = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store", signal: timeoutSignal(8_000) });
+    if (r.status !== 401) return; // signed in again (or the check couldn't tell): stay
+  } catch {
+    return;
+  }
+  void endDeadSession();
+}
 /**
  * The session is ALREADY dead on the server (a 401: ended from Signed-in
  * devices, password changed, deactivated). No logout call to wait on — it
@@ -111,6 +132,10 @@ let leaving = false;
  */
 export async function endDeadSession(): Promise<void> {
   if (leaving) return;
+  if (holdFn?.()) {
+    held = true;
+    return;
+  }
   leaving = true;
   wipeClientState();
   // Loop guard: one expiry redirect per tab every few seconds. /login is outside the shell today,

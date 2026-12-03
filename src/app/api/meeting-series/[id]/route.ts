@@ -33,6 +33,11 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     patch.app_order = ids;
   }
   if ("auto_close" in b) patch.auto_close = b.auto_close === true;
+  // (048) The MOM format.
+  if ("mom_template" in b) {
+    if (b.mom_template !== "timeline" && b.mom_template !== "points") return fail("Invalid MOM format");
+    patch.mom_template = b.mom_template;
+  }
   const recur = parseRecur(b);
   if (recur && "error" in recur) return fail(recur.error);
   if (recur) Object.assign(patch, recur);

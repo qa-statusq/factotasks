@@ -8,7 +8,8 @@ import { useLatest } from "@/lib/use-latest";
 import type { Recording } from "@/lib/types";
 import { IDLE, type RecordMode, type RecorderState } from "@/lib/recorder/types";
 import { buildCapture, levelOf, recorderOptions, screenRecordingSupported, audioRecordingSupported, type Capture } from "@/lib/recorder/capture";
-import { CHUNK, FLUSH_MS, GRAIN, sendChunk, type ChunkOutcome } from "@/lib/recorder/upload";
+import { CHUNK, FLUSH_MS, GRAIN, sendChunk, onSignInWait, type ChunkOutcome } from "@/lib/recorder/upload";
+import { holdSessionEnd, releaseSessionEnd } from "@/lib/signout";
 
 export type { RecorderPhase, RecordMode, RecorderState } from "@/lib/recorder/types";
 export { screenRecordingSupported, audioRecordingSupported } from "@/lib/recorder/capture";
@@ -131,6 +132,24 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
     queue.current = [];
     queued.current = 0;
   }, [releaseMedia]);
+
+  // A session that ends while a meeting is being recorded (or a failed one is still waiting to be saved)
+  // never takes the tab to the login screen: the capture goes on, the dock says to sign in again in
+  // another tab, and the upload continues by itself once that is done.
+  useEffect(() => {
+    holdSessionEnd(() => {
+      const s = live.current;
+      return s.phase === "starting" || s.phase === "recording" || s.phase === "finishing" || (s.phase === "error" && !!s.blob);
+    });
+    onSignInWait((waiting) => patch({ warning: waiting ? { text: "Your sign-in ended — the recording goes on. Sign in again in a new tab of this browser and it saves by itself.", soft: false } : null }));
+    return () => {
+      holdSessionEnd(null);
+      onSignInWait(null);
+    };
+  }, [live, patch]);
+  useEffect(() => {
+    if (state.phase === "idle" || state.phase === "done" || (state.phase === "error" && !state.blob)) void releaseSessionEnd();
+  }, [state.phase, state.blob]);
 
   // Leaving the tab mid-recording: warn first; if it still goes (reload, close), close the upload
   // with what has already arrived — a beacon survives the unload — and remember it for when the panel is back.

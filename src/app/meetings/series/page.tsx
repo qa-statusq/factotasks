@@ -20,7 +20,12 @@ import { postJson, deleteJson } from "@/lib/http";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { SHARED_ORDER_ID } from "@/lib/meeting-agenda";
 import { cn } from "@/lib/cn";
-import { IconPresentation, IconPlus, IconTrash, IconBack, IconUsers, IconApps, IconCheck, IconCalendar } from "@/components/ui/icons";
+import { IconPresentation, IconPlus, IconTrash, IconBack, IconUsers, IconApps, IconCheck, IconCalendar, IconFile } from "@/components/ui/icons";
+
+const MOM_FORMATS: { value: "timeline" | "points"; label: string; hint: string; sample: string }[] = [
+  { value: "timeline", label: "With timeline", hint: "Tasks by when they are due: for completion by the next meeting, in progress, on hold, upcoming release.", sample: "InOut\nTasks for Completion by 10/12/2026 (Thursday):\n• Add the overtime column in the Monthly Report." },
+  { value: "points", label: "Discussion points", hint: "No dates: each point as a short topic and what was decided or will be done.", sample: "InOut\nOvertime Configuration: Overtime will be on by default for a new company." },
+];
 import { Dropdown } from "@/components/ui/dropdown";
 import { fmtYmd } from "@/lib/time";
 import { WEEKDAYS, addDays, nextOccurrence } from "@/lib/recur";
@@ -140,6 +145,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
   const [members, setMembers] = useState<string[]>(series?.member_ids ?? []);
   const [momEditors, setMomEditors] = useState<string[]>(series?.mom_editor_ids ?? []);
   const [autoClose, setAutoClose] = useState<boolean>(series?.auto_close ?? true);
+  const [momTemplate, setMomTemplate] = useState<"timeline" | "points">(series?.mom_template ?? "timeline");
   // (036) Repeats weekly: created the day before. Off = null weekday.
   const [recurDay, setRecurDay] = useState<number | null>(series?.recur_weekday ?? null);
   const [recurTime, setRecurTime] = useState<string>(series?.recur_time ?? "11:00");
@@ -166,6 +172,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
     [...members].sort().join() !== [...(series.member_ids ?? [])].sort().join() ||
     [...momEditors.filter((x) => members.includes(x))].sort().join() !== [...(series.mom_editor_ids ?? [])].sort().join() ||
     autoClose !== (series.auto_close ?? true) ||
+    momTemplate !== (series.mom_template ?? "timeline") ||
     recurDay !== (series.recur_weekday ?? null) ||
     (recurDay !== null && recurTime !== (series.recur_time ?? ""));
 
@@ -177,7 +184,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
       return;
     }
     setBusy(true);
-    const body = { name: name.trim(), app_ids: scope.app_ids, app_order: order, member_ids: picked.map((u) => u.id), ...(series ? { mom_editor_ids: momEditors.filter((x) => members.includes(x)) } : {}), auto_close: autoClose, recur_weekday: recurDay, recur_time: recurDay === null ? null : recurTime };
+    const body = { name: name.trim(), app_ids: scope.app_ids, app_order: order, member_ids: picked.map((u) => u.id), ...(series ? { mom_editor_ids: momEditors.filter((x) => members.includes(x)), mom_template: momTemplate } : {}), auto_close: autoClose, recur_weekday: recurDay, recur_time: recurDay === null ? null : recurTime };
     const r = series ? await postJson<{ series?: { id: string }; error?: string }>(`/api/meeting-series/${series.id}`, body, "PATCH") : await postJson<{ series?: { id: string }; error?: string }>("/api/meeting-series", body);
     setBusy(false);
     if (r.ok) {
@@ -246,6 +253,29 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
           </p>
         )}
       </Section>
+
+      {series && (
+        <Section icon={<IconFile size={15} />} title="MOM format" hint="How this series' minutes are written. Either way the tasks are grouped app by app, with tasks on no app under General.">
+          <div className="grid gap-2 sm:grid-cols-2">
+            {MOM_FORMATS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => setMomTemplate(f.value)}
+                aria-pressed={momTemplate === f.value}
+                className={cn("tap flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors", momTemplate === f.value ? "border-ink bg-canvas ring-[3px] ring-ink/10" : "border-line hover:bg-canvas")}
+              >
+                <span className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                  <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", momTemplate === f.value ? "border-ink bg-ink text-surface" : "border-line")}>{momTemplate === f.value && <IconCheck size={10} />}</span>
+                  {f.label}
+                </span>
+                <span className="text-[12px] text-ink-subtle">{f.hint}</span>
+                <span className="mt-1 whitespace-pre-line rounded-md bg-surface px-2 py-1.5 font-mono text-[11px] leading-snug text-ink-muted ring-1 ring-inset ring-line">{f.sample}</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
 
       <Section icon={<IconCheck size={15} />} title="Closing" hint="A meeting closes when you press Close meeting — or by itself, the night after it was held, so the next meeting of the series starts clean.">
         <Switch checked={autoClose} onChange={setAutoClose} label="Close meetings automatically at the end of their day" description="Applies to every meeting of this series unless a meeting is set otherwise on its own page." />

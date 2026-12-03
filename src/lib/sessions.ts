@@ -1,7 +1,7 @@
 import { getSupabase } from "./supabase";
 import { clientIp } from "./throttle";
 
-/** How long a sign-in lasts (the session token's own life). */
+/** How long a sign-in lasts without being used (the token renews while it is used — see proxy.ts). */
 export const SESSION_DAYS = 7;
 
 /**

@@ -19,6 +19,8 @@ interface MenuPos {
   /** Viewport size in CSS px (as anchorRect measures it), never raw innerWidth/innerHeight. */
   vw: number;
   vh: number;
+  /** The list's height: up to 320px, less when the on-screen keyboard leaves less room. */
+  maxH: number;
 }
 
 /**
@@ -102,11 +104,17 @@ export function PeoplePicker({
       const b = anchor ? anchorRect(anchor) : null;
       if (!b) return;
       const menuH = 320;
-      const spaceBelow = b.vh - b.bottom;
-      const up = spaceBelow < menuH + 12 && b.top > spaceBelow;
+      // The part of the screen really visible: on a phone the keyboard covers the bottom of it.
+      const vv = window.visualViewport;
+      const top0 = vv ? vv.offsetTop / b.zoom : 0;
+      const bottom0 = vv ? (vv.offsetTop + vv.height) / b.zoom : b.vh;
+      const spaceBelow = bottom0 - b.bottom;
+      const spaceAbove = b.top - top0;
+      const up = spaceBelow < menuH + 12 && spaceAbove > spaceBelow;
+      const maxH = Math.max(140, Math.min(menuH, (up ? spaceAbove : spaceBelow) - 12));
       // Never past either screen edge: a narrow trigger near the right of a phone used to push the 280px list off-screen.
       const width = Math.min(Math.max(b.width, 280), b.vw - 16);
-      setPos({ left: Math.max(8, Math.min(b.left, b.vw - width - 8)), width, top: up ? b.top - 6 : b.bottom + 6, up, vw: b.vw, vh: b.vh });
+      setPos({ left: Math.max(8, Math.min(b.left, b.vw - width - 8)), width, top: up ? b.top - 6 : b.bottom + 6, up, vw: b.vw, vh: b.vh, maxH });
     };
     place();
     // Focus the search box once the portal has painted.
@@ -116,11 +124,16 @@ export function PeoplePicker({
       if (boxRef.current?.contains(t) || btnRef.current?.contains(t) || menuRef.current?.contains(t)) return;
       setOpen(false);
     };
+    // Typing in the search box: the phone's keyboard opening resizes and scrolls the page — the list
+    // follows its box then (it used to close, so on a phone nobody could be added). Otherwise a page scroll closes it.
+    const typing = () => !!searchRef.current && document.activeElement === searchRef.current;
     const onScroll = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
-      setOpen(false);
+      if (typing()) place();
+      else setOpen(false);
     };
-    const close = () => setOpen(false);
+    const onResize = () => place();
+    const vv = window.visualViewport;
     // Escape closes the list only — captured before the sheet's own handler.
     const onEsc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -131,13 +144,17 @@ export function PeoplePicker({
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onEsc, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("resize", onResize);
+    vv?.addEventListener("resize", onResize);
+    vv?.addEventListener("scroll", onResize);
     return () => {
       window.clearTimeout(t);
       document.removeEventListener("mousedown", onDoc);
       document.removeEventListener("keydown", onEsc, true);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", close);
+      window.removeEventListener("resize", onResize);
+      vv?.removeEventListener("resize", onResize);
+      vv?.removeEventListener("scroll", onResize);
     };
   }, [open]);
 
@@ -209,7 +226,7 @@ export function PeoplePicker({
         createPortal(
           <div
             ref={menuRef}
-            style={{ position: "fixed", left: pos.left, width: pos.width, ...(pos.up ? { bottom: pos.vh - pos.top } : { top: pos.top }) }}
+            style={{ position: "fixed", left: pos.left, width: pos.width, maxHeight: pos.maxH, ...(pos.up ? { bottom: pos.vh - pos.top } : { top: pos.top }) }}
             role="listbox"
             aria-multiselectable={!single}
             onKeyDown={onKey}
