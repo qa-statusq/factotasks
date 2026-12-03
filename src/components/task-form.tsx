@@ -17,7 +17,7 @@ import { useToast } from "@/components/ui/toast";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/cn";
-import { LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
+import { TITLE_INPUT_MAX, LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
 import { IconAndroid, IconApple, IconCheck, IconSearch, IconSparkle } from "@/components/ui/icons";
 import { postJson } from "@/lib/http";
 import { Segmented } from "@/components/ui/segmented";
@@ -350,6 +350,11 @@ export function TaskFormSheet({
       titleRef.current?.focus();
       return null;
     }
+    if (t.length > LIMITS.title) {
+      setError(`The title is too long (${t.length} of ${LIMITS.title}) — tap “Make title & details” to split it, or shorten it.`);
+      titleRef.current?.focus();
+      return null;
+    }
     const pending = labelDraft.trim().replace(/^#/, "").toLowerCase();
     const allLabels = pending && !labels.includes(pending) ? [...labels, pending] : labels;
     return {
@@ -469,9 +474,9 @@ export function TaskFormSheet({
             onChange={(e) => {
               setTitle(e.target.value);
                     }}
-            placeholder="e.g. Fix crash when opening the share sheet"
-            maxLength={LIMITS.title}
-            className="h-11 text-[15px]"
+            placeholder="e.g. Fix crash when opening the share sheet — or type the whole task and tap Make title & details"
+            maxLength={TITLE_INPUT_MAX}
+            className={cn("h-11 text-[15px]", title.trim().length > LIMITS.title && "border-amber-400")}
           />
         </Field>
         <Field label="Description" hint="Steps, links, acceptance criteria. Plain text — links and T-12 references become clickable.">
@@ -562,11 +567,14 @@ export function TaskFormSheet({
 function FixWording({ title, description, onUse }: { title: string; description: string; onUse: (title: string, description: string) => void }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  const [offer, setOffer] = useState<{ title: string; description: string; from: string } | null>(null);
+  const [offer, setOffer] = useState<{ title: string; description: string; from: string; split: boolean } | null>(null);
   const source = `${title}\u0000${description}`;
   // An offer for text that has since been edited is out of date: dropped.
   const shown = offer && offer.from === source ? offer : null;
   const empty = !title.trim() && !description.trim();
+  // The whole task typed into the title: the button makes a short title and the details.
+  const split = !description.trim() && title.trim().length > 70;
+  const tooLong = title.trim().length > LIMITS.title;
 
   async function fix() {
     setBusy(true);
@@ -576,19 +584,22 @@ function FixWording({ title, description, onUse }: { title: string; description:
     const t = r.data.title;
     const d = r.data.description ?? "";
     if (t === title.trim() && d === description.trim()) return toast("The wording already reads well");
-    setOffer({ title: t, description: d, from: source });
+    // Long enough to be the whole task: show it even if only a little changed.
+    setOffer({ title: t, description: d, from: source, split });
   }
 
   if (shown)
     return (
       <div className="-mt-1 overflow-hidden rounded-lg border border-line bg-canvas/50">
         <div className="flex items-center gap-1.5 border-b border-line/70 px-3 py-2 text-[12px] font-semibold text-ink">
-          <IconSparkle size={13} className="text-ink-muted" /> Suggested wording
+          <IconSparkle size={13} className="text-ink-muted" /> {shown.split ? "Title and details" : "Suggested wording"}
         </div>
-        <div className="flex flex-col gap-1 px-3 py-2.5 text-[13px]">
-          <p className="font-semibold text-ink">{shown.title}</p>
-          {shown.description && <p className="whitespace-pre-line text-ink-muted">{shown.description}</p>}
-        </div>
+        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-3 py-2.5 text-[13px]">
+          <dt className="text-[12px] text-ink-subtle">Title</dt>
+          <dd className="min-w-0 font-semibold text-ink">{shown.title}</dd>
+          <dt className="text-[12px] text-ink-subtle">Description</dt>
+          <dd className={cn("min-w-0 whitespace-pre-line", shown.description ? "text-ink-muted" : "italic text-ink-subtle")}>{shown.description || "None needed"}</dd>
+        </dl>
         <div className="flex justify-end gap-2 border-t border-line/70 px-3 py-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => setOffer(null)}>
             Keep mine
@@ -601,21 +612,25 @@ function FixWording({ title, description, onUse }: { title: string; description:
               setOffer(null);
             }}
           >
-            <IconCheck size={13} /> Use this
+            <IconCheck size={13} /> {shown.split ? "Add to the form" : "Use this"}
           </Button>
         </div>
       </div>
     );
   return (
-    <div className="-mt-2 flex justify-end">
+    <div className="-mt-2 flex items-center justify-end gap-3">
+      {tooLong && <p className="min-w-0 flex-1 text-[12px] text-amber-700">Too long for a title ({title.trim().length}/{LIMITS.title}) — make a title and details from it.</p>}
       <button
         type="button"
         onClick={fix}
         disabled={busy || empty}
-        title={empty ? "Write the task first" : "Rewrite the title and description in clear, simple English — you choose whether to use it"}
-        className="tap inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-canvas hover:text-ink disabled:opacity-50 disabled:hover:bg-transparent"
+        title={empty ? "Write the task first" : split ? "Make a short title and a description from what you typed — you choose whether to use it" : "Rewrite the title and description in clear, simple English — you choose whether to use it"}
+        className={cn(
+          "tap inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 disabled:hover:bg-transparent",
+          split ? "bg-ink text-white hover:bg-ink/90" : "text-ink-muted hover:bg-canvas hover:text-ink",
+        )}
       >
-        {busy ? <Spinner /> : <IconSparkle size={13} />} {busy ? "Fixing…" : "Fix wording"}
+        {busy ? <Spinner /> : <IconSparkle size={13} />} {busy ? (split ? "Making…" : "Fixing…") : split ? "Make title & details" : "Fix wording"}
       </button>
     </div>
   );

@@ -167,17 +167,26 @@ const POLISH_SCHEMA = {
   required: ["title", "description"],
 };
 
+
 export async function polishTask(title: string, description: string): Promise<{ title: string; description: string }> {
+  const split = !description.trim();
   const raw = await generateJson<{ title?: unknown; description?: unknown }>(
-    [{ text: `Title:\n${title}\n\nDescription:\n${description || "(empty)"}` }],
+    [{ text: split ? `Task as typed:\n${title}` : `Title:\n${title}\n\nDescription:\n${description}` }],
     {
       system: [
-        "Rewrite one task of a software team's task tracker in clear, correct, simple English. The text may be Gujarati or Hindi (in their own script or Latin letters), English, or a mix, with spelling mistakes.",
+        "Write one task of a software team's task tracker in clear, correct, simple English. The text may be Gujarati or Hindi (in their own script or Latin letters), English, or a mix, with spelling mistakes.",
         "",
         "Rules:",
         ...WORDING.map((r) => `- ${r}`),
-        "- A title or description that is already clear stays almost exactly as it is — fix only what is wrong.",
-        "- Keep line breaks and lists of the description where they help. An empty description stays empty.",
+        ...(split
+          ? [
+              "- The person typed the WHOLE task in one go. Make a short title (what has to be done) and put every other detail they gave into the description — which screen, the condition, the expected behaviour, who provides what, examples, numbers. Nothing they wrote may be lost, and nothing may be added.",
+              "- If what they typed is only a short title with no further detail, fix it and leave the description empty.",
+            ]
+          : [
+              "- A title or description that is already clear stays almost exactly as it is — fix only what is wrong.",
+              "- Keep line breaks and lists of the description where they help.",
+            ]),
       ].join("\n"),
       schema: POLISH_SCHEMA,
       temperature: 0.2,
@@ -188,7 +197,7 @@ export async function polishTask(title: string, description: string): Promise<{ 
   );
   const t = oneLine(raw?.title, LIMITS.title).replace(/[.。]+$/, "");
   return {
-    title: t ? t.charAt(0).toUpperCase() + t.slice(1) : title,
-    description: description.trim() ? para(raw?.description, LIMITS.description) || description : "",
+    title: t ? t.charAt(0).toUpperCase() + t.slice(1) : title.slice(0, LIMITS.title),
+    description: para(raw?.description, LIMITS.description) || description.trim(),
   };
 }

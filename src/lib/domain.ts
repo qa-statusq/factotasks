@@ -159,6 +159,9 @@ export const APP_COLORS = [
 
 /* ------------------------------ limits ---------------------------------- */
 
+/** The title box takes the whole task while typing ("Fix wording" splits it); a saved title is LIMITS.title. */
+export const TITLE_INPUT_MAX = 2000;
+
 export const LIMITS = {
   title: 160,
   description: 8000,

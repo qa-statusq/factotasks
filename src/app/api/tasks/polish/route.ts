@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, readJsonObject, withErrors } from "@/lib/api";
 import { rateLimited } from "@/lib/rate-limit";
 import { GeminiError, geminiConfigured } from "@/lib/gemini";
-import { LIMITS } from "@/lib/domain";
+import { LIMITS, TITLE_INPUT_MAX } from "@/lib/domain";
 import { polishTask } from "@/lib/task-drafts";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,8 @@ async function handlePOST(req: NextRequest) {
   const limited = await rateLimited(u.uid, "task-polish", 30, 600);
   if (limited) return limited;
   const b = await readJsonObject(req);
-  const title = typeof b.title === "string" ? b.title.trim().slice(0, LIMITS.title * 2) : "";
+  // The title may hold the whole task (typed in one go) — it is split into a title and details.
+  const title = typeof b.title === "string" ? b.title.trim().slice(0, TITLE_INPUT_MAX) : "";
   const description = typeof b.description === "string" ? b.description.trim().slice(0, LIMITS.description) : "";
   if (!title && !description) return fail("Write the task first");
   try {
