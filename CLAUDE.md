@@ -98,7 +98,10 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Voice tasks (`components/meeting-voice-tasks`, `lib/task-drafts.ts`, `/api/meetings/[id]/task-drafts`): admins and MOM editors
   speak (up to 10 min, WebM rewrapped to Ogg) or paste notes -> Gemini drafts (title, description, heard, owner/app only from the
   lists, due as a date) -> review list (people, app, due per task; kept in localStorage) -> created one by one via POST /api/tasks
-  (a created row locks, so a retry never duplicates). "Fix wording" in the task form (`/api/tasks/polish`, everyone) only offers.
+  (a created row locks, so a retry never duplicates). Each draft: General task (app only as topic -> general_app_ids) or App task
+  (targets on the chosen platforms, release-tracked), and a type — both suggested by the AI. "Fix wording" in the task form
+  (`/api/tasks/polish`, everyone) only offers (title, description, type); a hedged request (2nd model after 3.5 s) keeps it ~1-2 s.
+- `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.

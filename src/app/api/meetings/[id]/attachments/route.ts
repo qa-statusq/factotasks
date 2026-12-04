@@ -47,11 +47,13 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!m) return fail("Meeting not found", 404);
   if (count >= LIMITS.attachmentsPerMeeting) return fail(`A meeting can hold up to ${LIMITS.attachmentsPerMeeting} files`);
   if (!raw) return fail(`Files must be under ${Math.round(MAX_INLINE_BYTES / MB)} MB`, 413);
+  // Arrived short of what the browser said it sent: the connection dropped mid-upload.
+  if (declaredLen && raw.byteLength < declaredLen) return fail("The file didn't arrive completely — try again", 400);
   let form: FormData;
   try {
     form = await new Response(raw, { headers: { "content-type": req.headers.get("content-type") || "" } }).formData();
   } catch {
-    return fail("Send the file as multipart/form-data");
+    return fail("The file couldn't be read — try again");
   }
   const file = form.get("file");
   if (!(file instanceof Blob)) return fail("No file received");

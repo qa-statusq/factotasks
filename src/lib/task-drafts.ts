@@ -1,8 +1,8 @@
-import { generateJson, type GeminiPart } from "@/lib/gemini";
+import { generateJson, modelOrder, GeminiError, type GeminiPart, type GenerateOptions } from "@/lib/gemini";
 import { LANGUAGE } from "@/lib/transcript/language";
 import { parseHead, extractOpus } from "@/lib/transcript/webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "@/lib/transcript/ogg";
-import { LIMITS } from "@/lib/domain";
+import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 
 /**
  * Tasks spoken (or pasted as rough notes) inside a meeting, turned into clean task drafts for the
@@ -21,6 +21,13 @@ export interface TaskDraft {
   app: string | null;
   /** YYYY-MM-DD when a deadline was said. */
   due: string | null;
+  /** What kind of work it is (feature, bug, …). */
+  type: TaskType;
+  /**
+   * "app": work on the app itself that ships in its next release (per platform, release-tracked);
+   * "general": everything else — research, testing, design, documents… (an app is then only its topic).
+   */
+  kind: "app" | "general";
 }
 
 export interface DraftContext {
@@ -48,6 +55,10 @@ const WORDING = [
   "No emojis, no markdown, no status words.",
 ];
 
+/** How the AI picks the task type (the form's Type list). */
+const TYPE_RULE = `type: exactly one of ${TASK_TYPES.join(", ")} — feature = a new screen, option or function; bug = something broken or wrong that must be fixed; improvement = change or speed up something that already works; design = UI/UX design or mockups; qa = testing or checking; release = making a build, publishing, store upload; research = compare, explore, find out, decide; marketing = store listing, promo video, posts, content; other = none of these.`;
+const isType = (v: unknown): v is TaskType => typeof v === "string" && (TASK_TYPES as readonly string[]).includes(v);
+
 const SCHEMA = {
   type: "object",
   properties: {
@@ -62,8 +73,10 @@ const SCHEMA = {
           owner: { type: "string", nullable: true },
           app: { type: "string", nullable: true },
           due: { type: "string", nullable: true },
+          type: { type: "string", enum: [...TASK_TYPES] },
+          kind: { type: "string", enum: ["app", "general"] },
         },
-        required: ["title", "description", "heard", "owner", "app", "due"],
+        required: ["title", "description", "heard", "owner", "app", "due", "type", "kind"],
       },
     },
   },
@@ -86,6 +99,8 @@ function system(ctx: DraftContext, from: "audio" | "notes"): string {
     `- heard: what was said for this task, in the ${from === "audio" ? "speaker's" : "notes'"} own words and language (Gujarati in Latin letters is fine), shortened to at most 200 characters.`,
     `- owner: ONLY when the task is clearly given to someone (named or addressed: "Yashbhai, tame…", "Kishan karshe") AND that person is in the people list below; write the name exactly as in the list. "bhai", "ben", "sir" are not part of the name. Unclear, or not in the list: null. Never guess.`,
     "- app: ONLY when the task is clearly about one app named for it and that app is in the app list below; write it exactly as in the list. Otherwise null.",
+    `- ${TYPE_RULE}`,
+    "- kind: \"app\" ONLY when app is set AND the work changes that app itself so it ships in the app's next release (a feature, fix or change in the app, or its build). \"general\" for everything else — research, comparing, testing, design, documents, data, server or panel work, follow-ups, decisions to take — even when it is about one app.",
     `- due: ONLY when a deadline was said, as a date YYYY-MM-DD. Today is ${wd}, ${ctx.today} (India). "kale" = tomorrow, "parmdivas" = the day after, "Friday sudhi" = the coming Friday (next week's if today is Friday), "aavta week" = next Monday, "aavti meeting" / "next meeting" = null. Otherwise null.`,
     `- At most ${MAX_DRAFTS} tasks. Nothing to do was said: an empty list.`,
     "",
@@ -110,14 +125,17 @@ export function cleanDrafts(raw: unknown, ctx: DraftContext): TaskDraft[] {
     const t = r as Record<string, unknown>;
     const title = oneLine(t.title, LIMITS.title).replace(/[.。]+$/, "");
     if (!title) continue;
+    const app = pick(t.app, ctx.apps);
     const due = typeof t.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.due) && !Number.isNaN(Date.parse(t.due)) && t.due >= ctx.today ? t.due : null;
     out.push({
       title: title.charAt(0).toUpperCase() + title.slice(1),
       description: para(t.description, 2000),
       heard: oneLine(t.heard, 240),
       owner: pick(t.owner, ctx.people),
-      app: pick(t.app, ctx.apps),
+      app,
       due,
+      type: isType(t.type) ? t.type : "feature",
+      kind: app && t.kind === "app" ? "app" : "general",
     });
   }
   return out;
@@ -163,14 +181,38 @@ export async function draftTasks(input: { audio: GeminiPart } | { notes: string 
 
 const POLISH_SCHEMA = {
   type: "object",
-  properties: { title: { type: "string" }, description: { type: "string" } },
-  required: ["title", "description"],
+  properties: { title: { type: "string" }, description: { type: "string" }, type: { type: "string", enum: [...TASK_TYPES] } },
+  required: ["title", "description", "type"],
 };
 
+/**
+ * A short answer someone is waiting for: each model gets a few seconds (they answer in ~1 s), and
+ * if the first hasn't answered after `hedgeMs` a second model is asked at the same time — the
+ * first good answer wins, so one busy or stuck model never holds the person up.
+ */
+async function quickJson<T>(parts: GeminiPart[], opts: GenerateOptions, hedgeMs = 3500): Promise<T> {
+  let settled = false;
+  const first = generateJson<T>(parts, opts).finally(() => {
+    settled = true;
+  });
+  const second = new Promise<T>((resolve, reject) =>
+    setTimeout(() => {
+      if (settled) return reject(new Error("not needed"));
+      generateJson<T>(parts, { ...opts, avoidModels: [modelOrder()[0]], startKey: 1 }).then(resolve, reject);
+    }, hedgeMs),
+  );
+  try {
+    return await Promise.any([first, second]);
+  } catch (e) {
+    const errs = e instanceof AggregateError ? e.errors : [e];
+    throw errs.find((x) => x instanceof GeminiError) ?? errs[0];
+  }
+}
 
-export async function polishTask(title: string, description: string): Promise<{ title: string; description: string }> {
+
+export async function polishTask(title: string, description: string): Promise<{ title: string; description: string; type: TaskType | null }> {
   const split = !description.trim();
-  const raw = await generateJson<{ title?: unknown; description?: unknown }>(
+  const raw = await quickJson<{ title?: unknown; description?: unknown; type?: unknown }>(
     [{ text: split ? `Task as typed:\n${title}` : `Title:\n${title}\n\nDescription:\n${description}` }],
     {
       system: [
@@ -178,6 +220,7 @@ export async function polishTask(title: string, description: string): Promise<{ 
         "",
         "Rules:",
         ...WORDING.map((r) => `- ${r}`),
+        `- ${TYPE_RULE}`,
         ...(split
           ? [
               "- The person typed the WHOLE task in one go. Make a short title (what has to be done) and put every other detail they gave into the description — which screen, the condition, the expected behaviour, who provides what, examples, numbers. Nothing they wrote may be lost, and nothing may be added.",
@@ -190,14 +233,15 @@ export async function polishTask(title: string, description: string): Promise<{ 
       ].join("\n"),
       schema: POLISH_SCHEMA,
       temperature: 0.2,
-      maxOutputTokens: 4096,
-      attemptMs: 30_000,
-      deadline: Date.now() + 45_000,
+      maxOutputTokens: 2048,
+      attemptMs: 9_000,
+      deadline: Date.now() + 40_000,
     },
   );
   const t = oneLine(raw?.title, LIMITS.title).replace(/[.。]+$/, "");
   return {
     title: t ? t.charAt(0).toUpperCase() + t.slice(1) : title.slice(0, LIMITS.title),
     description: para(raw?.description, LIMITS.description) || description.trim(),
+    type: isType(raw?.type) ? raw.type : null,
   };
 }

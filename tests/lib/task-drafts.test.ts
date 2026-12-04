@@ -8,16 +8,18 @@ describe("cleanDrafts", () => {
     const out = cleanDrafts(
       {
         tasks: [
-          { title: "  add offline punching in InOut.  ", description: "Sync when online.", heard: "inout ma offline punching", owner: "yash parmar", app: "inout x factohr admin", due: "2026-12-04" },
-          { title: "Compare liveness", description: "", heard: "", owner: "Ramesh", app: "Some App", due: "2026-11-01" },
-          { title: "Check report", description: "", heard: "", owner: null, app: null, due: "Friday" },
+          { title: "  add offline punching in InOut.  ", description: "Sync when online.", heard: "inout ma offline punching", owner: "yash parmar", app: "inout x factohr admin", due: "2026-12-04", type: "feature", kind: "app" },
+          { title: "Compare liveness", description: "", heard: "", owner: "Ramesh", app: "Some App", due: "2026-11-01", type: "research", kind: "app" },
+          { title: "Check report", description: "", heard: "", owner: null, app: null, due: "Friday", type: "nonsense" },
         ],
       },
       ctx,
     );
     expect(out).toHaveLength(3);
-    expect(out[0]).toEqual({ title: "Add offline punching in InOut", description: "Sync when online.", heard: "inout ma offline punching", owner: "Yash Parmar", app: "InOut X factoHR Admin", due: "2026-12-04" });
-    expect(out[1]).toMatchObject({ owner: null, app: null, due: null }); // not in the lists; a past date
+    expect(out[0]).toEqual({ title: "Add offline punching in InOut", description: "Sync when online.", heard: "inout ma offline punching", owner: "Yash Parmar", app: "InOut X factoHR Admin", due: "2026-12-04", type: "feature", kind: "app" });
+    // Not in the lists, a past date — and an app task needs an app from the list, so it is general.
+    expect(out[1]).toMatchObject({ owner: null, app: null, due: null, type: "research", kind: "general" });
+    expect(out[2]).toMatchObject({ type: "feature", kind: "general" }); // an unknown type falls back
     expect(out[2].due).toBeNull(); // not a date
   });
 

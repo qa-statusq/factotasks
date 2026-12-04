@@ -15,9 +15,9 @@ import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { timeoutSignal } from "@/lib/compat";
 import { cn } from "@/lib/cn";
-import { LIMITS } from "@/lib/domain";
+import { LIMITS, TASK_TYPES, TYPE_META, type TaskType } from "@/lib/domain";
 import { isNoApps } from "@/lib/meeting-agenda";
-import { IconMic, IconPlus, IconX, IconCheck, IconAlert, IconFile } from "@/components/ui/icons";
+import { IconMic, IconPlus, IconX, IconCheck, IconAlert, IconFile, IconAndroid, IconApple } from "@/components/ui/icons";
 import type { AppOverview, TaskCard, UserBrief } from "@/lib/types";
 import type { TaskDraft } from "@/lib/task-drafts";
 
@@ -29,13 +29,22 @@ import type { TaskDraft } from "@/lib/task-drafts";
 
 const MAX_SEC = 600;
 const GENERAL = "";
+type Platform = "android" | "ios";
+const TYPE_OPTIONS = TASK_TYPES.map((t) => ({ value: t, label: TYPE_META[t].label }));
 
 interface Row {
   key: string;
   title: string;
   description: string;
   heard: string;
+  /**
+   * "app": an app task — ships in that app's next release, on the chosen platforms (release-tracked).
+   * "general": not released; `app_id` (optional) is only the app it is about.
+   */
+  scope: "general" | "app";
   app_id: string;
+  platforms: Platform[];
+  type: TaskType;
   assignee_ids: string[];
   due: string;
   /** Set once created (the row is then locked). */
@@ -73,7 +82,9 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
   const [rows, setRows] = useState<Row[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(storeKey(meeting.id)) || "null") as Row[] | null;
-      return Array.isArray(saved) ? saved.filter((r) => !r.created) : [];
+      return Array.isArray(saved)
+        ? saved.filter((r) => !r.created).map((r) => ({ ...r, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
+        : [];
     } catch {
       return [];
     }
@@ -105,6 +116,11 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     [allUsers],
   );
   const appToId = useCallback((name: string | null) => (name && apps.find((a) => a.name.toLowerCase() === name.toLowerCase())?.id) || defaultApp, [apps, defaultApp]);
+  // The platforms an app is on (an app task ships on these unless some are switched off).
+  const platformsOf = useCallback((appId: string): Platform[] => {
+    const a = apps.find((x) => x.id === appId);
+    return a ? [...(a.has_android ? (["android"] as const) : []), ...(a.has_ios ? (["ios"] as const) : [])] : [];
+  }, [apps]);
 
   // Who can be assigned on an app: its members (the server refuses others); a general task: anyone.
   const eligible = useCallback(
@@ -127,7 +143,8 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
       ...drafts.map((d) => {
         const app_id = appToId(d.app);
         const ok = new Set(eligible(app_id).map((u) => u.id));
-        return { key: newKey(), title: d.title, description: d.description, heard: d.heard, app_id, assignee_ids: nameToId(d.owner).filter((id) => ok.has(id)), due: d.due ?? "" };
+        const scope: Row["scope"] = d.kind === "app" && app_id ? "app" : "general";
+        return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: nameToId(d.owner).filter((id) => ok.has(id)), due: d.due ?? "" };
       }),
     ]);
     setAdding(false);
@@ -159,7 +176,9 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
   const update = (key: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch, error: undefined } : r)));
   const remove = (key: string) => setRows((rs) => rs.filter((r) => r.key !== key));
   const pending = rows.filter((r) => !r.created);
-  const invalid = pending.filter((r) => !r.title.trim());
+  const noTitle = pending.filter((r) => !r.title.trim());
+  const noApp = pending.filter((r) => r.scope === "app" && (!r.app_id || !r.platforms.length));
+  const invalid = [...new Set([...noTitle, ...noApp])];
 
   async function createAll() {
     if (!pending.length || invalid.length || creating) return;
@@ -169,17 +188,19 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     // One at a time, in the list's order (task numbers follow it); a created row is locked, so a
     // retry after a failure creates only what is left — never a task twice.
     for (const r of pending) {
-      const app = apps.find((a) => a.id === r.app_id);
-      const targets = app ? [...(app.has_android ? [{ app_id: app.id, platform: "android" }] : []), ...(app.has_ios ? [{ app_id: app.id, platform: "ios" }] : [])] : [];
+      // An app task ships on its platforms (release-tracked); a general task only names its app.
+      const isApp = r.scope === "app" && !!r.app_id;
+      const targets = isApp ? r.platforms.filter((p) => platformsOf(r.app_id).includes(p)).map((platform) => ({ app_id: r.app_id, platform })) : [];
+      const general_app_ids = !isApp && r.app_id ? [r.app_id] : [];
       const res = await postJson<{ task?: TaskCard; error?: string }>("/api/tasks", {
         title: r.title.trim(),
         description: r.description.trim() || null,
-        type: "feature",
+        type: r.type,
         priority: "medium",
         due_date: r.due || null,
         assignee_ids: r.assignee_ids,
         targets,
-        general_app_ids: [],
+        general_app_ids,
         series_id: meeting.series_id,
         origin_meeting_id: meeting.id,
       });
@@ -214,7 +235,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     onClose();
   }
 
-  const appOptions = useMemo(() => [{ value: GENERAL, label: "General" }, ...apps.map((a) => ({ value: a.id, label: a.name }))], [apps]);
+
 
   return (
     <Sheet
@@ -228,8 +249,10 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
             <p className="min-w-0 flex-1 text-[12px] text-ink-subtle">
               {creating
                 ? `Creating ${Math.min(creating.done + 1, creating.total)} of ${creating.total}…`
-                : invalid.length
-                  ? `${invalid.length} task${invalid.length === 1 ? " needs" : "s need"} a title`
+                : noTitle.length
+                  ? `${noTitle.length} task${noTitle.length === 1 ? " needs" : "s need"} a title`
+                  : noApp.length
+                    ? `${noApp.length} app task${noApp.length === 1 ? " needs" : "s need"} an app and a platform`
                   : `${pending.length} task${pending.length === 1 ? "" : "s"} will be added to this meeting${meeting.series_id ? " and carried until done" : ""}.`}
             </p>
             <div className="flex items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
@@ -300,7 +323,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
               variant="secondary"
               size="sm"
               disabled={!!creating}
-              onClick={() => setRows((rs) => [...rs, { key: newKey(), title: "", description: "", heard: "", app_id: defaultApp, assignee_ids: [], due: "" }])}
+              onClick={() => setRows((rs) => [...rs, { key: newKey(), title: "", description: "", heard: "", scope: "general", app_id: defaultApp, platforms: platformsOf(defaultApp), type: "feature", assignee_ids: [], due: "" }])}
             >
               <IconPlus size={13} /> Blank task
             </Button>
@@ -310,7 +333,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
         {rows.length > 0 && (
           <ol className="flex flex-col gap-3">
             {rows.map((r, i) => (
-              <DraftCard key={r.key} n={i + 1} row={r} appOptions={appOptions} users={eligible(r.app_id)} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
+              <DraftCard key={r.key} n={i + 1} row={r} apps={apps} platformsOf={platformsOf} users={eligible(r.app_id)} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
             ))}
           </ol>
         )}
@@ -322,7 +345,8 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
 function DraftCard({
   n,
   row,
-  appOptions,
+  apps,
+  platformsOf,
   users,
   locked,
   onChange,
@@ -331,7 +355,8 @@ function DraftCard({
 }: {
   n: number;
   row: Row;
-  appOptions: { value: string; label: string }[];
+  apps: AppOverview[];
+  platformsOf: (appId: string) => Platform[];
   users: UserBrief[];
   locked: boolean;
   onChange: (p: Partial<Row>) => void;
@@ -387,26 +412,119 @@ function DraftCard({
           </a>
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 px-3.5 pb-3.5 pt-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,9.5rem)] sm:pl-[3.25rem] sm:pr-4">
-          <Dropdown
-            value={row.app_id}
-            onChange={(v) => {
-              const ok = new Set(eligible(v).map((u) => u.id));
-              onChange({ app_id: v, assignee_ids: row.assignee_ids.filter((id) => ok.has(id)) });
-            }}
-            options={appOptions}
-            disabled={locked}
-          />
-          <PeoplePicker users={users} value={row.assignee_ids} onChange={(ids) => onChange({ assignee_ids: ids })} max={LIMITS.assigneesPerTask} placeholder="Assign people…" />
-          <DateInput value={row.due} onChange={(v) => onChange({ due: v })} placeholder="Due date" />
+        <div className="flex flex-col gap-2.5 px-3.5 pb-3.5 pt-2.5 sm:pl-[3.25rem] sm:pr-4">
+          <TaskKind row={row} apps={apps} platformsOf={platformsOf} locked={locked} eligible={eligible} onChange={onChange} />
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,9.5rem)]">
+            <PeoplePicker users={users} value={row.assignee_ids} onChange={(ids) => onChange({ assignee_ids: ids })} max={LIMITS.assigneesPerTask} placeholder="Assign people…" />
+            <DateInput value={row.due} onChange={(v) => onChange({ due: v })} placeholder="Due date" />
+          </div>
           {row.error && (
-            <p className="flex items-start gap-1.5 text-[12px] text-red-600 sm:col-span-3">
+            <p className="flex items-start gap-1.5 text-[12px] text-red-600">
               <IconAlert size={13} className="mt-0.5 shrink-0" /> {row.error}
             </p>
           )}
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * What the task is: General (not released; an app only as its topic) or App task (ships in that
+ * app's next release on the chosen platforms, tracked in its release log) — and its type.
+ */
+function TaskKind({
+  row,
+  apps,
+  platformsOf,
+  locked,
+  eligible,
+  onChange,
+}: {
+  row: Row;
+  apps: AppOverview[];
+  platformsOf: (appId: string) => Platform[];
+  locked: boolean;
+  eligible: (appId: string) => UserBrief[];
+  onChange: (p: Partial<Row>) => void;
+}) {
+  const app = apps.find((a) => a.id === row.app_id);
+  const onPlatforms = platformsOf(row.app_id);
+  // People who can't work on the new app drop out (the server refuses them).
+  const setApp = (id: string, extra: Partial<Row> = {}) => {
+    const ok = new Set(eligible(id).map((u) => u.id));
+    onChange({ app_id: id, platforms: platformsOf(id), assignee_ids: row.assignee_ids.filter((x) => ok.has(x)), ...extra });
+  };
+  const setScope = (s: Row["scope"]) => {
+    if (s === row.scope) return;
+    // An app task needs an app: keep the one chosen, or the only one there is.
+    if (s === "app" && !row.app_id && apps.length === 1) return setApp(apps[0].id, { scope: s });
+    onChange({ scope: s, platforms: platformsOf(row.app_id) });
+  };
+  const togglePlatform = (p: Platform) => onChange({ platforms: row.platforms.includes(p) ? row.platforms.filter((x) => x !== p) : [...row.platforms, p] });
+  const chip = (on: boolean, off: boolean) =>
+    cn("inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[12px] font-semibold ring-1 ring-inset transition-colors", on ? "bg-ink text-on-ink ring-ink" : "bg-surface text-ink-muted ring-line hover:text-ink", off && "cursor-not-allowed opacity-40 hover:text-ink-muted");
+  const needApp = row.scope === "app" && !row.app_id;
+  const needPlatform = row.scope === "app" && !!row.app_id && !row.platforms.length;
+
+  return (
+    <div className="rounded-lg border border-line/80 bg-canvas/40 p-2.5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        {apps.length ? (
+          <Segmented
+            size="sm"
+            value={row.scope}
+            onChange={(v) => !locked && setScope(v)}
+            options={[
+              { value: "general", label: "General task" },
+              { value: "app", label: "App task" },
+            ]}
+            aria-label="General or app task"
+            className="shrink-0"
+          />
+        ) : (
+          <span className="shrink-0 text-[12px] font-semibold text-ink">General task</span>
+        )}
+        {apps.length > 0 && (
+          <div className="min-w-0 flex-1">
+            <Dropdown
+              value={row.app_id}
+              onChange={(v) => setApp(v)}
+              options={row.scope === "app" ? [{ value: GENERAL, label: "Pick the app…" }, ...apps.map((a) => ({ value: a.id, label: a.name }))] : [{ value: GENERAL, label: "No app (team-wide)" }, ...apps.map((a) => ({ value: a.id, label: `About ${a.name}` }))]}
+              disabled={locked}
+            />
+          </div>
+        )}
+        <div className="w-full shrink-0 sm:w-36">
+          <Dropdown value={row.type} onChange={(v) => onChange({ type: v as TaskType })} options={TYPE_OPTIONS} disabled={locked} />
+        </div>
+      </div>
+
+      {row.scope === "app" && app && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[11.5px] text-ink-subtle">Ships on</span>
+          <button type="button" disabled={locked || !app.has_android} onClick={() => togglePlatform("android")} aria-pressed={row.platforms.includes("android")} className={chip(row.platforms.includes("android"), !app.has_android)} title={app.has_android ? "Android" : "Not on Android"}>
+            <IconAndroid size={12} /> Android
+          </button>
+          <button type="button" disabled={locked || !app.has_ios} onClick={() => togglePlatform("ios")} aria-pressed={row.platforms.includes("ios")} className={chip(row.platforms.includes("ios"), !app.has_ios)} title={app.has_ios ? "iOS" : "Not on iOS"}>
+            <IconApple size={12} /> iOS
+          </button>
+          {!onPlatforms.length && <span className="text-[11.5px] text-red-600">This app has no platform yet — set one under Apps.</span>}
+        </div>
+      )}
+
+      <p className={cn("mt-2 text-[11.5px] leading-snug", needApp || needPlatform ? "text-red-600" : "text-ink-subtle")}>
+        {row.scope === "app"
+          ? needApp
+            ? "Pick the app this task ships in."
+            : needPlatform
+              ? "Pick at least one platform."
+              : `Goes into ${app?.name ?? "the app"}'s next release (${row.platforms.map((p) => (p === "ios" ? "iOS" : "Android")).join(" + ")}) and is tracked in its release log.`
+          : app
+            ? `Not released — listed under ${app.name} as a general task (research, testing, design, follow-up…).`
+            : "Not released and not tied to an app — a team-wide task."}
+      </p>
+    </div>
   );
 }
 

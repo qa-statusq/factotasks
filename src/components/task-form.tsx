@@ -485,9 +485,11 @@ export function TaskFormSheet({
         <FixWording
           title={title}
           description={description}
-          onUse={(t, d) => {
+          type={type}
+          onUse={(t, d, ty) => {
             setTitle(t);
             setDescription(d);
+            if (ty) setType(ty);
           }}
         />
 
@@ -564,10 +566,10 @@ export function TaskFormSheet({
  * "Fix wording": the title and description in clear, simple English (Gujarati / mixed text is fine),
  * shown next to the original — nothing changes until "Use this".
  */
-function FixWording({ title, description, onUse }: { title: string; description: string; onUse: (title: string, description: string) => void }) {
+function FixWording({ title, description, type, onUse }: { title: string; description: string; type: TaskType; onUse: (title: string, description: string, type: TaskType | null) => void }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  const [offer, setOffer] = useState<{ title: string; description: string; from: string; split: boolean } | null>(null);
+  const [offer, setOffer] = useState<{ title: string; description: string; type: TaskType | null; from: string; split: boolean } | null>(null);
   const source = `${title}\u0000${description}`;
   // An offer for text that has since been edited is out of date: dropped.
   const shown = offer && offer.from === source ? offer : null;
@@ -578,14 +580,15 @@ function FixWording({ title, description, onUse }: { title: string; description:
 
   async function fix() {
     setBusy(true);
-    const r = await postJson<{ title?: string; description?: string; error?: string }>("/api/tasks/polish", { title, description }, "POST", 50_000);
+    const r = await postJson<{ title?: string; description?: string; type?: TaskType | null; error?: string }>("/api/tasks/polish", { title, description }, "POST", 45_000);
     setBusy(false);
     if (!r.ok || typeof r.data?.title !== "string") return toast(r.data?.error || "Couldn't fix the wording — try again", "error");
     const t = r.data.title;
     const d = r.data.description ?? "";
-    if (t === title.trim() && d === description.trim()) return toast("The wording already reads well");
+    const ty = r.data.type ?? null;
+    if (t === title.trim() && d === description.trim() && (!ty || ty === type)) return toast("The wording already reads well");
     // Long enough to be the whole task: show it even if only a little changed.
-    setOffer({ title: t, description: d, from: source, split });
+    setOffer({ title: t, description: d, type: ty, from: source, split });
   }
 
   if (shown)
@@ -599,6 +602,15 @@ function FixWording({ title, description, onUse }: { title: string; description:
           <dd className="min-w-0 font-semibold text-ink">{shown.title}</dd>
           <dt className="text-[12px] text-ink-subtle">Description</dt>
           <dd className={cn("min-w-0 whitespace-pre-line", shown.description ? "text-ink-muted" : "italic text-ink-subtle")}>{shown.description || "None needed"}</dd>
+          {shown.type && (
+            <>
+              <dt className="text-[12px] text-ink-subtle">Type</dt>
+              <dd className="min-w-0">
+                <span className="inline-flex items-center rounded-md bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink ring-1 ring-inset ring-line">{TYPE_META[shown.type].label}</span>
+                {shown.type !== type && <span className="ml-2 text-[11.5px] text-ink-subtle">was {TYPE_META[type].label}</span>}
+              </dd>
+            </>
+          )}
         </dl>
         <div className="flex justify-end gap-2 border-t border-line/70 px-3 py-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => setOffer(null)}>
@@ -608,7 +620,7 @@ function FixWording({ title, description, onUse }: { title: string; description:
             type="button"
             size="sm"
             onClick={() => {
-              onUse(shown.title, shown.description);
+              onUse(shown.title, shown.description, shown.type);
               setOffer(null);
             }}
           >

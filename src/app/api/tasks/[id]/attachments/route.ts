@@ -77,11 +77,13 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!own || !visible) return fail("Task not found", 404);
   if ((counted.count ?? 0) >= LIMITS.attachmentsPerTask) return fail(`A task can hold up to ${LIMITS.attachmentsPerTask} attachments`);
   if (!raw) return fail(`Files must be under ${Math.round(MAX_INLINE_BYTES / 1024 / 1024)} MB`, 413);
+  // Arrived short of what the browser said it sent: the connection dropped mid-upload.
+  if (declaredLen && raw.byteLength < declaredLen) return fail("The file didn't arrive completely — try again", 400);
   let form: FormData;
   try {
     form = await new Response(raw, { headers: { "content-type": req.headers.get("content-type") || "" } }).formData();
   } catch {
-    return fail("Send the file as multipart/form-data");
+    return fail("The file couldn't be read — try again");
   }
   const file = form.get("file");
   if (!(file instanceof Blob)) return fail("No file received");

@@ -25,6 +25,12 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   serverExternalPackages: ["ws"],
+  experimental: {
+    // The proxy (src/proxy.ts) buffers every request body and CUTS it at this size (default 10 MB) —
+    // a 10–24 MB attachment then arrived half-sent ("Send the file as multipart/form-data").
+    // Above the largest single-request body: an attachment (24 MB + form framing) or a dictation (12 MB).
+    proxyClientMaxBodySize: "26mb",
+  },
   poweredByHeader: false,
   // Strip console.* from PRODUCTION bundles (keep error/warn so serverError's
   // server log survives). Standing guardrail against any future client-side
