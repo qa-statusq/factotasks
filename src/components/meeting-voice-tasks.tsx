@@ -49,6 +49,8 @@ interface Row {
   due: string;
   /** Set once created (the row is then locked). */
   created?: { id: string; number: number };
+  /** Came back from this device's saved list (checked against the meeting's tasks before it is offered again). */
+  restored?: boolean;
   error?: string;
 }
 
@@ -61,6 +63,17 @@ interface MeetingRef {
 
 const newKey = () => Math.random().toString(36).slice(2, 10);
 const storeKey = (id: string) => `ft-voice-tasks:${id}`;
+/** The tasks still to create, kept on this device (written at once — the sheet may close in the same moment). */
+function saveOpen(meetingId: string, list: Row[]) {
+  try {
+    const open = list.filter((r) => !r.created);
+    if (open.length) localStorage.setItem(storeKey(meetingId), JSON.stringify(open));
+    else localStorage.removeItem(storeKey(meetingId));
+  } catch {
+    /* private mode: the list just isn't kept */
+  }
+}
+const sameTitle = (s: string) => s.toLowerCase().replace(/[^p{L}p{N}]+/gu, " ").trim();
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { meeting: MeetingRef; seriesName: string | null; onClose: () => void; onCreated: () => void }) {
@@ -83,22 +96,23 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     try {
       const saved = JSON.parse(localStorage.getItem(storeKey(meeting.id)) || "null") as Row[] | null;
       return Array.isArray(saved)
-        ? saved.filter((r) => !r.created).map((r) => ({ ...r, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
+        ? saved.filter((r) => !r.created).map((r) => ({ ...r, restored: true, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
         : [];
     } catch {
       return [];
     }
   });
   const [restored] = useState(rows.length > 0);
+  useEffect(() => saveOpen(meeting.id, rows), [rows, meeting.id]);
+  // A saved task that is already in the meeting (created before, e.g. the list wasn't cleared in time)
+  // is never offered again.
+  const { data: given } = useCachedFetch<{ tasks: TaskCard[] }>(`/api/meetings/${meeting.id}/given`);
   useEffect(() => {
-    try {
-      const open = rows.filter((r) => !r.created);
-      if (open.length) localStorage.setItem(storeKey(meeting.id), JSON.stringify(open));
-      else localStorage.removeItem(storeKey(meeting.id));
-    } catch {
-      /* private mode: the list just isn't kept */
-    }
-  }, [rows, meeting.id]);
+    if (!given?.tasks) return;
+    const made = new Set(given.tasks.map((t) => sameTitle(t.title)));
+    const id = window.setTimeout(() => setRows((rs) => (rs.some((r) => r.restored && !r.created && made.has(sameTitle(r.title))) ? rs.filter((r) => !(r.restored && !r.created && made.has(sameTitle(r.title)))) : rs)), 0);
+    return () => window.clearTimeout(id);
+  }, [given]);
 
   const [mode, setMode] = useState<"speak" | "notes">("speak");
   const [adding, setAdding] = useState(rows.length === 0);
@@ -184,6 +198,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     if (!pending.length || invalid.length || creating) return;
     let done = 0;
     let failed = 0;
+    let list = rows;
     setCreating({ done, total: pending.length });
     // One at a time, in the list's order (task numbers follow it); a created row is locked, so a
     // retry after a failure creates only what is left — never a task twice.
@@ -206,7 +221,10 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
       });
       if (res.ok && res.data?.task) {
         const t = res.data.task;
-        setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, created: { id: t.id, number: t.number }, error: undefined } : x)));
+        const mark = (rs: Row[]) => rs.map((x) => (x.key === r.key ? { ...x, created: { id: t.id, number: t.number }, error: undefined } : x));
+        list = mark(list);
+        saveOpen(meeting.id, list); // at once: a created task must never be offered again
+        setRows(mark);
       } else {
         failed++;
         setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, error: res.data?.error || "Couldn't create this task" } : x)));
@@ -225,6 +243,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
       return;
     }
     toast(`${done} task${done === 1 ? "" : "s"} created in this meeting`);
+    saveOpen(meeting.id, []);
     setRows([]);
     onClose();
   }
@@ -272,7 +291,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
           <p className="rounded-lg bg-canvas px-3 py-2 text-[12px] text-ink-muted">The list you were working on is back. Create the tasks, or remove the ones you don&apos;t need.</p>
         )}
 
-        {adding ? (
+        {adding || rows.length === 0 ? (
           <section className="overflow-hidden rounded-xl border border-line">
             <div className="flex items-center gap-3 border-b border-line/70 bg-canvas/50 px-4 py-2.5">
               <Segmented
@@ -366,8 +385,8 @@ function DraftCard({
   const done = !!row.created;
   return (
     <li className={cn("overflow-hidden rounded-xl border bg-surface", done ? "border-emerald-200 bg-emerald-50/40" : row.error ? "border-red-300" : "border-line")}>
-      <div className="flex items-start gap-3 px-3.5 pt-3 sm:px-4">
-        <span className={cn("mt-2 grid size-6 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold", done ? "bg-emerald-600 text-white" : "bg-canvas text-ink-muted ring-1 ring-inset ring-line")}>
+      <div className="flex items-start gap-2 px-3 pt-3 sm:gap-3 sm:px-4">
+        <span className={cn("mt-2 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold sm:size-6 sm:text-[11.5px]", done ? "bg-emerald-600 text-white" : "bg-canvas text-ink-muted ring-1 ring-inset ring-line")}>
           {done ? <IconCheck size={12} /> : n}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -385,10 +404,10 @@ function DraftCard({
             onChange={(e) => onChange({ description: e.target.value })}
             maxLength={LIMITS.description}
             disabled={locked}
-            rows={Math.min(5, Math.max(1, Math.ceil(row.description.length / 80)))}
+            rows={Math.min(6, Math.max(2, Math.ceil(row.description.length / 45)))}
             placeholder="Details (optional)"
             aria-label={`Task ${n} details`}
-            className={cn(controlClass, "resize-none border-transparent px-2 py-1.5 text-[13px] leading-relaxed text-ink-muted hover:border-line focus:border-ink disabled:bg-transparent")}
+            className={cn(controlClass, "max-h-48 resize-none border-transparent px-2 py-1.5 text-[13px] leading-relaxed text-ink-muted [field-sizing:content] hover:border-line focus:border-ink disabled:bg-transparent")}
           />
           {row.heard && (
             <p className="flex items-start gap-1.5 px-2 text-[11.5px] text-ink-subtle" title="What was said for this task">
@@ -398,25 +417,32 @@ function DraftCard({
           )}
         </div>
         {!locked && (
-          <button type="button" onClick={onRemove} className="tap mt-1.5 shrink-0 rounded-md p-1.5 text-ink-subtle hover:bg-canvas hover:text-red-600" aria-label={`Remove task ${n}`} title="Remove">
+          <button type="button" onClick={onRemove} className="tap -mr-1 mt-1 shrink-0 rounded-md p-2 text-ink-subtle sm:mr-0 hover:bg-canvas hover:text-red-600" aria-label={`Remove task ${n}`} title="Remove">
             <IconX size={14} />
           </button>
         )}
       </div>
 
       {done ? (
-        <p className="px-3.5 pb-3 pt-1 text-[12px] text-emerald-700 sm:pl-[3.25rem]">
+        <p className="px-3 pb-3 pt-1 text-[12px] text-emerald-700 sm:pl-[3.25rem]">
           Created as{" "}
           <a href={`/tasks/${row.created!.id}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
             T-{row.created!.number}
           </a>
         </p>
       ) : (
-        <div className="flex flex-col gap-2.5 px-3.5 pb-3.5 pt-2.5 sm:pl-[3.25rem] sm:pr-4">
+        <div className="flex flex-col gap-2.5 px-3 pb-3 pt-2.5 sm:pb-3.5 sm:pl-[3.25rem] sm:pr-4">
           <TaskKind row={row} apps={apps} platformsOf={platformsOf} locked={locked} eligible={eligible} onChange={onChange} />
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,9.5rem)]">
-            <PeoplePicker users={users} value={row.assignee_ids} onChange={(ids) => onChange({ assignee_ids: ids })} max={LIMITS.assigneesPerTask} placeholder="Assign people…" />
-            <DateInput value={row.due} onChange={(v) => onChange({ due: v })} placeholder="Due date" />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,8.5rem)_minmax(0,9.5rem)]">
+            <div className="col-span-2 min-w-0 sm:col-span-1">
+              <PeoplePicker users={users} value={row.assignee_ids} onChange={(ids) => onChange({ assignee_ids: ids })} max={LIMITS.assigneesPerTask} placeholder="Assign people…" />
+            </div>
+            <div className="min-w-0" title="Type">
+              <Dropdown value={row.type} onChange={(v) => onChange({ type: v as TaskType })} options={TYPE_OPTIONS} disabled={locked} />
+            </div>
+            <div className="min-w-0">
+              <DateInput value={row.due} onChange={(v) => onChange({ due: v })} placeholder="Due date" />
+            </div>
           </div>
           {row.error && (
             <p className="flex items-start gap-1.5 text-[12px] text-red-600">
@@ -431,7 +457,7 @@ function DraftCard({
 
 /**
  * What the task is: General (not released; an app only as its topic) or App task (ships in that
- * app's next release on the chosen platforms, tracked in its release log) — and its type.
+ * app's next release on the chosen platforms, tracked in its release log).
  */
 function TaskKind({
   row,
@@ -468,7 +494,7 @@ function TaskKind({
   const needPlatform = row.scope === "app" && !!row.app_id && !row.platforms.length;
 
   return (
-    <div className="rounded-lg border border-line/80 bg-canvas/40 p-2.5">
+    <div className="rounded-lg border border-line/80 bg-canvas/40 p-2 sm:p-2.5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         {apps.length ? (
           <Segmented
@@ -480,7 +506,7 @@ function TaskKind({
               { value: "app", label: "App task" },
             ]}
             aria-label="General or app task"
-            className="shrink-0"
+            className="w-full sm:w-auto [&>button]:flex-1"
           />
         ) : (
           <span className="shrink-0 text-[12px] font-semibold text-ink">General task</span>
@@ -495,21 +521,18 @@ function TaskKind({
             />
           </div>
         )}
-        <div className="w-full shrink-0 sm:w-36">
-          <Dropdown value={row.type} onChange={(v) => onChange({ type: v as TaskType })} options={TYPE_OPTIONS} disabled={locked} />
-        </div>
       </div>
 
       {row.scope === "app" && app && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11.5px] text-ink-subtle">Ships on</span>
+          <span className="mr-0.5 text-[11.5px] text-ink-subtle">Ships on</span>
           <button type="button" disabled={locked || !app.has_android} onClick={() => togglePlatform("android")} aria-pressed={row.platforms.includes("android")} className={chip(row.platforms.includes("android"), !app.has_android)} title={app.has_android ? "Android" : "Not on Android"}>
             <IconAndroid size={12} /> Android
           </button>
           <button type="button" disabled={locked || !app.has_ios} onClick={() => togglePlatform("ios")} aria-pressed={row.platforms.includes("ios")} className={chip(row.platforms.includes("ios"), !app.has_ios)} title={app.has_ios ? "iOS" : "Not on iOS"}>
             <IconApple size={12} /> iOS
           </button>
-          {!onPlatforms.length && <span className="text-[11.5px] text-red-600">This app has no platform yet — set one under Apps.</span>}
+          {!onPlatforms.length && <span className="basis-full text-[11.5px] text-red-600">This app has no platform yet — set one under Apps.</span>}
         </div>
       )}
 
