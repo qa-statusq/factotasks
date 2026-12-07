@@ -82,12 +82,14 @@ export interface ChatMessage {
 export interface ChatMember extends ChatPerson {
   role: ChatRole;
   last_read_seq: number;
+  /** (053) When they last read further in this chat; null before 053 or if never. */
+  last_read_at?: string | null;
 }
 
 /** Events on a person's live channel `user:<id>`. */
 export type ChatEvent =
   | { type: "message"; chat_id: string; seq: number; message: ChatMessage }
-  | { type: "read"; chat_id: string; seq: number; user_id?: string }
+  | { type: "read"; chat_id: string; seq: number; user_id?: string; at?: string }
   /** A message changed: edited, deleted, reacted to, pinned, or its thread grew. */
   | { type: "update"; chat_id: string; seq: number; message: ChatMessage }
   | { type: "typing"; chat_id: string; seq: number; user_id: string; parent_id?: string | null }

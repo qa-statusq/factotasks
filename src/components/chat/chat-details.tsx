@@ -55,7 +55,9 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
   const [renaming, setRenaming] = useState<string | null>(null);
 
   const chat = summary ?? details?.chat ?? null;
-  const members = useMemo(() => details?.members ?? [], [details]);
+  // Removed people leave the list at once; they come back only if the server refuses.
+  const [removed, setRemoved] = useState<Set<string>>(() => new Set());
+  const members = useMemo(() => (details?.members ?? []).filter((m) => !removed.has(m.id)), [details, removed]);
   const myRole = members.find((m) => m.id === me?.id)?.role ?? chat?.role ?? "member";
   const isGroup = chat?.kind === "group";
   const manage = isGroup && (myRole === "owner" || myRole === "admin");
@@ -264,8 +266,10 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
                           {personName(m)}
                           {m.id === me?.id && <span className="text-ink-subtle"> (you)</span>}
                         </span>
-                        {(m.title || (m.id !== me?.id && !presence[m.id] && m.last_seen_at)) && (
-                          <span className="block truncate text-[12px] text-ink-muted">{[m.title, m.id !== me?.id && !presence[m.id] ? lastSeenText(m.last_seen_at) : ""].filter(Boolean).join(" · ")}</span>
+                        {(m.title || m.id !== me?.id) && (
+                          <span className="block truncate text-[12px] text-ink-muted">
+                            {[m.title, m.id === me?.id ? "" : presence[m.id] === "online" ? "Online" : presence[m.id] === "away" ? ["Away", lastSeenText(m.last_seen_at)].filter(Boolean).join(", ") : lastSeenText(m.last_seen_at) || "Not seen yet"].filter(Boolean).join(" · ")}
+                          </span>
                         )}
                       </span>
                       {m.role !== "member" && <span className="rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold capitalize text-ink-muted ring-1 ring-line">{m.role}</span>}
@@ -285,7 +289,18 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
                           disabled={busy !== null}
                           onClick={async () => {
                             if (!(await confirm({ title: `Remove ${personName(m)}?`, message: "They'll stop getting this group's messages.", confirmLabel: "Remove", tone: "danger" }))) return;
-                            void run(`rm-${m.id}`, () => deleteJson(`/api/chats/${chatId}/members?user=${m.id}`));
+                            setRemoved((prev) => new Set(prev).add(m.id));
+                            void (async () => {
+                              const r = await deleteJson<{ error?: string }>(`/api/chats/${chatId}/members?user=${m.id}`);
+                              if (!r.ok) toast(r.data?.error || "Couldn't remove — try again", "error");
+                              else await loadDetails(chatId);
+                              setRemoved((prev) => {
+                                const n = new Set(prev);
+                                n.delete(m.id);
+                                return n;
+                              });
+                              void refreshList();
+                            })();
                           }}
                           className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-red-600 hover:bg-red-50"
                         >

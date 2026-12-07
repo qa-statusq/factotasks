@@ -12,8 +12,8 @@ import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconMore, Ic
 import { CHAT_KEEP, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
-import { ChatAvatar, dayLabel, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
-import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
+import { ChatAvatar, agoText, dayLabel, isRunTail, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
+import { MessageRow, PendingRow, typingText, type MessageActions, type Receipt, type SeenInfo } from "@/components/chat/message";
 import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
 
@@ -235,15 +235,49 @@ export function Conversation({
 
   /* ---------- seen, typing, editing ---------- */
   const others = useMemo(() => (details?.members ?? []).filter((m) => m.id !== meId), [details, meId]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => setTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
   const myLast = useMemo(() => [...messages].reverse().find((m) => m.sender_id === meId && m.kind === "text" && !m.deleted_at) ?? null, [messages, meId]);
-  const seen = useMemo(() => {
+  // Who has seen my last message, and when: "Seen 5 min ago" (one-to-one), "Seen by Krisha, Kavy +2" (groups;
+  // the line opens the full list with times and who hasn't seen it yet).
+  const seen = useMemo<SeenInfo | null>(() => {
     if (!myLast || !others.length || mainPending.length) return null;
-    const readers = others.filter((m) => m.last_read_seq >= myLast.seq);
+    const active = others.filter((m) => m.is_active !== false);
+    const readers = active.filter((m) => m.last_read_seq >= myLast.seq).sort((x, y) => Date.parse(y.last_read_at ?? "") - Date.parse(x.last_read_at ?? "") || 0);
     if (!readers.length) return null;
-    if (summary?.kind === "dm") return { label: "Seen", title: `Seen by ${personName(readers[0])}` };
-    const names = readers.map((m) => personName(m)).join(", ");
-    return { label: readers.length === others.length && others.length > 1 ? "Seen by everyone" : `Seen by ${readers.length}`, title: names };
-  }, [myLast, others, summary?.kind, mainPending.length]);
+    const latest = readers.find((r) => r.last_read_at)?.last_read_at ?? null;
+    if (summary?.kind === "dm") {
+      const at = readers[0].last_read_at;
+      return { label: at ? `Seen ${agoText(at)}` : "Seen", title: `Seen by ${personName(readers[0])}${at ? ` · ${whenText(at)}` : ""}` };
+    }
+    const firsts = readers.map((m) => m.first_name || personName(m));
+    const label =
+      readers.length === active.length && active.length > 1
+        ? "Seen by everyone"
+        : `Seen by ${firsts.slice(0, 2).join(", ")}${readers.length > 2 ? ` +${readers.length - 2}` : ""}`;
+    return {
+      label: latest ? `${label} · ${agoText(latest)}` : label,
+      title: readers.map((r) => personName(r)).join(", "),
+      readers: readers.map((r) => ({ id: r.id, name: personName(r), color: r.color, at: r.last_read_at ?? null })),
+      waiting: active.filter((m) => m.last_read_seq < myLast.seq).map((m) => personName(m)),
+    };
+    // `tick` re-words "5 min ago" every minute.
+  }, [myLast, others, summary?.kind, mainPending.length, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ticks on my messages: one grey = saved, two grey = reached them (they had the panel open since), two blue = read.
+  // In a group it's everyone (the "Seen by" line says who).
+  const receiptOf = useMemo(() => {
+    const active = others.filter((m) => m.is_active !== false);
+    return (m: ChatMessage): Receipt => {
+      if (!active.length) return "sent";
+      if (active.every((o) => o.last_read_seq >= m.seq)) return "read";
+      const reached = (o: (typeof active)[number]) => o.last_read_seq >= m.seq || !!presence[o.id] || (!!o.last_seen_at && o.last_seen_at >= m.created_at);
+      return active.every(reached) ? "delivered" : "sent";
+    };
+  }, [others, presence]);
   const typingIds = Object.entries(typing)
     .filter(([id, v]) => id !== meId && !v.parent)
     .map(([id]) => id);
@@ -278,6 +312,7 @@ export function Conversation({
   const other = summary?.other ?? details?.chat.other ?? null;
   const otherIsMe = !!other && other.id === meId;
   const otherLive = other && !otherIsMe ? presence[other.id] : undefined;
+  const otherSeenAt = others.find((o) => o.id === other?.id)?.last_seen_at ?? other?.last_seen_at;
   const onlineCount = others.filter((m) => presence[m.id] === "online").length;
   const subtitle = !summary
     ? ""
@@ -289,8 +324,8 @@ export function Conversation({
           : otherLive === "online"
             ? "Online"
             : otherLive === "away"
-              ? "Away"
-              : lastSeenText(members.get(other?.id ?? "")?.last_seen_at ?? other?.last_seen_at) || other?.title || ""
+              ? ["Away", lastSeenText(otherSeenAt)].filter(Boolean).join(" · ")
+              : lastSeenText(otherSeenAt) || other?.title || ""
       : `${summary.kind === "app" ? "App group · " : ""}${summary.member_count} member${summary.member_count === 1 ? "" : "s"}${onlineCount ? ` · ${onlineCount} online` : ""}`;
   const readOnly = summary?.archived_at ? "This app is archived — its group is read-only." : summary?.kind === "dm" && other?.is_active === false && !otherIsMe ? `${personName(other)} has left the team — this chat is read-only.` : null;
   const canMentionAll = !!summary && summary.kind !== "dm" && (summary.member_count < CHAT_LIMITS.mentionAllOpenTo || summary.role === "owner" || summary.role === "admin" || isAdmin);
@@ -373,6 +408,8 @@ export function Conversation({
                         grouped={!newDay && !showUnread && sameAuthorRun(prev, m) && !m.pinned_at && !(m.parent_id && m.also_in_chat)}
                         flash={flashSeq === m.seq}
                         seen={m.id === myLast?.id && !hasNewer ? seen : null}
+                        tail={isRunTail(m, messages[i + 1])}
+                        receipt={m.sender_id === meId && m.kind === "text" && !m.deleted_at ? receiptOf(m) : undefined}
                         a={actions}
                       />
                     </Fragment>

@@ -481,9 +481,36 @@ async function change(url: string, body: unknown, method: "POST" | "PATCH" | "DE
   return { ok: false, error: r.data?.error || (r.status === 0 ? "You're offline — try again" : "Couldn't save — try again") };
 }
 
-export const editMessage = (chatId: string, msgId: string, body: string, mentions: string[]) => change(`/api/chats/${chatId}/messages/${msgId}`, { body, mentions }, "PATCH");
-export const deleteMessage = (chatId: string, msgId: string) => change(`/api/chats/${chatId}/messages/${msgId}`, null, "DELETE");
-export const pinMessage = (chatId: string, msgId: string, on: boolean) => change(`/api/chats/${chatId}/messages/${msgId}/pin`, { on }, "POST");
+/** The message as this tab holds it (chat page or an open thread). */
+function findMessage(chatId: string, msgId: string): ChatMessage | null {
+  const inChat = state.threads[chatId]?.messages.find((x) => x.id === msgId);
+  if (inChat) return inChat;
+  for (const r of Object.values(state.replies)) {
+    if (r.root?.id === msgId) return r.root;
+    const hit = r.replies.find((x) => x.id === msgId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Edit / delete / pin show at once; the server's copy replaces it when it answers, and a refusal puts
+ * the message back as it was. (Files of a deleted message are removed on the server afterwards.)
+ */
+async function optimistic(chatId: string, msgId: string, next: (m: ChatMessage) => ChatMessage, url: string, body: unknown, method: "POST" | "PATCH" | "DELETE"): Promise<Done> {
+  const before = findMessage(chatId, msgId);
+  if (before) applyMessage(next(before));
+  const done = await change(url, body, method);
+  if (!done.ok && before) applyMessage(before);
+  return done;
+}
+
+export const editMessage = (chatId: string, msgId: string, body: string, mentions: string[]) =>
+  optimistic(chatId, msgId, (m) => ({ ...m, body, mentions, edited_at: new Date().toISOString() }), `/api/chats/${chatId}/messages/${msgId}`, { body, mentions }, "PATCH");
+export const deleteMessage = (chatId: string, msgId: string) =>
+  optimistic(chatId, msgId, (m) => ({ ...m, body: "", attachments: [], reactions: [], mentions: [], task_numbers: [], pinned_at: null, pinned_by: null, deleted_at: new Date().toISOString() }), `/api/chats/${chatId}/messages/${msgId}`, null, "DELETE");
+export const pinMessage = (chatId: string, msgId: string, on: boolean) =>
+  optimistic(chatId, msgId, (m) => ({ ...m, pinned_at: on ? new Date().toISOString() : null, pinned_by: on ? state.me : null }), `/api/chats/${chatId}/messages/${msgId}/pin`, { on }, "POST");
 
 /** Toggle a reaction: shown at once, then the server's answer. */
 export async function toggleReaction(chatId: string, m: ChatMessage, emoji: string): Promise<Done> {
@@ -605,7 +632,7 @@ function onEvent(e: ChatEvent) {
         set((s) => {
           const d = s.details[e.chat_id];
           if (!d) return {};
-          return { details: { ...s.details, [e.chat_id]: { ...d, members: d.members.map((m) => (m.id === e.user_id ? { ...m, last_read_seq: Math.max(m.last_read_seq, e.seq) } : m)) } } };
+          return { details: { ...s.details, [e.chat_id]: { ...d, members: d.members.map((m) => (m.id === e.user_id ? { ...m, last_read_seq: Math.max(m.last_read_seq, e.seq), last_read_at: e.seq > m.last_read_seq ? (e.at ?? new Date().toISOString()) : m.last_read_at } : m)) } } };
         });
         return;
       }
@@ -697,7 +724,15 @@ async function connect() {
     const all = (presenceChannel?.presenceState() ?? {}) as Record<string, { status?: Presence }[]>;
     const next: Record<string, Presence> = {};
     for (const [id, metas] of Object.entries(all)) next[id] = metas.some((m) => m.status === "online") ? "online" : "away";
-    set({ presence: next });
+    // Someone just went away or closed the panel: their "last seen" is now (the server's copy only arrives on the next load).
+    const now = new Date().toISOString();
+    const left = Object.keys(state.presence).filter((id) => state.presence[id] === "online" && next[id] !== "online");
+    if (left.length) {
+      const gone = new Set(left);
+      const details: State["details"] = {};
+      for (const [cid, d] of Object.entries(state.details)) details[cid] = d.members.some((m) => gone.has(m.id)) ? { ...d, members: d.members.map((m) => (gone.has(m.id) ? { ...m, last_seen_at: now } : m)) } : d;
+      set({ presence: next, details });
+    } else set({ presence: next });
   });
   presenceChannel.subscribe((status: string) => {
     if (status === "SUBSCRIBED") void presenceChannel?.track({ status: myPresence() });

@@ -809,5 +809,24 @@ console.log("\n— chat meeting groups (052) —");
   assert(p.f === false, "chat_meeting_group is closed to anon");
 }
 
+console.log("\n— chat read time (053) —");
+{
+  const a = (await one("insert into users (email, password_hash, first_name) values ('rt-a@x.com','h','Ria') returning id")).id;
+  const b = (await one("insert into users (email, password_hash, first_name) values ('rt-b@x.com','h','Rex') returning id")).id;
+  const dm = (await one("select chat_open_dm($1,$2) id", [a, b])).id;
+  await json("select chat_send($1,$2,'One',null,$3,'{}','{}','{}') j", [dm, a, "00000000-0000-4000-8000-0000000000a1"]);
+  const before = await one("select last_read_at from chat_members where chat_id = $1 and user_id = $2", [dm, b]);
+  assert(before.last_read_at === null, "no read time before reading");
+  const seq = (await one("select chat_mark_read($1,$2,99) s", [dm, b])).s;
+  const r1 = await one("select last_read_seq, last_read_at from chat_members where chat_id = $1 and user_id = $2", [dm, b]);
+  assert(Number(seq) === 1 && Number(r1.last_read_seq) === 1 && r1.last_read_at !== null, "reading sets the read time (never past the newest message)");
+  await db.query("update chat_members set last_read_at = '2020-01-01' where chat_id = $1 and user_id = $2", [dm, b]);
+  await one("select chat_mark_read($1,$2,1) s", [dm, b]);
+  const r2 = await one("select extract(year from last_read_at)::int y from chat_members where chat_id = $1 and user_id = $2", [dm, b]);
+  assert(r2.y === 2020, "reading nothing new keeps the read time");
+  const p = await one("select has_function_privilege('anon','chat_mark_read(uuid, uuid, bigint)','execute') f");
+  assert(p.f === false, "chat_mark_read is closed to anon");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

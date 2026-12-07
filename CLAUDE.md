@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-052
+supabase/migrations/     numbered incremental migrations 001-053
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -136,6 +136,11 @@ T-n"; app groups show the next
   failures (5xx), reconnect storms (5 drops / 5 min), database live-delivery failures; the daily cron logs the 24 h chat count.
   `app_settings.chat_access` = all (default) | admins | off (Settings → Chat): every chat route answers 403 via `chatGate`,
   /me carries `chat`, the menu / bottom bar / Share / Discuss hide. Guide + shortcuts have a Chat section; `g c` opens Chat.
+- Read receipts (053 `chat_members.last_read_at`, set by `chat_mark_read` when the mark moves; the details route falls back
+  without it): ticks on my messages (one grey = saved, two grey = reached them — online/away or seen since, two blue = read; in
+  groups everyone), time + ticks under the LAST message of my run, "Seen 5 min ago" (DM) / "Seen by A, B +2 · when" (groups,
+  opens who saw it, when, and who hasn't). Last seen: header + member list ("Away, Last seen …"), set locally when presence drops.
+  Edit / delete / pin are optimistic (rolled back on refusal); the hover toolbar sits on the message's own side.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

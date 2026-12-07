@@ -55,6 +55,19 @@ async function load(params: Promise<{ id: string }>) {
   return { u, id, access };
 }
 
+/** Read time (053) is asked for until the database says the column isn't there; then rechecked every 10 min. */
+let readTimeOffUntil = 0;
+const PEOPLE = "role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title, last_seen_at)";
+async function chatMembers(chatId: string) {
+  const sb = getSupabase();
+  if (Date.now() >= readTimeOffUntil) {
+    const r = await sb.from("chat_members").select(`${PEOPLE}, last_read_at`).eq("chat_id", chatId).order("joined_at");
+    if (!r.error || r.error.code !== "42703") return r;
+    readTimeOffUntil = Date.now() + 600_000;
+  }
+  return sb.from("chat_members").select(PEOPLE).eq("chat_id", chatId).order("joined_at");
+}
+
 /** The chat as the list shows it, plus its members (name, role, how far each has read). */
 async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const r = await load(params);
@@ -62,7 +75,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const sb = getSupabase();
   const [list, members, extras] = await Promise.all([
     sb.rpc("chat_list", { p_user: r.u.uid }),
-    sb.from("chat_members").select("role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title, last_seen_at)").eq("chat_id", r.id).order("joined_at"),
+    chatMembers(r.id),
     chatExtras(r.u, r.id, r.access.kind).catch(() => ({}) as ChatExtras),
   ]);
   if (list.error) return serverError(list.error);
@@ -76,8 +89,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   }
   if (!chat) return fail("Chat not found", 404);
   const people: ChatMember[] = (members.data ?? []).map((m) => {
-    const p = (Array.isArray(m.user) ? m.user[0] : m.user) as Omit<ChatMember, "role" | "last_read_seq">;
-    return { ...p, role: m.role as ChatMember["role"], last_read_seq: Number(m.last_read_seq) };
+    const p = (Array.isArray(m.user) ? m.user[0] : m.user) as Omit<ChatMember, "role" | "last_read_seq" | "last_read_at">;
+    return { ...p, role: m.role as ChatMember["role"], last_read_seq: Number(m.last_read_seq), last_read_at: (m as { last_read_at?: string | null }).last_read_at ?? null };
   });
   return NextResponse.json({ chat, members: people, extras });
 }

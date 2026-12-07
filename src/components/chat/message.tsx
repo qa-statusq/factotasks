@@ -11,7 +11,7 @@ import { fmtBytes } from "@/lib/format";
 import { istTime } from "@/lib/time";
 import { deleteMessage, discardMessage, pinMessage, retryMessage, toggleReaction, type PendingMessage } from "@/lib/chat/client";
 import { canEdit, taskNumbersIn, QUICK_REACTIONS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
-import { clock, isOnlyEmoji, personName } from "@/components/chat/chat-ui";
+import { clock, isOnlyEmoji, personName, agoText } from "@/components/chat/chat-ui";
 import { TaskCards } from "@/components/chat/task-cards";
 import { VoiceNote, isVoiceNote } from "@/components/chat/voice-note";
 
@@ -50,10 +50,35 @@ function mentionMarks(m: ChatMessage, members: Map<string, ChatMember>, meId: st
   return marks;
 }
 
-/** One message. Memoised: it redraws only when its own message, grouping, flash or "Seen" line changes. */
-export const MessageRow = memo(MessageRowView, (p, n) => p.m === n.m && p.grouped === n.grouped && p.flash === n.flash && p.inThread === n.inThread && p.a === n.a && p.seen?.label === n.seen?.label && p.seen?.title === n.seen?.title);
+/** sent = saved (one grey tick), delivered = reached them (two grey), read = two blue. */
+export type Receipt = "sent" | "delivered" | "read";
+export type SeenInfo = { label: string; title: string; readers?: { id: string; name: string; color: string; at: string | null }[]; waiting?: string[] };
 
-function MessageRowView({ m, grouped, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; flash?: boolean; seen?: { label: string; title: string } | null; inThread?: boolean; a: MessageActions }) {
+/** WhatsApp-style ticks. */
+export function Ticks({ state, className }: { state: Receipt | "sending"; className?: string }) {
+  const label = state === "read" ? "Read" : state === "delivered" ? "Delivered" : state === "sent" ? "Sent" : "Sending";
+  if (state === "sending")
+    return (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className={cn("text-ink-subtle", className)} role="img" aria-label={label}>
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </svg>
+    );
+  return (
+    <svg width="17" height="13" viewBox="0 0 24 16" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" className={cn(state === "read" ? "text-sky-500 dark:text-sky-400" : "text-ink-subtle", className)} role="img" aria-label={label}>
+      <title>{label}</title>
+      {state === "sent" ? <path d="M5 8.5l4 4 9-9" /> : <><path d="M1.5 8.5l4 4 9-9" /><path d="M10 12.5l9-9" /></>}
+    </svg>
+  );
+}
+
+/** One message. Memoised: it redraws only when its own message, grouping, flash, ticks or "Seen" line changes. */
+export const MessageRow = memo(
+  MessageRowView,
+  (p, n) => p.m === n.m && p.grouped === n.grouped && p.tail === n.tail && p.receipt === n.receipt && p.flash === n.flash && p.inThread === n.inThread && p.a === n.a && p.seen?.label === n.seen?.label && p.seen?.title === n.seen?.title && (p.seen?.waiting?.length ?? 0) === (n.seen?.waiting?.length ?? 0),
+);
+
+function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; tail?: boolean; receipt?: Receipt; flash?: boolean; seen?: SeenInfo | null; inThread?: boolean; a: MessageActions }) {
   const [menu, setMenu] = useState<null | "more" | "emoji" | "sheet">(null);
   const press = useRef<number | null>(null);
   if (m.kind === "system") {
@@ -135,27 +160,29 @@ function MessageRowView({ m, grouped, flash, seen, inThread, a }: { m: ChatMessa
           {m.last_reply_at && <span className="font-normal text-ink-subtle">· last {clock(m.last_reply_at)}</span>}
         </button>
       )}
-      {seen && (
-        <span className="mt-0.5 text-[11px] font-medium text-ink-subtle" title={seen.title}>
-          {seen.label}
-        </span>
-      )}
+      {seen && <SeenLine seen={seen} />}
     </>
   );
 
-  const toolbar = !deleted && (
-    <Toolbar m={m} a={a} inThread={inThread} menu={menu} setMenu={setMenu} />
-  );
+  // Sits on the message itself: over the right edge of my messages, the left edge of others'.
+  const toolbar = !deleted && <Toolbar m={m} a={a} inThread={inThread} menu={menu} setMenu={setMenu} side={mine ? "right" : "left"} />;
 
   return (
     <div data-seq={m.seq} className={cn("group/msg relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
       {mine ? (
         <div className="flex justify-end">
-          <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
+          <div className="relative flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
+            {toolbar}
             {extras}
             {emoji ? body : <div className={cn("max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[18px_18px_6px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : MINE_BUBBLE)}>{body}</div>}
-            {!grouped && <span className="mt-0.5 text-[11px] text-ink-subtle">{meta}</span>}
-            {grouped && m.edited_at && !deleted && <span className="mt-0.5 text-[11px] text-ink-subtle" title={`Edited ${istTime(m.edited_at)}`}>edited</span>}
+            {(tail ?? !grouped) ? (
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-ink-subtle">
+                {meta}
+                {receipt && <Ticks state={receipt} />}
+              </span>
+            ) : (
+              m.edited_at && !deleted && <span className="mt-0.5 text-[11px] text-ink-subtle" title={`Edited ${istTime(m.edited_at)}`}>edited</span>
+            )}
             {after}
           </div>
         </div>
@@ -168,7 +195,8 @@ function MessageRowView({ m, grouped, flash, seen, inThread, a }: { m: ChatMessa
               </span>
             )}
           </span>
-          <div className="flex min-w-0 max-w-[85%] flex-col items-start sm:max-w-[75%]">
+          <div className="relative flex min-w-0 max-w-[85%] flex-col items-start sm:max-w-[75%]">
+            {toolbar}
             {!grouped && (
               <p className="mb-0.5 text-[12.5px]">
                 <span className="font-semibold text-ink">{member ? personName(member) : "Former member"}</span> <span className="text-ink-subtle">{meta}</span>
@@ -181,8 +209,70 @@ function MessageRowView({ m, grouped, flash, seen, inThread, a }: { m: ChatMessa
           </div>
         </div>
       )}
-      {toolbar}
     </div>
+  );
+}
+
+/* ---------------- seen ---------------- */
+
+/** Under my last message: "Seen 5 min ago" / "Seen by Krisha, Kavy +2 · 3 min ago"; in a group it opens who saw it, when, and who hasn't yet. */
+function SeenLine({ seen }: { seen: SeenInfo }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  if (!seen.readers)
+    return (
+      <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-ink-subtle" title={seen.title}>
+        <Ticks state="read" /> {seen.label}
+      </span>
+    );
+  return (
+    <span ref={box} className="relative mt-0.5">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex items-center gap-1 rounded-md px-1 text-[11px] font-medium text-ink-subtle hover:bg-surface hover:text-ink" title={seen.title}>
+        <span className="flex -space-x-1">
+          {seen.readers.slice(0, 3).map((r) => (
+            <span key={r.id} className="grid h-4 w-4 place-items-center rounded-full text-[7.5px] font-semibold uppercase text-white ring-1 ring-chat-bg" style={{ backgroundColor: r.color }} aria-hidden>
+              {r.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}
+            </span>
+          ))}
+        </span>
+        {seen.label}
+      </button>
+      {open && (
+        <span role="dialog" aria-label="Seen by" className="absolute bottom-full right-0 z-30 mb-1 block max-h-72 w-64 overflow-y-auto rounded-xl border border-line bg-surface py-1.5 text-left shadow-pop">
+          <span className="block px-3 pb-1 pt-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Seen by {seen.readers.length}</span>
+          {seen.readers.map((r) => (
+            <span key={r.id} className="flex items-center gap-2 px-3 py-1.5">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[9px] font-semibold uppercase text-white" style={{ backgroundColor: r.color }} aria-hidden>
+                {r.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{r.name}</span>
+              {r.at && <span className="shrink-0 text-[11.5px] text-ink-muted">{agoText(r.at)}</span>}
+            </span>
+          ))}
+          {!!seen.waiting?.length && (
+            <>
+              <span className="mt-1 block border-t border-line px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Not seen yet · {seen.waiting.length}</span>
+              {seen.waiting.map((n, i) => (
+                <span key={i} className="block truncate px-3 py-1 text-[13px] text-ink-muted">
+                  {n}
+                </span>
+              ))}
+            </>
+          )}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -275,7 +365,7 @@ function useActions(m: ChatMessage, a: MessageActions, close: () => void) {
   return { react, items };
 }
 
-function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: MessageActions; inThread?: boolean; menu: null | "more" | "emoji" | "sheet"; setMenu: (v: null | "more" | "emoji" | "sheet") => void }) {
+function Toolbar({ m, a, inThread, menu, setMenu, side }: { m: ChatMessage; a: MessageActions; inThread?: boolean; menu: null | "more" | "emoji" | "sheet"; setMenu: (v: null | "more" | "emoji" | "sheet") => void; side: "left" | "right" }) {
   const close = () => setMenu(null);
   // Near the bottom of the list, menus open upwards (below would be cut off by the composer).
   const [up, setUp] = useState(false);
@@ -310,7 +400,7 @@ function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: Message
         ref={box}
         className={cn(
           "absolute -top-4 z-10 hidden items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pop [@media(hover:hover)]:flex",
-          "right-2",
+          side === "right" ? "right-0" : "left-0",
           // Transparent rather than hidden: keyboard users can Tab to it (it shows while focused).
           menu && menu !== "sheet" ? "opacity-100" : "pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100",
         )}
@@ -332,7 +422,7 @@ function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: Message
           <IconMore size={15} />
         </button>
         {menu === "emoji" && (
-          <div className={cn("absolute right-0 z-20 grid w-[272px] grid-cols-8 gap-0.5 rounded-xl border border-line bg-surface p-1.5 shadow-pop", up ? "bottom-full mb-1" : "top-full mt-1")}>
+          <div className={cn("absolute z-20 grid w-[272px] grid-cols-8 gap-0.5 rounded-xl border border-line bg-surface p-1.5 shadow-pop", side === "right" ? "right-0" : "left-0", up ? "bottom-full mb-1" : "top-full mt-1")}>
             {MORE_EMOJI.map((e) => (
               <button key={e} type="button" onClick={() => void react(e)} className="grid h-8 w-8 place-items-center rounded-lg text-[17px] hover:bg-canvas" aria-label={`React ${e}`}>
                 {e}
@@ -341,7 +431,7 @@ function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: Message
           </div>
         )}
         {menu === "more" && (
-          <div role="menu" className={cn("absolute right-0 z-20 w-48 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop", up ? "bottom-full mb-1" : "top-full mt-1")}>
+          <div role="menu" className={cn("absolute z-20 w-48 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop", side === "right" ? "right-0" : "left-0", up ? "bottom-full mb-1" : "top-full mt-1")}>
             {items.map((it) => (
               <button key={it.key} role="menuitem" type="button" onClick={it.run} className={cn("flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-canvas", it.danger ? "text-red-600" : "text-ink")}>
                 {it.icon} {it.label}
@@ -468,7 +558,9 @@ export function PendingRow({ p, chatId }: { p: PendingMessage; chatId: string })
             </button>
           </span>
         ) : (
-          <span className="mt-0.5 text-[11px] text-ink-subtle">Sending…</span>
+          <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-ink-subtle">
+            Sending <Ticks state="sending" />
+          </span>
         )}
         {!failed && p.body && <TaskCards numbers={taskNumbersIn(p.body)} mine />}
       </div>

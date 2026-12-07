@@ -24,7 +24,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const { data, error } = await getSupabase().rpc("chat_mark_read", { p_chat: id, p_user: u.uid, p_seq: seq });
   if (error) return serverError(error);
   if (data == null) return fail("Chat not found", 404);
-  after(async () => broadcast(await cachedMemberIds(id), { type: "read", chat_id: id, seq: Number(data), user_id: u.uid }));
+  after(async () => broadcast(await cachedMemberIds(id), { type: "read", chat_id: id, seq: Number(data), user_id: u.uid, at: new Date().toISOString() }));
   return NextResponse.json({ seq: Number(data) });
 }
 
