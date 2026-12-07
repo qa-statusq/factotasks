@@ -30,6 +30,11 @@ env:
     value: https://twpmkrwnaygutevhqjpe.supabase.co
     availability:
       - RUNTIME
+  # Chat live updates: the publishable (public) key the browser joins Realtime with.
+  - variable: SUPABASE_ANON_KEY
+    value: sb_publishable_khlU0dy24nnO4b9cw_5LQw_MS4i8ifk
+    availability:
+      - RUNTIME
 
   - variable: NEXT_PUBLIC_VAPID_PUBLIC_KEY
     value: BGI0W230rulRmjiSwKMKGNWmAymaDQXzPluaqElvOsHYyQ8DF_OAvDqF_akrKaji-e_lRVS47QgSdACJeSgTUT8
@@ -49,6 +54,11 @@ env:
   # with FactoReviews / ledger, whose AUTH_SECRET etc. hold THEIR values. ----
   - variable: SUPABASE_SERVICE_ROLE_KEY
     secret: FACTOTASKS_SUPABASE_SERVICE_ROLE_KEY
+    availability:
+      - RUNTIME
+  # Signs the 1-hour chat Realtime pass (lib/chat/server.ts).
+  - variable: SUPABASE_JWT_SECRET
+    secret: FACTOTASKS_SUPABASE_JWT_SECRET
     availability:
       - RUNTIME
   - variable: AUTH_SECRET

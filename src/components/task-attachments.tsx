@@ -40,7 +40,7 @@ const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base"
 const PARALLEL_UPLOADS = 3;
 
 /** Thrown when the person stops an upload: the row just goes, no error is shown. */
-class UploadCancelled extends Error {
+export class UploadCancelled extends Error {
   constructor() {
     super("Upload cancelled");
   }
@@ -57,7 +57,7 @@ function bindAbort(x: XMLHttpRequest, signal?: AbortSignal): () => void {
 }
 
 /** PUT/POST with upload progress (XHR is the only browser API that reports it). */
-function postWithProgress(url: string, body: FormData, onProgress: (ratio: number) => void, signal?: AbortSignal): Promise<{ ok: boolean; data: { error?: string; attachment?: TaskAttachment } | null }> {
+export function postWithProgress(url: string, body: FormData, onProgress: (ratio: number) => void, signal?: AbortSignal): Promise<{ ok: boolean; data: { error?: string; attachment?: TaskAttachment } | null }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new UploadCancelled());
     const x = new XMLHttpRequest();
@@ -116,7 +116,7 @@ function putPiece(url: string, body: Blob | null, range: string, onProgress: (lo
  * pieces — a dropped connection resumes from the last piece the storage
  * confirmed — and the panel then checks and records it.
  */
-async function uploadLarge<T extends TaskAttachment>(base: string, file: File, extra: Record<string, string>, onProgress: (ratio: number) => void, onSaving: () => void, signal?: AbortSignal): Promise<T> {
+export async function uploadLarge<T extends TaskAttachment>(base: string, file: File, extra: Record<string, string>, onProgress: (ratio: number) => void, onSaving: () => void, signal?: AbortSignal): Promise<T> {
   stopIfCancelled(signal);
   const start = await postJson<{ url?: string; token?: string; chunk?: number; error?: string }>(`${base}/upload`, { name: file.name, size: file.size, ...extra });
   if (!start.ok || !start.data?.url || !start.data.token) throw new Error(start.data?.error || "Couldn't start the upload");

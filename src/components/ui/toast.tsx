@@ -74,7 +74,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastCtx.Provider value={ctx}>
       {children}
       {/* aria-live so screen readers announce feedback; errors are assertive. */}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[300] flex flex-col items-center gap-2 sm:inset-x-0 sm:bottom-5 sm:mx-auto sm:w-[380px]">
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+var(--bottom-bar-h,0px))] z-[300] flex flex-col items-center gap-2 sm:inset-x-0 sm:bottom-[calc(1.25rem+var(--bottom-bar-h,0px))] sm:mx-auto sm:w-[380px]">
         {toasts.map((t) => (
           <div
             key={t.id}

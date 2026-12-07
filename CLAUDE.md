@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-048
+supabase/migrations/     numbered incremental migrations 001-049
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -63,8 +63,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   service accounts with `firebase apphosting:secrets:grantaccess ... --backend factotasks --project pf-balance-vspl`.
 
 ## Environment variables (names only)
-- Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
-- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
+- Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (chat realtime), `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET` (signs the chat realtime pass), `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
@@ -74,7 +74,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   `task_targets` (task<->release), `task_general_apps`, `task_status_log`, `task_comments`, `task_attachments`,
   `meetings`, `meeting_series`, `meeting_series_members`, `meeting_tasks`, `meeting_notes`, `meeting_attachments`,
   `meeting_recordings`, `recording_shares`, `meeting_members` (038), `notifications`, `push_subscriptions`, `activity_log`, `app_settings`,
-  `app_errors` (043: server + browser error log, trimmed after 30 days).
+  `app_errors` (043: server + browser error log, trimmed after 30 days), chat (049): `chats`, `chat_members`, `chat_messages`,
+  `chat_attachments`, `chat_reactions`, `chat_viewing`.
 - Every screen = one aggregate RPC (`dashboard_pack`, `apps_overview`, `team_overview`, `meeting_pack`, `report_pack`);
   lists use keyset pagination. Client SWR cache + sessionStorage snapshot + 45 s change-counter poll (live updates).
 - Status changes are atomic in `task_apply_status`; members' changes park in `requested_status` until admin
@@ -101,6 +102,13 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   (a created row locks, so a retry never duplicates). Each draft: General task (app only as topic -> general_app_ids) or App task
   (targets on the chosen platforms, release-tracked), and a type — both suggested by the AI. "Fix wording" in the task form
   (`/api/tasks/polish`, everyone) only offers (title, description, type); a hedged request (2nd model after 3.5 s) keeps it ~1-2 s.
+- Chat (049, `CHAT-PLAN.md`, `lib/chat/*`, `/chat`, `/api/chats/*`): private one-to-one chats, groups (anyone creates; owner/admin
+  manage) and one group per app kept in step with `app_members` by trigger. Kept 3 months (`chat_trim` in the daily cron, files too).
+  Every message has a per-chat `seq` (gaps -> fetch what is missing) and a `client_id` (a retried send is stored once). Live updates:
+  Supabase Realtime private channel `user:<id>` per person; the browser joins with a 1 h JWT signed with `SUPABASE_JWT_SECRET`
+  (`/api/chat/realtime-token`), the server broadcasts over REST after each write; a 20 s poll covers a dropped socket.
+  Push per message (120-char preview) except to people viewing that chat (`chat_viewing`, 45 s heartbeat), muted or mentions-only.
+  Phones get a bottom bar (`--bottom-bar-h` on `<html>`, class `has-bottom-bar`); an open conversation hides it and the top bar.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

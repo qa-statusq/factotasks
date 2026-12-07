@@ -33,7 +33,8 @@ import { ScrollToTop } from "@/components/ui/scroll-to-top";
 import { StickyContextBar } from "@/components/ui/context-bar";
 import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
-import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay } from "@/components/ui/icons";
+import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat } from "@/components/ui/icons";
+import { startChat, unreadTotal, useChatStore } from "@/lib/chat/client";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
 
@@ -81,7 +82,7 @@ function ScreenContextBar() {
 // passive one (added once, never blocks scrolling) lets the `.press` tap tint show on iPhones too.
 if (typeof document !== "undefined") document.addEventListener("touchstart", () => {}, { passive: true });
 
-const MEETINGS_ONLY_PATHS =/^\/(meetings|recordings|notifications|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
+const MEETINGS_ONLY_PATHS =/^\/(meetings|recordings|notifications|chat|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
 
 function useMeetingsOnlyRedirect(on: boolean) {
   const pathname = usePathname();
@@ -344,7 +345,33 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   useLiveUpdates();
   // Pushes refresh the inbox at once, show a quiet in-page note when the system one was held back
   // (this tab is already on that page), and badge the app icon.
-  usePushBridge(unread);
+  // Chat: the list (for the badge) and the live channel start once per tab after sign-in.
+  const meId = me?.id;
+  useEffect(() => {
+    if (meId) startChat(meId);
+  }, [meId]);
+  const chatUnread = useChatStore((s) => unreadTotal(s.list));
+  usePushBridge(unread + chatUnread);
+  // The chat screen fills the window (no page padding, no footer); an open conversation on a phone
+  // also drops the top bar and the bottom bar (it has its own header with Back).
+  const chatMode = pathname === "/chat" || pathname.startsWith("/chat/");
+  const inConversation = pathname.startsWith("/chat/");
+  const headerRef = useRef<HTMLElement | null>(null);
+  // On <html>, so toasts and floating panels (outside the shell) clear the bottom bar too (globals.css).
+  useEffect(() => {
+    document.documentElement.classList.toggle("has-bottom-bar", !inConversation);
+  }, [inConversation]);
+  useEffect(() => {
+    const el = headerRef.current;
+    const root = document.documentElement;
+    if (!el || typeof ResizeObserver === "undefined") {
+      root.style.setProperty("--header-h", "0px");
+      return;
+    }
+    const ro = new ResizeObserver(() => root.style.setProperty("--header-h", `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [inConversation]);
 
   // bfcache guard: Safari restores fully-authed page snapshots even against
   // no-store — after a logout, Back could revive a frozen view of the dead
@@ -479,6 +506,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
           {!meetingsOnly && item("/team", "People", <IconUsers size={18} />, pathname === "/team", undefined, ["/api/team"])}
           {item("/notifications", "Inbox", <IconBell size={18} />, pathname === "/notifications", countBadge(unread, "brand"), ["/api/notifications?limit=30"])}
+          {item("/chat", "Chat", <IconChat size={18} />, chatMode, countBadge(chatUnread, "brand"))}
           {navAdmin && item("/activity", "Activity", <IconActivity size={18} />, pathname === "/activity")}
           {navAdmin && item("/settings", "Settings", <IconSettings size={18} />, pathname === "/settings", undefined, ["/api/settings"])}
         </div>
@@ -515,7 +543,8 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
 
       {drawerOpen && <MobileDrawer onClose={() => setDrawerOpen(false)}>{Nav}</MobileDrawer>}
 
-      <header className="glass sticky top-[var(--offline-h,0px)] z-20 flex items-center justify-between border-b border-line/70 px-4 py-3 transition-[top] duration-300 motion-reduce:transition-none lg:hidden">
+      {!inConversation && (
+      <header ref={headerRef} className="glass sticky top-[var(--offline-h,0px)] z-20 flex items-center justify-between border-b border-line/70 px-4 py-3 transition-[top] duration-300 motion-reduce:transition-none lg:hidden">
         <div className="flex items-center gap-1">
           <button onClick={() => setDrawerOpen(true)} className="tap [--tap:40px] rounded-md p-1.5 text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Open menu">
             <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
@@ -537,7 +566,11 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           </Link>
         </div>
       </header>
+      )}
 
+      {chatMode ? (
+        <main className="min-w-0 lg:pl-64">{children}</main>
+      ) : (
       <main className="flex min-h-screen supports-[min-height:1svh]:min-h-svh min-w-0 flex-col pb-[var(--bottom-bar-h,0px)] lg:pl-64">
         <div className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 overflow-x-clip px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-14">
           <PushPrompt />
@@ -551,7 +584,59 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           </div>
         </footer>
       </main>
+      )}
+      {!inConversation && (
+        <BottomBar
+          pathname={pathname}
+          items={
+            meetingsOnly
+              ? [
+                  { href: "/meetings", label: "Meetings", icon: <IconPresentation size={21} /> },
+                  { href: "/recordings", label: "Recordings", icon: <IconPlay size={21} /> },
+                  { href: "/chat", label: "Chat", icon: <IconChat size={21} />, badge: chatUnread },
+                  { href: "/notifications", label: "Inbox", icon: <IconBell size={21} />, badge: unread },
+                ]
+              : [
+                  { href: "/", label: "Home", icon: <IconDashboard size={21} /> },
+                  { href: "/tasks", label: "Tasks", icon: <IconTasks size={21} /> },
+                  { href: "/chat", label: "Chat", icon: <IconChat size={21} />, badge: chatUnread },
+                  navMeetings ? { href: "/meetings", label: "Meetings", icon: <IconPresentation size={21} /> } : { href: "/apps", label: "Apps", icon: <IconApps size={21} /> },
+                  { href: "/notifications", label: "Inbox", icon: <IconBell size={21} />, badge: unread },
+                ]
+          }
+        />
+      )}
     </div>
+  );
+}
+
+/** Phones: the five screens people use most, one tap away (hidden on wide screens, where the side menu is). */
+function BottomBar({ pathname, items }: { pathname: string; items: { href: string; label: string; icon: React.ReactNode; badge?: number }[] }) {
+  return (
+    <nav aria-label="Main" className="glass fixed inset-x-0 bottom-0 z-30 flex border-t border-line/70 pb-[env(safe-area-inset-bottom)] lg:hidden">
+      {items.map((it) => {
+        const active = it.href === "/" ? pathname === "/" : pathname === it.href || pathname.startsWith(`${it.href}/`);
+        return (
+          <Link
+            key={it.href}
+            href={it.href}
+            aria-current={active ? "page" : undefined}
+            aria-label={it.badge ? `${it.label}, ${it.badge} unread` : it.label}
+            className={cn("relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", active ? "text-ink" : "text-ink-subtle")}
+          >
+            <span className="relative">
+              {it.icon}
+              {!!it.badge && (
+                <span className="absolute -right-2.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-surface">
+                  {it.badge > 99 ? "99+" : it.badge}
+                </span>
+              )}
+            </span>
+            {it.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 

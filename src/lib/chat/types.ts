@@ -1,0 +1,110 @@
+/** Chat shapes shared by the server and the browser (049). */
+
+export type ChatKind = "dm" | "group" | "app";
+export type ChatRole = "owner" | "admin" | "member";
+export type ChatNotify = "all" | "mentions" | "none";
+
+export interface ChatPerson {
+  id: string;
+  first_name: string | null;
+  last_name: string | null;
+  color: string;
+  is_active: boolean;
+  title?: string | null;
+}
+
+export interface ChatSummary {
+  id: string;
+  kind: ChatKind;
+  app_id: string | null;
+  /** Group name, or the app's name; null for a one-to-one chat (use `other`). */
+  title: string | null;
+  color: string;
+  icon_url: string | null;
+  last_seq: number;
+  last_message_at: string | null;
+  sort_at: string;
+  archived_at: string | null;
+  role: ChatRole;
+  last_read_seq: number;
+  notify: ChatNotify;
+  muted_until: string | null;
+  pinned_at: string | null;
+  /** Others' unread messages (at most 99). */
+  unread: number;
+  /** An unread message mentions me. */
+  mentioned: boolean;
+  member_count: number;
+  /** One-to-one: the other person (yourself in your own notes chat). */
+  other: ChatPerson | null;
+  last_message: { body: string; sender_id: string | null; kind: "text" | "system"; deleted: boolean; files: number; created_at: string } | null;
+}
+
+export interface ChatAttachment {
+  id: string;
+  file_name: string;
+  mime: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  chat_id: string;
+  seq: number;
+  sender_id: string | null;
+  kind: "text" | "system";
+  body: string;
+  parent_id: string | null;
+  reply_count: number;
+  last_reply_at: string | null;
+  mentions: string[];
+  task_numbers: number[];
+  client_id: string | null;
+  edited_at: string | null;
+  deleted_at: string | null;
+  created_at: string;
+  attachments: ChatAttachment[];
+  reactions: { emoji: string; user_ids: string[] }[];
+}
+
+export interface ChatMember extends ChatPerson {
+  role: ChatRole;
+  last_read_seq: number;
+}
+
+/** Events on a person's live channel `user:<id>`. */
+export type ChatEvent =
+  | { type: "message"; chat_id: string; seq: number; message: ChatMessage }
+  | { type: "read"; chat_id: string; seq: number }
+  | { type: "chat"; chat_id: string; seq: number }
+  | { type: "removed"; chat_id: string; seq: number };
+
+export const CHAT_LIMITS = {
+  body: 4000,
+  files: 10,
+  groupMembers: 200,
+  title: 80,
+  page: 50,
+  retentionDays: 90,
+} as const;
+
+/** The name a chat shows. */
+export function chatTitle(c: Pick<ChatSummary, "kind" | "title" | "other">, meId?: string): string {
+  if (c.kind !== "dm") return c.title || "Group";
+  const o = c.other;
+  if (!o) return "Chat";
+  const name = [o.first_name, o.last_name].filter(Boolean).join(" ") || "Someone";
+  return meId && o.id === meId ? `${name} (you)` : name;
+}
+
+/** T-123 references in a message (at most 20, each once). */
+export function taskNumbersIn(body: string): number[] {
+  const out = new Set<number>();
+  for (const m of body.matchAll(/(?<![\w-])T-(\d{1,7})(?!\w)/gi)) {
+    out.add(Number(m[1]));
+    if (out.size >= 20) break;
+  }
+  return [...out];
+}

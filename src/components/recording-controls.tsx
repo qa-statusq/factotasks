@@ -318,7 +318,7 @@ export function RecorderOverlay() {
 
   return (
     <>
-      <div className="pointer-events-none fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)]">
+      <div className="pointer-events-none fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--bottom-bar-h,0px))] right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)]">
         <div
           role="dialog"
           aria-live="polite"

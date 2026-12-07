@@ -23,6 +23,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@supabase/realtime-js": "^2.109.0",
     "@supabase/supabase-js": "^2.109.0",
     "fflate": "0.8.2",
     "jose": "^6.2.12",

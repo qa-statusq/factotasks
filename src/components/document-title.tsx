@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useCachedFetch } from "@/lib/client-cache";
+import { unreadTotal, useChatStore } from "@/lib/chat/client";
 import { useDocumentTitle, usePageTitle } from "@/lib/use-document-title";
 
 const BRAND = "FactoTasks";
@@ -25,6 +26,7 @@ function titleFor(pathname: string): string {
   if (pathname.startsWith("/settings")) return "Settings";
   if (pathname.startsWith("/profile")) return "Profile";
   if (pathname.startsWith("/notifications")) return "Inbox";
+  if (pathname === "/chat" || pathname.startsWith("/chat/")) return "Chat";
   if (pathname.startsWith("/guide")) return "Help & guide";
   if (pathname.startsWith("/shortcuts")) return "Keyboard shortcuts";
   return "Page not found";
@@ -35,7 +37,8 @@ export default function DocumentTitle() {
   // Same cached call the bell uses — zero extra requests. Unread notifications
   // prefix the tab title so a pending approval is visible from another tab.
   const { data } = useCachedFetch<{ unread?: number }>("/api/notifications?limit=1");
-  const unread = data?.unread || 0;
+  // Unread chat messages count too (muted chats only when they mention you).
+  const unread = (data?.unread || 0) + useChatStore((s) => unreadTotal(s.list));
   const page = usePageTitle();
   const base = page ?? `${titleFor(pathname)} · ${BRAND}`;
   // While a screen owns the title, the shell only adds the unread prefix.

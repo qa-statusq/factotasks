@@ -643,5 +643,66 @@ await (async () => {
   await pg.close();
 })();
 
+console.log("\n— chat (049) —");
+{
+  const mk = async (email, first) => (await one("insert into users (email, password_hash, first_name) values ($1,'h',$2) returning id", [email, first])).id;
+  const [ca, cb, cc] = [await mk("chat-a@x.com", "Asha"), await mk("chat-b@x.com", "Bina"), await mk("chat-c@x.com", "Chirag")];
+  const capp = (await one("insert into apps (name, created_by) values ('ChatApp', $1) returning id", [ca])).id;
+  const appChat = await one("select id, kind from chats where app_id = $1", [capp]);
+  assert(appChat?.kind === "app", "an app gets its group when it is made");
+  await db.query("insert into app_members (app_id, user_id) values ($1,$2), ($1,$3)", [capp, ca, cb]);
+  const am = await one("select count(*)::int n from chat_members where chat_id = $1", [appChat.id]);
+  assert(am.n === 2, "app members join the app group");
+  await db.query("delete from app_members where app_id = $1 and user_id = $2", [capp, cb]);
+  assert((await one("select count(*)::int n from chat_members where chat_id = $1", [appChat.id])).n === 1, "leaving the app leaves its group");
+  await db.query("update apps set status = 'archived' where id = $1", [capp]);
+  assert((await one("select archived_at is not null a from chats where id = $1", [appChat.id])).a, "an archived app's group is read-only");
+
+  const d1 = (await one("select chat_open_dm($1,$2) id", [ca, cb])).id;
+  const d2 = (await one("select chat_open_dm($1,$2) id", [cb, ca])).id;
+  assert(d1 === d2, "the chat of two people is made once, whoever starts it");
+
+  const cid = "11111111-1111-4111-8111-111111111111";
+  const s1 = await json("select chat_send($1,$2,'Hello @Bina',null,$3,array[$4]::uuid[],array[126],'{}') j", [d1, ca, cid, cb]);
+  const s2 = await json("select chat_send($1,$2,'Hello again',null,$3,'{}','{}','{}') j", [d1, ca, cid]);
+  assert(s1.message.seq === 1 && s2.duplicate === true && s2.message.id === s1.message.id, "a re-sent message (same client id) is stored once");
+  await json("select chat_send($1,$2,'Second',null,null,'{}','{}','{}') j", [d1, ca]);
+  try {
+    await json("select chat_send($1,$2,'x',null,null,'{}','{}','{}') j", [d1, cc]);
+    fail("a non-member must not send");
+  } catch (e) {
+    assert(/Not in this chat/.test(String(e.message)), "only members can send");
+  }
+  let lb = (await json("select chat_list($1) j", [cb])).find((c) => c.id === d1);
+  assert(lb.unread === 2 && lb.mentioned === true && lb.other.first_name === "Asha", "the list counts unread, flags a mention and names the other person");
+  const la = (await json("select chat_list($1) j", [ca])).find((c) => c.id === d1);
+  assert(la.unread === 0, "your own messages are never unread");
+  await one("select chat_mark_read($1,$2,999) s", [d1, cb]);
+  lb = (await json("select chat_list($1) j", [cb])).find((c) => c.id === d1);
+  assert(lb.unread === 0 && lb.last_read_seq === 2, "reading stops at the newest message");
+  const page = await json("select chat_messages_page($1,null,null,1) j", [d1]);
+  assert(page.messages.length === 1 && page.messages[0].seq === 2 && page.has_more === true, "pages come newest-first with has_more");
+  const older = await json("select chat_messages_page($1,2,null,50) j", [d1]);
+  assert(older.messages.length === 1 && older.messages[0].body === "Hello @Bina" && older.has_more === false, "an older page loads before a number");
+
+  const g = (await one("select chat_create_group($1,'Release crew',array[$2,$3]::uuid[],null) id", [ca, cb, cc])).id;
+  const gm = await one("select count(*)::int n, max(role) filter (where user_id = $2) r from chat_members where chat_id = $1", [g, ca]);
+  assert(gm.n === 3 && gm.r === "owner", "a group: creator owns it, members added");
+  await db.query("select chat_remove_member($1,$2,$2)", [g, ca]);
+  const owner = await one("select count(*)::int n from chat_members where chat_id = $1 and role = 'owner'", [g]);
+  assert(owner.n === 1, "the last owner leaving hands the group on");
+  const sys = await one("select string_agg(body, ' | ' order by seq) b from chat_messages where chat_id = $1 and kind = 'system'", [g]);
+  assert(/created the group/.test(sys.b) && /Asha left/.test(sys.b), "group events are written as system lines");
+  await db.query("update users set is_active = false where id = $1", [cc]);
+  assert(!(await one("select 1 x from chat_members where chat_id = $1 and user_id = $2", [g, cc])), "a deactivated person leaves their groups");
+
+  await db.query("insert into chat_attachments (chat_id, uploaded_by, file_name, mime, size_bytes, drive_file_id, created_at) values ($1,$2,'x.png','image/png',1,'drv-orphan', now() - interval '2 days')", [d1, ca]);
+  await db.query("update chat_messages set created_at = now() - interval '100 days' where chat_id = $1 and seq = 1", [d1]);
+  const tr = await json("select chat_trim(90, 500) j");
+  assert(tr.deleted === 1 && tr.files.includes("drv-orphan"), "the nightly trim removes 90-day-old messages and unsent files");
+  const priv = await one("select has_table_privilege('anon','chat_messages','select') a, has_function_privilege('anon','chat_list(uuid)','execute') f");
+  assert(priv.a === false && priv.f === false, "chat tables and functions are closed to anon");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

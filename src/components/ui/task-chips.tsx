@@ -119,7 +119,7 @@ function AppChip({ app, className, size = "sm" }: { app: AppLite | null | undefi
  * instead of leaving an empty box.
  */
 /** Store artwork goes through the panel's own relay (/api/icon), which the hosting CDN caches. */
-function iconSrc(url: string): string {
+export function iconSrc(url: string): string {
   try {
     const h = new URL(url).hostname;
     if (h === "play-lh.googleusercontent.com" || h.endsWith("mzstatic.com")) return `/api/icon?u=${encodeURIComponent(url)}`;

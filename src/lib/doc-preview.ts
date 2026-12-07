@@ -29,7 +29,7 @@ const running = new Map<string, Promise<{ id: string; size: number }>>();
  * The PDF preview of an office attachment: the one made before, or made now.
  * `table` is task_attachments or meeting_attachments.
  */
-export async function officePreview(table: "task_attachments" | "meeting_attachments", att: { id: string; mime: string; file_name: string; drive_file_id: string; preview_file_id?: string | null }): Promise<{ id: string; size: number }> {
+export async function officePreview(table: "task_attachments" | "meeting_attachments" | "chat_attachments", att: { id: string; mime: string; file_name: string; drive_file_id: string; preview_file_id?: string | null }): Promise<{ id: string; size: number }> {
   if (att.preview_file_id) {
     const known = sizes.get(att.preview_file_id);
     if (known !== undefined) return { id: att.preview_file_id, size: known };

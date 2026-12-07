@@ -441,3 +441,23 @@ export const IconVideo = (p: IconProps) => (
     <path d="m16 10 5-3v10l-5-3z" />
   </Svg>
 );
+export const IconChat = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+  </Svg>
+);
+export const IconBellOff = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M8.7 3.7A6 6 0 0 1 18 8c0 3.2.7 5.3 1.5 6.6" />
+    <path d="M17 17H3s3-1.5 3-9c0-.5 0-1 .2-1.5" />
+    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    <path d="m2 2 20 20" />
+  </Svg>
+);
+export const IconPin = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 17v5" />
+    <path d="M9 10.8V5h6v5.8l2.5 3.2h-11z" />
+    <path d="M8 3h8" />
+  </Svg>
+);

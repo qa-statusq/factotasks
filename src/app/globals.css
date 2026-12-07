@@ -533,3 +533,10 @@ body {
     print-color-adjust: exact;
   }
 }
+
+/* Phones: the bottom bar (app-shell) — pages, toasts and floating panels sit above it. */
+@media (max-width: 1023.98px) {
+  html.has-bottom-bar {
+    --bottom-bar-h: calc(3.5rem + env(safe-area-inset-bottom));
+  }
+}

@@ -7,7 +7,7 @@ import { SignJWT } from "jose/jwt/sign";
 import type { JWTPayload } from "jose";
 
 /** A task's or meeting's file: /api/{tasks|meetings}/<id>/attachments/<attachment> (not the large-upload endpoint beside it). */
-const ATTACHMENT_FILE = /^\/api\/(?:tasks|meetings)\/[^/]+\/attachments\/(?!upload$)[^/]+$/;
+const ATTACHMENT_FILE = /^\/api\/(?:tasks|meetings|chats)\/[^/]+\/attachments\/(?!upload$)[^/]+$/;
 
 const COOKIE = "ft_session";
 
@@ -62,6 +62,16 @@ async function decode(token: string | undefined): Promise<JWTPayload | null> {
  * practical XSS defense for Next.js. In development script-src is relaxed so
  * HMR / React Fast Refresh keep working.
  */
+/** " wss://<project>.supabase.co" for chat's live channel (Realtime only — the database stays server-side). */
+function realtimeOrigin(): string {
+  try {
+    const host = new URL(process.env.SUPABASE_URL || "").host;
+    return host ? ` wss://${host}/realtime/` : "";
+  } catch {
+    return "";
+  }
+}
+
 function buildCsp(nonce: string): string {
   const isProd = process.env.NODE_ENV === "production";
   const scriptSrc = isProd
@@ -83,8 +93,9 @@ function buildCsp(nonce: string): string {
     // The browser talks to our own API routes — Supabase is reached server-side
     // — and to ONE Google path: a large attachment's bytes go straight to the
     // Shared Drive upload session the panel opened (Drive's upload endpoint
-    // only; nothing else at Google is reachable from a page).
-    "connect-src 'self' https://www.googleapis.com/upload/drive/",
+    // only; nothing else at Google is reachable from a page). Chat's live channel
+    // is the project's Realtime socket (wss), private channels only (049).
+    `connect-src 'self' https://www.googleapis.com/upload/drive/${realtimeOrigin()}`,
     "object-src 'none'",
     "worker-src 'self'",
   ].join("; ");

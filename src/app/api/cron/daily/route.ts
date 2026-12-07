@@ -9,6 +9,7 @@ import { closeOverdueMeetings } from "@/lib/series-access";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
 import { logError } from "@/lib/error-log";
 import { withErrors } from "@/lib/api";
+import { trimChat } from "@/lib/chat/trim";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -118,6 +119,8 @@ async function trim() {
     sb.from("user_sessions").delete().lt("last_seen", daysAgo(30)),
     // The error log keeps 30 days (043).
     sb.from("app_errors").delete().lt("at", daysAgo(30)),
+    // Chat keeps 3 months (049): old messages and their files, and files never sent.
+    trimChat(),
   ]);
   for (const r of results) {
     const err = r.status === "rejected" ? r.reason : (r.value as { error?: { message?: string } | null } | undefined)?.error;

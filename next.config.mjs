@@ -48,7 +48,7 @@ const nextConfig = {
       // rule would stamp both the same).
       {
         // (and a task's or meeting's file, which never changes under its id — see proxy.ts)
-        source: "/api/:path((?!icon$|tasks/[^/]+/attachments/(?!upload$)[^/]+$|meetings/[^/]+/attachments/(?!upload$)[^/]+$).*)",
+        source: "/api/:path((?!icon$|tasks/[^/]+/attachments/(?!upload$)[^/]+$|meetings/[^/]+/attachments/(?!upload$)[^/]+$|chats/[^/]+/attachments/(?!upload$)[^/]+$).*)",
         headers: [{ key: "Cache-Control", value: "no-store, no-cache, must-revalidate, max-age=0" }],
       },
       // Brand assets are public, unhashed and effectively immutable.

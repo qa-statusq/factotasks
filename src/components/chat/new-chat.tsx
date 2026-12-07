@@ -1,0 +1,142 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { cn } from "@/lib/cn";
+import { useCachedFetch } from "@/lib/client-cache";
+import { postJson } from "@/lib/http";
+import { useSession } from "@/components/providers/session-provider";
+import { Sheet } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { PeoplePicker } from "@/components/ui/people-picker";
+import { Segmented } from "@/components/ui/segmented";
+import { Spinner } from "@/components/ui/misc";
+import { IconSearch } from "@/components/ui/icons";
+import { refreshList } from "@/lib/chat/client";
+import { CHAT_LIMITS } from "@/lib/chat/types";
+import type { UserBrief } from "@/lib/types";
+
+type TeamUser = UserBrief & { title?: string | null };
+
+/** Start a chat: one person (opens your chat with them), or a new group (name + people). */
+export function NewChat({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const { me } = useSession();
+  const { data } = useCachedFetch<{ users: TeamUser[] }>("/api/users");
+  const people = useMemo(() => (data?.users ?? []).filter((u) => u.is_active && u.id !== me?.id), [data, me?.id]);
+  const [mode, setMode] = useState<"dm" | "group">("dm");
+  const [q, setQ] = useState("");
+  const [title, setTitle] = useState("");
+  const [members, setMembers] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const shown = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return n ? people.filter((u) => `${u.name} ${u.title ?? ""} ${u.department}`.toLowerCase().includes(n)) : people;
+  }, [people, q]);
+
+  const open = async (body: Record<string, unknown>, key: string) => {
+    setBusy(key);
+    setError(null);
+    const r = await postJson<{ id?: string; error?: string }>("/api/chats", body);
+    if (!r.ok || !r.data?.id) {
+      setBusy(null);
+      setError(r.data?.error || "Couldn't start the chat — try again");
+      return;
+    }
+    await refreshList();
+    onClose();
+    router.push(`/chat/${r.data.id}`);
+  };
+
+  const createGroup = () => {
+    const t = title.trim();
+    if (!t) return setError("Give the group a name");
+    if (!members.length) return setError("Add at least one person");
+    void open({ kind: "group", title: t, member_ids: members }, "group");
+  };
+
+  return (
+    <Sheet
+      title="New chat"
+      description={mode === "dm" ? "Message anyone on the team." : "Anyone can make a group; you'll be its owner."}
+      onClose={onClose}
+      footer={
+        mode === "group" ? (
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={createGroup} disabled={busy !== null}>
+              {busy === "group" ? "Creating…" : "Create group"}
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Segmented
+          value={mode}
+          onChange={(v) => {
+            setMode(v);
+            setError(null);
+          }}
+          options={[
+            { value: "dm", label: "Person" },
+            { value: "group", label: "Group" },
+          ]}
+          aria-label="Chat type"
+        />
+        {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p>}
+        {mode === "dm" ? (
+          <>
+            <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-ink-subtle focus-within:border-ink">
+              <IconSearch size={15} />
+              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" aria-label="Search people" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-subtle" />
+            </label>
+            {!data ? (
+              <div className="flex justify-center py-8 text-ink-subtle">
+                <Spinner />
+              </div>
+            ) : !shown.length ? (
+              <p className="py-6 text-center text-[13px] text-ink-muted">No one by that name.</p>
+            ) : (
+              <ul className="-mx-2 flex flex-col">
+                {shown.map((u) => (
+                  <li key={u.id}>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void open({ kind: "dm", user_id: u.id }, u.id)}
+                      className={cn("flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-canvas disabled:opacity-60")}
+                    >
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[12px] font-semibold uppercase text-white" style={{ backgroundColor: u.color }}>
+                        {(u.first_name?.[0] ?? u.name[0] ?? "?") + (u.last_name?.[0] ?? "")}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-ink">{u.name}</span>
+                        <span className="block truncate text-[12px] text-ink-muted">{u.title || u.department}</span>
+                      </span>
+                      {busy === u.id && <Spinner />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <>
+            <Field label="Group name">
+              <Input autoFocus value={title} maxLength={CHAT_LIMITS.title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Android release crew" />
+            </Field>
+            <Field label="People" hint={`${members.length} selected · up to ${CHAT_LIMITS.groupMembers - 1}`}>
+              <PeoplePicker users={people} value={members} onChange={setMembers} placeholder="Add people…" max={CHAT_LIMITS.groupMembers - 1} />
+            </Field>
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}
