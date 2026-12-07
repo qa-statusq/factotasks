@@ -35,6 +35,11 @@ async function handlePATCH(req: NextRequest) {
     rows.push({ key: "workspace_name", value: name });
     changes.push(`workspace name → ${name}`);
   }
+  if ("chat_access" in b) {
+    if (b.chat_access !== "all" && b.chat_access !== "admins" && b.chat_access !== "off") return fail("Invalid chat setting");
+    rows.push({ key: "chat_access", value: b.chat_access });
+    changes.push(`chat → ${b.chat_access}`);
+  }
   if (!rows.length) return fail("Nothing to update");
 
   const { error } = await getSupabase().from("app_settings").upsert(rows.map((r) => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: "key" });

@@ -703,7 +703,9 @@ function GeneralMinutes({ pack, cacheKey, canEdit }: { pack: MeetingPack; cacheK
 function DiscussInChat({ meetingId }: { meetingId: string }) {
   const router = useRouter();
   const { toast } = useToast();
+  const { me } = useSession();
   const [busy, setBusy] = useState(false);
+  if (me?.chat === false) return null;
   return (
     <Button
       variant="secondary"

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { chatGate } from "@/lib/chat/server";
 import { requireAccessUser } from "@/lib/guard";
 import { serverError, withErrors } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
@@ -15,6 +16,8 @@ export const dynamic = "force-dynamic";
 async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const nums = [...new Set((req.nextUrl.searchParams.get("n") ?? "").split(",").map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0 && n < 1e8))].slice(0, 60);
   if (!nums.length) return NextResponse.json({ cards: [] });
   const limited = rateLimitedLocal(u.uid, "chat-task-cards", 60, 60);

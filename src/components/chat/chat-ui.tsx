@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { cn } from "@/lib/cn";
 import { iconSrc } from "@/components/ui/task-chips";
 import { nameInitials } from "@/lib/name";
 import { dateTimeParts } from "@/lib/time";
-import type { ChatMessage, ChatSummary } from "@/lib/chat/types";
+import type { ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
 
 /** India-time day key ("2026-12-07") — chat dividers and "Today" follow the panel's one clock. */
 let dayFmt: Intl.DateTimeFormat | null = null;
@@ -107,4 +107,14 @@ export function lastSeenText(iso: string | null | undefined, now = Date.now()): 
 /** "4:07 pm" today, else "27 Oct 4:07 pm" (search results, pinned messages). */
 export function whenText(iso: string): string {
   return istDay(iso) === istDay(new Date().toISOString()) ? clock(iso) : `${listTime(iso)} ${clock(iso)}`;
+}
+
+/**
+ * The chat's members by id, for message rows (names, colours). It stays the same object while only read
+ * marks or last-seen times move, so the memoised rows don't all redraw each time someone reads the chat.
+ */
+export function useMemberMap(list: ChatMember[] | undefined): Map<string, ChatMember> {
+  const key = (list ?? []).map((m) => `${m.id}|${m.first_name}|${m.last_name}|${m.color}|${m.is_active}|${m.title ?? ""}|${m.role}`).join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuilt only when what rows show changes (key)
+  return useMemo(() => new Map((list ?? []).map((m) => [m.id, m])), [key]);
 }

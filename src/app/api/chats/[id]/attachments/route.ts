@@ -6,7 +6,7 @@ import { isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { MAX_INLINE_BYTES, cleanFileName, imageSize, isImageMime, resolveMime } from "@/lib/attachments";
 import { driveConfigured, ensureFolder, uploadBytes, deleteFile } from "@/lib/google-drive";
-import { chatForUser } from "@/lib/chat/server";
+import { chatForUser, chatGate } from "@/lib/chat/server";
 import { CHAT_ATT_COLS, CHAT_FILES_FOLDER } from "@/lib/chat/files";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +22,8 @@ const MB = 1024 * 1024;
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   const declaredLen = Number(req.headers.get("content-length") || 0);

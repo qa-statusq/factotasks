@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, serverError, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { getSupabase } from "@/lib/supabase";
-import { chatForUser } from "@/lib/chat/server";
+import { chatForUser, chatGate } from "@/lib/chat/server";
 import type { ChatMessage } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,8 @@ const URL_RE = /https?:\/\/[^\s<>"')\]]+/g;
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id) || !(await chatForUser(u.uid, id))) return fail("Chat not found", 404);
   const kind = new URL(req.url).searchParams.get("kind");

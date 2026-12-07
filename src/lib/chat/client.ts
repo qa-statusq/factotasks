@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
 import { postJson, deleteJson } from "@/lib/http";
 import type { ChatAttachment, ChatEvent, ChatExtras, ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
+import { reportClientError } from "@/components/error-reporter";
 
 /**
  * Chat in the browser: one store per tab. The server is the source of truth; the live channel only makes
@@ -206,6 +207,17 @@ export async function loadOlder(chatId: string): Promise<void> {
   patchThread(chatId, (cur) => ({ loadingOlder: false, messages: merge(r.data.messages, cur.messages), hasMore: r.data.has_more }));
 }
 
+/**
+ * A long chat keeps at most ~300 messages on the page: once it grows past that while you're at the newest
+ * messages, the oldest are let go (they load again when you scroll up), so the page stays light all day.
+ */
+export const CHAT_KEEP = 300;
+export function trimThread(chatId: string): void {
+  const t = state.threads[chatId];
+  if (!t || t.loadingOlder || t.hasNewer || t.messages.length <= CHAT_KEEP + 60) return;
+  patchThread(chatId, (cur) => ({ messages: cur.messages.slice(-CHAT_KEEP), hasMore: true }));
+}
+
 /** After a jump: the next page of newer messages (until the newest is reached). */
 export async function loadNewer(chatId: string): Promise<void> {
   const t = state.threads[chatId];
@@ -272,6 +284,21 @@ export function markRead(chatId: string, seq: number) {
   patchSummary(chatId, (x) => ({ ...x, last_read_seq: Math.max(x.last_read_seq, seq), unread: 0, mentioned: false }));
   window.clearTimeout(readTimers.get(chatId));
   readTimers.set(chatId, window.setTimeout(() => void postJson(`/api/chats/${chatId}/read`, { seq }), 400));
+}
+
+/* ---------------- monitoring ---------------- */
+
+/** Live connection drops in the last 5 minutes; 5 or more = a reconnect storm, reported once per 10 minutes. */
+const drops: number[] = [];
+let stormReportedAt = 0;
+function noteDrop() {
+  const now = Date.now();
+  drops.push(now);
+  while (drops.length && now - drops[0] > 300_000) drops.shift();
+  if (drops.length >= 5 && now - stormReportedAt > 600_000) {
+    stormReportedAt = now;
+    reportClientError(new Error(`Chat live connection dropped ${drops.length} times in 5 minutes`), "chat.reconnect-storm");
+  }
 }
 
 /* ---------------- my settings for a chat (instant) ---------------- */
@@ -430,6 +457,8 @@ async function deliver(p: PendingMessage): Promise<void> {
     return;
   }
   const network = r.status === 0 || r.status >= 500 || r.status === 429;
+  // The server failing a send (not a dropped connection, not a refusal like "too long") reaches the error log.
+  if (r.status >= 500) reportClientError(new Error(`Chat send failed (${r.status})`), "chat.send");
   setPending(p.chat_id, (l) =>
     l.map((x) => (x.client_id === p.client_id ? { ...x, status: "failed", retryable: network, error: network ? "Not sent — will retry when the connection is back" : r.data?.error || "Couldn't send" } : x)),
   );
@@ -654,7 +683,10 @@ async function connect() {
       // Back after a break: fetch what happened meanwhile.
       if (wasDown) resync(true);
     } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-      if (state.status === "live") downSince = Date.now();
+      if (state.status === "live") {
+        downSince = Date.now();
+        noteDrop();
+      }
       set({ status: "offline" });
     }
   });

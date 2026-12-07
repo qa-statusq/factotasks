@@ -8,7 +8,7 @@ import { IconBack, IconX } from "@/components/ui/icons";
 import { loadThread, useChatStore, type PendingMessage } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatMessage } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
-import { sameAuthorRun } from "@/components/chat/chat-ui";
+import { sameAuthorRun, useMemberMap } from "@/components/chat/chat-ui";
 import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
 import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
@@ -25,7 +25,7 @@ export function ThreadPanel({ chatId, rootId, onClose }: { chatId: string; rootI
   const summary = useChatStore((s) => s.list?.find((c) => c.id === chatId) ?? null);
   const allPending = useChatStore((s) => s.pending[chatId] ?? EMPTY_PENDING);
   const typing = useChatStore((s) => s.typing[chatId] ?? NO_TYPING);
-  const members = useMemo(() => new Map((details?.members ?? []).map((m) => [m.id, m])), [details]);
+  const members = useMemberMap(details?.members);
   const pending = useMemo(() => allPending.filter((p) => p.parent_id === rootId), [allPending, rootId]);
   const replies = useMemo(() => t?.replies ?? [], [t]);
 
@@ -55,14 +55,17 @@ export function ThreadPanel({ chatId, rootId, onClose }: { chatId: string; rootI
   const [editRequest, setEditRequest] = useState<{ m: ChatMessage; at: number } | null>(null);
   const [viewer, setViewer] = useState<{ items: TaskAttachment[]; start: string } | null>(null);
   const makeTask = useMakeTask(chatId);
-  const actions: MessageActions = {
-    chatId,
-    meId,
-    members,
-    onEdit: (m) => setEditRequest({ m, at: Date.now() }),
-    onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
-    onMakeTask: makeTask,
-  };
+  const actions = useMemo<MessageActions>(
+    () => ({
+      chatId,
+      meId,
+      members,
+      onEdit: (m) => setEditRequest({ m, at: Date.now() }),
+      onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
+      onMakeTask: makeTask,
+    }),
+    [chatId, meId, members, makeTask, setViewer, setEditRequest]
+  );
 
   const title = summary ? chatTitle(summary, meId ?? undefined) : "the chat";
   const lastOwn = [...replies].reverse().find((m) => m.sender_id === meId && !m.deleted_at) ?? null;

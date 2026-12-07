@@ -6,14 +6,18 @@ interface ApprovalPolicy {
    *  all: every member status change is reviewed. none: members apply directly. */
   mode: "done_only" | "all" | "none";
 }
+/** Who has Chat: everyone (default), admins only (trying it out), or nobody. */
+export type ChatAccessSetting = "all" | "admins" | "off";
 export interface Settings {
   approval_policy: ApprovalPolicy;
   workspace_name: string;
+  chat_access: ChatAccessSetting;
 }
 
 const DEFAULTS: Settings = {
   approval_policy: { mode: "done_only" },
   workspace_name: "Mobile team",
+  chat_access: "all",
 };
 
 /** Instance-local cache: settings are read on nearly every task mutation and
@@ -31,20 +35,27 @@ export function invalidateSettingsCache() {
  * on the very next action on every instance. */
 export async function getSettings(fresh = false): Promise<Settings> {
   if (!fresh && cached && Date.now() - cached.at < SETTINGS_CACHE_MS) return cached.value;
-  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name"]);
+  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name", "chat_access"]);
   // A failed read falls back to defaults WITHOUT caching, so the next call retries.
   if (error) return DEFAULTS;
   const map = new Map((data || []).map((r) => [r.key as string, r.value as unknown]));
   const ap = map.get("approval_policy") as Partial<ApprovalPolicy> | undefined;
   const wn = map.get("workspace_name");
+  const ca = map.get("chat_access");
   const value: Settings = {
     approval_policy: {
       mode: ap?.mode === "all" || ap?.mode === "none" ? ap.mode : "done_only",
     },
     workspace_name: typeof wn === "string" && wn.trim() ? wn.trim().slice(0, 60) : DEFAULTS.workspace_name,
+    chat_access: ca === "admins" || ca === "off" ? ca : "all",
   };
   cached = { at: Date.now(), value };
   return value;
+}
+
+/** May this person use Chat under the workspace setting? */
+export function chatOpenTo(access: ChatAccessSetting, role: string): boolean {
+  return access === "all" || (access === "admins" && role === "admin");
 }
 
 /** Does a member's move to `to` need an admin's approval under the policy? */

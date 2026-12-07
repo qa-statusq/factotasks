@@ -130,6 +130,12 @@ T-n"; app groups show the next
   people added; later callers join); voice notes (mic in the composer, up to 2 min, `.weba`/`.m4a`/`.ogg` stored as audio/*).
   Chat details: my settings (notify / mute / pin) apply at once via `updateChatSettings` (saved one at a time per chat, last
   choice wins, rolled back on failure); Pinned / Files / Links load together and stay cached per chat.
+- Chat phase 4: message rows are `memo`ised (stable `actions`, `useMemberMap` ignores read-mark changes); a chat keeps
+  ~300 messages on the page (`trimThread` at the bottom, older ones load again on scroll). Screen readers hear only new
+  messages from others (sr-only live line; the log itself is `aria-live=off`). Monitoring to `app_errors`: browser send
+  failures (5xx), reconnect storms (5 drops / 5 min), database live-delivery failures; the daily cron logs the 24 h chat count.
+  `app_settings.chat_access` = all (default) | admins | off (Settings → Chat): every chat route answers 403 via `chatGate`,
+  /me carries `chat`, the menu / bottom bar / Share / Discuss hide. Guide + shortcuts have a Chat section; `g c` opens Chat.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

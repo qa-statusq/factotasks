@@ -1,4 +1,6 @@
 import { SignJWT } from "jose";
+import { NextResponse } from "next/server";
+import { chatOpenTo, getSettings } from "@/lib/settings";
 import { getSupabase } from "@/lib/supabase";
 import { pushToUsers } from "@/lib/push";
 import { logError } from "@/lib/error-log";
@@ -9,6 +11,12 @@ import type { ChatEvent, ChatMessage, ChatRole } from "@/lib/chat/types";
  * notification after a message. Every chat route goes through chatForUser — a person outside a chat
  * gets "not found", so even its existence stays private.
  */
+
+/** Chat switched off for this person (Settings → Chat): every chat route answers 403 (never 401 — that signs out). */
+export async function chatGate(u: { role: string }): Promise<NextResponse | null> {
+  const { chat_access } = await getSettings();
+  return chatOpenTo(chat_access, u.role) ? null : NextResponse.json({ error: "Chat is switched off" }, { status: 403 });
+}
 
 export interface ChatAccess {
   id: string;

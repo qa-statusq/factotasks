@@ -22,6 +22,8 @@ type Target = { key: string; label: string; hint: string; avatar: React.ReactNod
 /** "Share in chat" on a task: pick a chat (or a person), add a note, send — the message shows the task's live card. */
 export function ShareTaskButton({ number, title }: { number: number; title: string }) {
   const [open, setOpen] = useState(false);
+  const { me } = useSession();
+  if (me?.chat === false) return null;
   return (
     <>
       <Button variant="secondary" size="sm" onClick={() => setOpen(true)} title="Send this task to a chat">

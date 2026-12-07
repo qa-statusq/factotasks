@@ -2,7 +2,9 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { cn } from "@/lib/cn";
+import { useSession } from "@/components/providers/session-provider";
 import { isUuid } from "@/lib/validate";
 import { ChatList } from "@/components/chat/chat-list";
 import { Conversation } from "@/components/chat/conversation";
@@ -18,10 +20,28 @@ import { IconChat } from "@/components/ui/icons";
  * ?m=<seq> opens the chat at a message. Desktop: list, chat and thread side by side; phone: one at a time.
  */
 export default function ChatPage() {
+  const { me } = useSession();
+  if (me?.chat === false) return <ChatOff />;
   return (
     <Suspense fallback={null}>
       <ChatScreen />
     </Suspense>
+  );
+}
+
+/** Settings → Chat has it switched off for this person. */
+function ChatOff() {
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-24 text-center">
+      <span className="grid h-12 w-12 place-items-center rounded-2xl bg-canvas text-ink-muted ring-1 ring-line">
+        <IconChat size={22} />
+      </span>
+      <p className="text-[16px] font-semibold text-ink">Chat isn&apos;t switched on for you yet</p>
+      <p className="text-[13.5px] text-ink-muted">An admin turns it on in Settings → Chat.</p>
+      <Link href="/" className="text-[13.5px] font-semibold text-ink underline underline-offset-2">
+        Back to the dashboard
+      </Link>
+    </div>
   );
 }
 

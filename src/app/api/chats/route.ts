@@ -4,7 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
-import { broadcast, memberIds } from "@/lib/chat/server";
+import { broadcast, memberIds, chatGate } from "@/lib/chat/server";
 import { CHAT_LIMITS, type ChatSummary } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,8 @@ const GROUP_COLORS = ["#2563eb", "#0f766e", "#7c3aed", "#b45309", "#be185d", "#5
 async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { data, error } = await getSupabase().rpc("chat_list", { p_user: u.uid });
   if (error) return serverError(error);
   const chats = (data ?? []) as ChatSummary[];
@@ -30,6 +32,8 @@ async function handleGET() {
 async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const limited = await rateLimited(u.uid, "chat-create", 20, 600);
   if (limited) return limited;
   const b = await readJsonObject(req);

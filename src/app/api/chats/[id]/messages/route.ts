@@ -1,17 +1,20 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { logError } from "@/lib/error-log";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { displayName } from "@/lib/name";
-import { broadcast, cachedAccess, chatContext, chatForUser, memberIds, messageJson, notifyMessage, threadParticipants } from "@/lib/chat/server";
+import { broadcast, cachedAccess, chatContext, chatForUser, memberIds, messageJson, notifyMessage, threadParticipants, chatGate } from "@/lib/chat/server";
 import { CHAT_LIMITS, taskNumbersIn, type ChatMessage } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
 
 /** chat_send_live missing (051 not run yet): use chat_send until this time, then look again. */
 let liveOffUntil = 0;
+/** The database couldn't deliver a message live (051 present but realtime.send failed): logged at most every 10 min per instance. */
+let liveFailLoggedAt = 0;
 
 const seqParam = (v: string | null) => (v && /^\d{1,15}$/.test(v) ? Number(v) : null);
 
@@ -22,6 +25,8 @@ const seqParam = (v: string | null) => (v && /^\d{1,15}$/.test(v) ? Number(v) : 
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   const [access] = await Promise.all([chatForUser(u.uid, id), chatContext(id)]); // opening a chat warms the send cache
@@ -59,6 +64,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   // Hot path: one database trip when warm (the chat's members are cached; chat_send re-checks membership).
@@ -131,7 +138,13 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!res.duplicate) {
     const name = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
     after(async () => {
-      if (!res.live) await broadcast(members, { type: "message", chat_id: id, seq: res.message.seq, message: res.message });
+      if (!res.live) {
+        if (Date.now() >= liveOffUntil && Date.now() - liveFailLoggedAt > 600_000) {
+          liveFailLoggedAt = Date.now();
+          void logError("server", { route: "chat/live-send", message: "Database live delivery failed — sent by the server instead (check Realtime)" });
+        }
+        await broadcast(members, { type: "message", chat_id: id, seq: res.message.seq, message: res.message });
+      }
       if (parentId) {
         // The root's reply count and repliers changed: everyone's copy updates.
         const [root, participants] = await Promise.all([messageJson(parentId), threadParticipants(parentId)]);

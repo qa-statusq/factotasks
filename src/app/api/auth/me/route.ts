@@ -9,6 +9,7 @@ import { serverError, readJsonObject, withErrors } from "@/lib/api";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, isHexColor } from "@/lib/validate";
 import { LIMITS, USER_COLORS } from "@/lib/domain";
+import { chatOpenTo, getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +64,8 @@ async function handleGET() {
   });
 
   const [series_ids, meeting_ids] = u.role === "admin" ? [[], []] : await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
-  return NextResponse.json({ user: { ...publicMe(u), series_ids, meeting_ids } });
+  const { chat_access } = await getSettings();
+  return NextResponse.json({ user: { ...publicMe(u), series_ids, meeting_ids, chat: chatOpenTo(chat_access, u.role) } });
 }
 
 /**

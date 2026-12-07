@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { chatGate } from "@/lib/chat/server";
 import { requireAccessUser } from "@/lib/guard";
 import { serverError, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
 async function handleGET(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const limited = await rateLimited(u.uid, "chat-search", 60, 60);
   if (limited) return limited;
   const sp = new URL(req.url).searchParams;

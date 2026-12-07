@@ -16,6 +16,7 @@ const GROUPS: { title: string; keys: [string | string[], string][] }[] = [
   {
     title: "Go to… (press g, then the letter)",
     keys: [
+      ["g c", "Chat"],
       ["g d", "Dashboard"],
       ["g t", "Tasks"],
       ["g a", "Apps"],
@@ -35,6 +36,19 @@ const GROUPS: { title: string; keys: [string | string[], string][] }[] = [
     keys: [
       [["Ctrl", "Enter"], "Save / post"],
       [["Enter"], "Add a label (in the labels box) — a comma works too"],
+    ],
+  },
+  {
+    title: "Chat",
+    keys: [
+      [["Ctrl", "K"], "Go to any chat or person"],
+      [["Alt", "↑"], "Previous chat with unread messages"],
+      [["Alt", "↓"], "Next chat with unread messages"],
+      [["Enter"], "Send"],
+      [["Shift", "Enter"], "New line"],
+      [["↑"], "Edit your last message (in an empty box)"],
+      [["@"], "Mention someone (↑ ↓ to pick, Enter to add)"],
+      [["Esc"], "Cancel an edit, then close the thread"],
     ],
   },
   {

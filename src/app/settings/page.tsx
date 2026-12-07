@@ -21,6 +21,12 @@ const POLICIES: { value: Settings["approval_policy"]["mode"]; label: string; hin
   { value: "none", label: "No review", hint: "Members apply any status directly. Admins still see everything in Activity." },
 ];
 
+const CHAT_ACCESS: { value: Settings["chat_access"]; label: string; hint: string }[] = [
+  { value: "all", label: "Everyone", hint: "Every active person has Chat: one-to-one chats, groups and one group per app." },
+  { value: "admins", label: "Admins only", hint: "Try it out first: only admins see Chat. Members' chats are kept and come back when it's opened to everyone." },
+  { value: "off", label: "Off", hint: "Chat is hidden for everyone. Nothing is deleted; messages still expire after 3 months." },
+];
+
 export default function SettingsPage() {
   const router = useRouter();
   const { me, isAdmin, loading: sessionLoading, error: sessionError, refresh: sessionRefresh } = useSession();
@@ -44,17 +50,19 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const { toast } = useToast();
   const [mode, setMode] = useState(settings.approval_policy.mode);
   const [name, setName] = useState(settings.workspace_name);
+  const [chat, setChat] = useState(settings.chat_access);
   const [busy, setBusy] = useState(false);
   useOnChange(settings, () => {
     setMode(settings.approval_policy.mode);
     setName(settings.workspace_name);
+    setChat(settings.chat_access);
   });
-  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name;
+  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name || chat !== settings.chat_access;
 
   async function save() {
     if (busy) return;
     setBusy(true);
-    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name }, "PATCH");
+    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name, chat_access: chat }, "PATCH");
     setBusy(false);
     if (ok) {
       toast("Settings saved");
@@ -78,6 +86,23 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </span>
             </label>
           ))}
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Chat</CardTitle>
+        </CardHeader>
+        <CardBody className="flex flex-col gap-2">
+          {CHAT_ACCESS.map((p) => (
+            <label key={p.value} className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors", chat === p.value ? "border-brand-300 bg-brand-50/50" : "border-line hover:bg-canvas")}>
+              <input type="radio" name="chat-access" value={p.value} checked={chat === p.value} onChange={() => setChat(p.value)} className="mt-1 accent-brand-600" />
+              <span>
+                <span className="block text-sm font-medium text-ink">{p.label}</span>
+                <span className="block text-xs leading-relaxed text-ink-muted">{p.hint}</span>
+              </span>
+            </label>
+          ))}
+          <p className="text-xs text-ink-subtle">Open tabs pick the change up when they next load the page.</p>
         </CardBody>
       </Card>
       <Card>

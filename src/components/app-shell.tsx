@@ -34,7 +34,7 @@ import { StickyContextBar } from "@/components/ui/context-bar";
 import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
 import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat } from "@/components/ui/icons";
-import { startChat, unreadTotal, useChatStore } from "@/lib/chat/client";
+import { startChat, stopChat, unreadTotal, useChatStore } from "@/lib/chat/client";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
 
@@ -123,7 +123,8 @@ function GlobalShortcuts({ isAdmin, meetings, meetingsOnly }: { isAdmin: boolean
         return;
       }
       if (Date.now() - gAtRef.current < 1500) {
-        const dest: Record<string, string | undefined> = meetingsOnly ? { m: "/meetings", n: "/notifications", h: "/guide" } : {
+        const dest: Record<string, string | undefined> = meetingsOnly ? { m: "/meetings", n: "/notifications", h: "/guide", c: "/chat" } : {
+          c: "/chat",
           d: "/",
           t: "/tasks",
           a: "/apps",
@@ -347,9 +348,12 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   // (this tab is already on that page), and badge the app icon.
   // Chat: the list (for the badge) and the live channel start once per tab after sign-in.
   const meId = me?.id;
+  // Settings → Chat can switch it off (for members, or everyone): then no channel, no menu entry.
+  const chatOn = me?.chat !== false;
   useEffect(() => {
-    if (meId) startChat(meId);
-  }, [meId]);
+    if (meId && chatOn) startChat(meId);
+    else if (!chatOn) stopChat();
+  }, [meId, chatOn]);
   const chatUnread = useChatStore((s) => unreadTotal(s.list));
   usePushBridge(unread + chatUnread);
   // The chat screen fills the window (no page padding, no footer); an open conversation on a phone
@@ -542,7 +546,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
           {!meetingsOnly && item("/team", "People", <IconUsers size={18} />, pathname === "/team", undefined, ["/api/team"])}
           {item("/notifications", "Inbox", <IconBell size={18} />, pathname === "/notifications", countBadge(unread, "brand"), ["/api/notifications?limit=30"])}
-          {item("/chat", "Chat", <IconChat size={18} />, chatMode, countBadge(chatUnread, "brand"))}
+          {chatOn && item("/chat", "Chat", <IconChat size={18} />, chatMode, countBadge(chatUnread, "brand"))}
           {navAdmin && item("/activity", "Activity", <IconActivity size={18} />, pathname === "/activity")}
           {navAdmin && item("/settings", "Settings", <IconSettings size={18} />, pathname === "/settings", undefined, ["/api/settings"])}
         </div>
@@ -624,8 +628,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       {!inConversation && (
         <BottomBar
           pathname={pathname}
-          items={
-            meetingsOnly
+          items={(meetingsOnly
               ? [
                   { href: "/meetings", label: "Meetings", icon: <IconPresentation size={21} /> },
                   { href: "/recordings", label: "Recordings", icon: <IconPlay size={21} /> },
@@ -639,7 +642,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
                   navMeetings ? { href: "/meetings", label: "Meetings", icon: <IconPresentation size={21} /> } : { href: "/apps", label: "Apps", icon: <IconApps size={21} /> },
                   { href: "/notifications", label: "Inbox", icon: <IconBell size={21} />, badge: unread },
                 ]
-          }
+          ).filter((it) => chatOn || it.href !== "/chat")}
         />
       )}
     </div>

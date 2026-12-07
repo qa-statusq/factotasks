@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
-import { broadcast, canManage, chatForUser, memberIds, forgetChat } from "@/lib/chat/server";
+import { broadcast, canManage, chatForUser, memberIds, forgetChat, chatGate } from "@/lib/chat/server";
 import { CHAT_LIMITS, type ChatExtras, type ChatMember, type ChatSummary } from "@/lib/chat/types";
 import { canAccessMeeting } from "@/lib/series-access";
 import type { SessionUser } from "@/lib/auth";
@@ -46,6 +46,8 @@ export const dynamic = "force-dynamic";
 async function load(params: Promise<{ id: string }>) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return { res: u };
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return { res: chatClosed };
   const { id } = await params;
   if (!isUuid(id)) return { res: fail("Chat not found", 404) };
   const access = await chatForUser(u.uid, id);

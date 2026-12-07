@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
 import { RichText } from "@/components/ui/rich-text";
@@ -50,7 +50,10 @@ function mentionMarks(m: ChatMessage, members: Map<string, ChatMember>, meId: st
   return marks;
 }
 
-export function MessageRow({ m, grouped, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; flash?: boolean; seen?: { label: string; title: string } | null; inThread?: boolean; a: MessageActions }) {
+/** One message. Memoised: it redraws only when its own message, grouping, flash or "Seen" line changes. */
+export const MessageRow = memo(MessageRowView, (p, n) => p.m === n.m && p.grouped === n.grouped && p.flash === n.flash && p.inThread === n.inThread && p.a === n.a && p.seen?.label === n.seen?.label && p.seen?.title === n.seen?.title);
+
+function MessageRowView({ m, grouped, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; flash?: boolean; seen?: { label: string; title: string } | null; inThread?: boolean; a: MessageActions }) {
   const [menu, setMenu] = useState<null | "more" | "emoji" | "sheet">(null);
   const press = useRef<number | null>(null);
   if (m.kind === "system") {
@@ -308,7 +311,8 @@ function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: Message
         className={cn(
           "absolute -top-4 z-10 hidden items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pop [@media(hover:hover)]:flex",
           "right-2",
-          menu && menu !== "sheet" ? "visible" : "invisible group-hover/msg:visible group-focus-within/msg:visible",
+          // Transparent rather than hidden: keyboard users can Tab to it (it shows while focused).
+          menu && menu !== "sheet" ? "opacity-100" : "pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100",
         )}
       >
         {QUICK_REACTIONS.slice(0, 4).map((e) => (

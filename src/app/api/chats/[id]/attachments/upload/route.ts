@@ -8,7 +8,7 @@ import { LIMITS } from "@/lib/domain";
 import { MAX_INLINE_BYTES, cleanFileName, imageSize, isImageMime, mimeByName, resolveMime } from "@/lib/attachments";
 import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findByAppProperty, streamFile } from "@/lib/google-drive";
 import { issueTicket, readTicket } from "@/lib/upload-ticket";
-import { chatForUser } from "@/lib/chat/server";
+import { chatForUser, chatGate } from "@/lib/chat/server";
 import { CHAT_ATT_COLS, CHAT_FILES_FOLDER } from "@/lib/chat/files";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +31,8 @@ function sameOrigin(req: NextRequest): string | null {
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   const b = await readJsonObject(req);
@@ -60,6 +62,8 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
 async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   const b = await readJsonObject(req);

@@ -4,7 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, storageFail, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { serveDriveFile } from "@/lib/serve-file";
-import { chatForUser } from "@/lib/chat/server";
+import { chatForUser, chatGate } from "@/lib/chat/server";
 import { isOfficeDoc, officePreview } from "@/lib/doc-preview";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string; attId: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id, attId } = await params;
   if (!isUuid(id) || !isUuid(attId)) return fail("File not found", 404);
   const [access, row] = await Promise.all([

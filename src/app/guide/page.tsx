@@ -39,6 +39,17 @@ const SECTIONS: { title: string; items: { q: string; a: React.ReactNode }[] }[] 
     ],
   },
   {
+    title: "Chat",
+    items: [
+      { q: "Chats and groups", a: <>Open <Link href="/chat" className="text-brand-700">Chat</Link> (or press <kbd>g</kbd> then <kbd>c</kbd>). <b>New chat</b> starts a one-to-one chat or a group — anyone can make a group; its owner and admins add or remove people. Every app has its own group with exactly the app&rsquo;s members: joining or leaving the app joins or leaves the group. Only the people in a chat can read it, and messages and files are kept for 3 months.</> },
+      { q: "Writing", a: <>On a computer <kbd>Enter</kbd> sends and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line; on a phone use the send button. Type <kbd>@</kbd> to mention someone (they&rsquo;re notified even in a muted chat); <b>@all</b> reaches everyone in the chat. Attach files up to 500 MB by the paperclip, a paste or a drop, or tap the microphone for a voice note (up to 2 minutes). Write <b>T-126</b> and everyone who can see that task gets its live card.</> },
+      { q: "On a message", a: <>Point at a message (on a phone, hold it) to react, reply in a thread, pin it to the chat, copy it, or <b>Make a task</b> from it — the task form opens with the message, its files are copied onto the task and a comment links back. Your own messages can be edited for 24 hours (or press <kbd>↑</kbd> in an empty box) and deleted. <b>Seen</b> shows under your last message when the others have read it.</> },
+      { q: "Tasks, apps and meetings", a: <><b>Share in chat</b> on a task page sends it to any chat. An app&rsquo;s group shows its next version and hears when one goes live. <b>Discuss in chat</b> on a meeting opens one group for that meeting&rsquo;s people.</> },
+      { q: "Finding things", a: <>Search the chat list for words in any of your chats, or the 🔍 in a chat to search inside it — a result jumps to the message. The chat&rsquo;s details hold its pinned messages, files and links. <kbd>Ctrl</kbd>+<kbd>K</kbd> jumps to any chat or person; <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> to the next unread chat.</> },
+      { q: "Notifications", a: <>A new message notifies you on your devices unless you have that chat open. In a chat&rsquo;s details choose <b>All</b>, <b>Mentions</b> or <b>Off</b>, mute it for a while, or pin it to the top of your list. Muted chats don&rsquo;t count in the badge unless someone mentions you.</> },
+    ],
+  },
+  {
     title: "Team & account",
     items: [
       { q: "Adding people", a: <>Admins add teammates under <Link href="/team" className="text-brand-700">People</Link> with a temporary password. On first sign-in they set their own. Deactivate someone to keep their history but stop sign-ins.</> },

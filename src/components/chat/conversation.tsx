@@ -9,10 +9,10 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
 import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconMore, IconSearch, IconX } from "@/components/ui/icons";
-import { jumpTo, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { CHAT_KEEP, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
-import { ChatAvatar, dayLabel, istDay, lastSeenText, personName, sameAuthorRun, whenText } from "@/components/chat/chat-ui";
+import { ChatAvatar, dayLabel, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
 import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
 import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
@@ -74,7 +74,7 @@ export function Conversation({
   const [unreadFrom, setUnreadFrom] = useState<number | null>(() => (summary ? summary.last_read_seq : null));
   if (unreadFrom === null && summary) setUnreadFrom(summary.last_read_seq);
 
-  const members = useMemo(() => new Map((details?.members ?? []).map((m) => [m.id, m])), [details]);
+  const members = useMemberMap(details?.members);
   const messages = useMemo(() => thread?.messages ?? [], [thread]);
   const mainPending = useMemo(() => pending.filter((p) => !p.parent_id || p.also), [pending]);
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
@@ -195,6 +195,34 @@ export function Conversation({
     if (atBottom && inFront && lastSeq && positioned.current && !hasNewer) markRead(chatId, lastSeq);
   }, [atBottom, inFront, lastSeq, chatId, hasNewer]);
 
+  // Screen readers: only NEW messages from others are announced (not older pages loading, not my own sends).
+  const [announce, setAnnounce] = useState("");
+  const announcedSeq = useRef<number | null>(null);
+  useEffect(() => {
+    announcedSeq.current = null;
+  }, [chatId]);
+  useEffect(() => {
+    const newest = messages.at(-1);
+    if (!newest) return;
+    if (announcedSeq.current === null || hasNewer) {
+      announcedSeq.current = newest.seq;
+      return;
+    }
+    const fresh = messages.filter((m) => m.seq > (announcedSeq.current ?? 0) && m.sender_id !== meId && m.kind === "text" && !m.deleted_at);
+    announcedSeq.current = Math.max(announcedSeq.current, newest.seq);
+    const last = fresh.at(-1);
+    if (!last) return;
+    const who = last.sender_id && members.get(last.sender_id) ? personName(members.get(last.sender_id)) : "Someone";
+    const what = last.body ? last.body.slice(0, 140) : last.attachments.length ? `${last.attachments.length} file${last.attachments.length === 1 ? "" : "s"}` : "";
+    const text = `${fresh.length > 1 ? `${fresh.length} new messages. ` : ""}${who}: ${what}`;
+    const t = window.setTimeout(() => setAnnounce(text), 0);
+    return () => window.clearTimeout(t);
+  }, [messages, hasNewer, meId, members]);
+
+  // Long-running chats stay light: at the newest messages, keep only the last ~300 on the page.
+  useEffect(() => {
+    if (atBottom && !hasNewer && messages.length > CHAT_KEEP + 60) trimThread(chatId);
+  }, [atBottom, hasNewer, messages.length, chatId]);
   const newBelow = atBottom ? 0 : messages.filter((m) => m.seq > leftAt && m.sender_id !== meId && m.kind === "text").length;
   const goLatest = async () => {
     if (hasNewer) {
@@ -223,18 +251,25 @@ export function Conversation({
 
   /* ---------- files viewer ---------- */
   const [viewer, setViewer] = useState<{ items: TaskAttachment[]; start: string } | null>(null);
-  const openFile = (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id });
-
+  // One actions object for every row, kept the same between renders: rows are memoised, so typing,
+  // presence and new messages elsewhere don't redraw the whole list.
+  const openThreadRef = useRef(onOpenThread);
+  useEffect(() => {
+    openThreadRef.current = onOpenThread;
+  });
   const makeTask = useMakeTask(chatId);
-  const actions: MessageActions = {
-    chatId,
-    meId,
-    members,
-    onReply: (m) => onOpenThread(m.parent_id ?? m.id),
-    onEdit: (m) => setEditRequest({ m, at: Date.now() }),
-    onOpenFile: openFile,
-    onMakeTask: makeTask,
-  };
+  const actions = useMemo<MessageActions>(
+    () => ({
+      chatId,
+      meId,
+      members,
+      onReply: (m) => openThreadRef.current(m.parent_id ?? m.id),
+      onEdit: (m) => setEditRequest({ m, at: Date.now() }),
+      onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
+      onMakeTask: makeTask,
+    }),
+    [chatId, meId, members, makeTask, setViewer, setEditRequest]
+  );
 
   const [searching, setSearching] = useState(false);
 
@@ -292,11 +327,14 @@ export function Conversation({
       </header>
 
       <ContextStrip extras={details?.extras} />
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {announce}
+      </p>
 
       {searching && <ChatSearch chatId={chatId} members={members} meId={meId} onClose={() => setSearching(false)} onPick={(m) => (m.parent_id && !m.also_in_chat ? onOpenThread(m.parent_id) : void jumpTo(chatId, m.seq))} />}
 
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain bg-chat-bg" role="log" aria-live="polite" aria-relevant="additions" aria-label={`Messages in ${title}`}>
+        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain bg-chat-bg" role="log" aria-live="off" aria-label={`Messages in ${title}`}>
           <div className="mx-auto flex max-w-[860px] flex-col px-3 pb-6 pt-2 sm:px-6">
             <div ref={topSentinel} aria-hidden className="h-px" />
             {!thread || thread.loading ? (

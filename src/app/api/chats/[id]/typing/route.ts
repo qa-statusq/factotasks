@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, ok, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimitedLocal } from "@/lib/rate-limit";
-import { broadcast, cachedAccess, memberIds } from "@/lib/chat/server";
+import { broadcast, cachedAccess, memberIds, chatGate } from "@/lib/chat/server";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +11,8 @@ export const dynamic = "force-dynamic";
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
   if (rateLimitedLocal(u.uid, "chat-typing", 30, 60)) return ok(); // quietly: a typing hint is never worth an error

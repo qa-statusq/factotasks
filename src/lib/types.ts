@@ -412,6 +412,8 @@ export interface Me {
   meeting_ids?: string[];
   /** (037) A member who only takes part in meetings: the panel shows Meetings + Recordings only. */
   meetings_only?: boolean;
+  /** Chat is open to this person (Settings → Chat). Absent = yes. */
+  chat?: boolean;
 }
 
 /** (041) An AI action item heard in a recording. */

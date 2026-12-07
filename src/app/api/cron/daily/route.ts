@@ -101,8 +101,10 @@ async function handleGET(req: NextRequest) {
   await Promise.all(Array.from({ length: Math.min(5, jobs.length) }, worker));
 
   await trim();
-  await logActivity({ action: "cron.daily", actor: { email: "system" }, summary: `Daily job: ${reminders} due-date reminder(s), old activity/notifications trimmed` });
-  return NextResponse.json({ ok: true, reminders, meetings_created: scheduled.created.length });
+  // Chat health for the last day: send / live-delivery failures and reconnect storms logged by server and browsers.
+  const { count: chatErrors } = await getSupabase().from("app_errors").select("id", { count: "exact", head: true }).gte("at", new Date(Date.now() - 86_400_000).toISOString()).ilike("route", "%chat%");
+  await logActivity({ action: "cron.daily", actor: { email: "system" }, summary: `Daily job: ${reminders} due-date reminder(s), old activity/notifications trimmed; chat problems in the last 24 h: ${chatErrors ?? "?"}`, metadata: { chat_errors_24h: chatErrors ?? null } });
+  return NextResponse.json({ ok: true, reminders, meetings_created: scheduled.created.length, chat_errors_24h: chatErrors ?? null });
 }
 
 /** Reminders stop after this much of the run, leaving room for the trims (maxDuration 60). */

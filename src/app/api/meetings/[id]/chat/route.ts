@@ -5,7 +5,7 @@ import { getSupabase } from "@/lib/supabase";
 import { isUuid } from "@/lib/validate";
 import { canAccessMeeting } from "@/lib/series-access";
 import { rateLimitedLocal } from "@/lib/rate-limit";
-import { broadcast, memberIds } from "@/lib/chat/server";
+import { broadcast, memberIds, chatGate } from "@/lib/chat/server";
 import { CHAT_LIMITS } from "@/lib/chat/types";
 import { istDate } from "@/lib/time";
 
@@ -19,6 +19,8 @@ export const dynamic = "force-dynamic";
 async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const chatClosed = await chatGate(u);
+  if (chatClosed) return chatClosed;
   const { id } = await params;
   if (!isUuid(id)) return fail("Meeting not found", 404);
   const limited = rateLimitedLocal(u.uid, "meeting-chat", 20, 60);
