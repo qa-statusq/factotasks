@@ -48,6 +48,7 @@
   --color-chat-in: #ffffff;
   --color-chat-mine: #dde6f6;
   --color-chat-mine-line: #c6d4ee;
+  --color-chat-doodle: #dedcd4; /* the faint doodles behind a conversation */
 
   /* Brand = ink. Primary actions are near-black, selection is a soft warm
      grey, links are ink underlined — the calm, professional register of a
@@ -473,6 +474,26 @@ select:focus-visible,
 .scroll-quiet:hover::-webkit-scrollbar-thumb,
 .scroll-quiet:focus-within::-webkit-scrollbar-thumb {
   background-color: var(--color-scroll);
+}
+
+/* A conversation's background: the chat colour with faint work doodles (tick boxes, rockets, calendars…),
+   one shared SVG used as a mask so its colour follows the theme. The doodles stay put while messages scroll. */
+.chat-doodles {
+  background-color: var(--color-chat-bg);
+}
+.chat-doodles::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--color-chat-doodle);
+  -webkit-mask: url("/chat-doodles.svg") 0 0 / 200px 200px repeat;
+  mask: url("/chat-doodles.svg") 0 0 / 200px 200px repeat;
+}
+@media print {
+  .chat-doodles::before {
+    display: none;
+  }
 }
 
 /* Thin, unobtrusive scrollbars */

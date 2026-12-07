@@ -759,8 +759,11 @@ async function connect() {
       const wasDown = state.status !== "live";
       set({ status: "live" });
       downSince = 0;
-      // Back after a break: fetch what happened meanwhile.
-      if (wasDown) resync(true);
+      // Back after a break: fetch what happened meanwhile, and who is online now.
+      if (wasDown) {
+        resync(true);
+        if (Date.now() - presenceJoinedAt > 5_000) joinPresence();
+      }
     } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
       if (state.status === "live") {
         downSince = Date.now();
@@ -770,7 +773,23 @@ async function connect() {
     }
   });
 
-  // Who's online: everyone with the panel open shares one presence channel (status only, nothing else).
+  joinPresence();
+}
+
+/**
+ * Who's online: everyone with the panel open shares one presence channel (status only, nothing else).
+ * Joined again (a fresh list from the server) when this tab comes back to the front after a while or the
+ * live connection recovers: a background tab can miss "left" updates, which showed people online long after
+ * they had closed the panel, until a reload.
+ */
+function joinPresence() {
+  if (!client || !state.me) return;
+  if (presenceChannel) {
+    const old = presenceChannel;
+    presenceChannel = null;
+    void client.removeChannel(old);
+  }
+  presenceJoinedAt = Date.now();
   presenceChannel = client.channel("presence:team", { config: { private: true, presence: { key: state.me } } });
   presenceChannel.on("presence", { event: "sync" }, () => {
     const all = (presenceChannel?.presenceState() ?? {}) as Record<string, { status?: Presence }[]>;
@@ -790,6 +809,8 @@ async function connect() {
     if (status === "SUBSCRIBED") void presenceChannel?.track({ status: myPresence() });
   });
 }
+let presenceJoinedAt = 0;
+let hiddenSince = 0;
 
 /**
  * The list and the open chat, caught up from the server. `full` (after the live channel was down): also the newest
@@ -835,11 +856,25 @@ export function startChat(me: string) {
     resync(true);
   });
   document.addEventListener("visibilitychange", () => {
-    void presenceChannel?.track({ status: myPresence() });
     if (document.visibilityState === "visible") {
+      // Back after 30 s+ in the background: take a fresh "who's online" list (joining tracks me as online).
+      if (hiddenSince && Date.now() - hiddenSince > 30_000) joinPresence();
+      else void presenceChannel?.track({ status: myPresence() });
+      hiddenSince = 0;
       resync();
       heartbeat();
+    } else {
+      hiddenSince = Date.now();
+      void presenceChannel?.track({ status: myPresence() });
     }
+  });
+  // Closing the tab (or leaving the site): say so at once instead of leaving the server to notice later.
+  window.addEventListener("pagehide", (e) => {
+    // The chat on screen stops counting as "open" (no push for 45 s otherwise): sent even as the tab goes.
+    if (state.open) navigator.sendBeacon?.(`/api/chats/${state.open}/viewing`, new Blob([JSON.stringify({ on: false })], { type: "application/json" }));
+    if (e.persisted) return;
+    void presenceChannel?.untrack();
+    client?.disconnect();
   });
   // While the live channel is down (or not set up), poll: the list every 20 s, the open chat with it.
   pollTimer = window.setInterval(() => {

@@ -25,6 +25,7 @@ const tokens = `
   --color-chat-in: #1c1d21;
   --color-chat-mine: #1f3354;
   --color-chat-mine-line: #2c4673;
+  --color-chat-doodle: #1b1d21;
   --color-brand-50: #1f2125;
   --color-brand-100: #25272c;
   --color-brand-200: #31343a;
@@ -67,6 +68,7 @@ const lightTokens = `
   --color-chat-in: #ffffff;
   --color-chat-mine: #dde6f6;
   --color-chat-mine-line: #c6d4ee;
+  --color-chat-doodle: #dedcd4;
   --color-brand-50: #f1f1ee;
   --color-brand-100: #e6e6e1;
   --color-brand-200: #d3d3cc;

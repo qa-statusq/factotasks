@@ -391,8 +391,8 @@ export function Conversation({
 
       {searching && <ChatSearch chatId={chatId} members={members} meId={meId} onClose={() => setSearching(false)} onPick={(m) => (m.parent_id && !m.also_in_chat ? onOpenThread(m.parent_id) : void jumpTo(chatId, m.seq))} />}
 
-      <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain bg-chat-bg" role="log" aria-live="off" aria-label={`Messages in ${title}`}>
+      <div className="chat-doodles relative min-h-0 flex-1">
+        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain" role="log" aria-live="off" aria-label={`Messages in ${title}`}>
           <div className="mx-auto flex max-w-[860px] flex-col px-3 pb-6 pt-2 sm:px-6">
             <div ref={topSentinel} aria-hidden className="h-px" />
             {!thread || thread.loading ? (
