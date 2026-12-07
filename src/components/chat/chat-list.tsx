@@ -10,7 +10,7 @@ import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types"
 import { Snippet } from "@/components/chat/conversation";
 import type { UserBrief } from "@/lib/types";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
-import { IconBellOff, IconPin, IconPlus, IconSearch, IconX } from "@/components/ui/icons";
+import { IconApps, IconBellOff, IconChevronDown, IconEdit, IconPin, IconSearch, IconX } from "@/components/ui/icons";
 import { Spinner } from "@/components/ui/misc";
 
 type Filter = "all" | "unread" | "dm" | "group" | "app";
@@ -22,7 +22,7 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "app", label: "Apps" },
 ];
 
-/** The chat list: pinned first, then app groups, groups and people; filters and a name search. */
+/** The chat list: pinned, then the newest conversations; app groups nobody has written in fold into one row. Filters and a name search. */
 export function ChatList({ selectedId, onNew }: { selectedId: string | null; onNew: () => void }) {
   const { me } = useSession();
   const list = useChatStore((s) => s.list);
@@ -61,26 +61,32 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
     const byLatest = (a: ChatSummary, b: ChatSummary) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? "");
     const KIND = { dm: 0, group: 1, app: 2 } as const;
     const quiet = (items: ChatSummary[]) => items.sort((a, b) => KIND[a.kind] - KIND[b.kind] || chatTitle(a, me?.id).localeCompare(chatTitle(b, me?.id)));
-    if (filter !== "all" || q.trim()) return [{ key: "all", label: "", items: [...shown.filter(talked).sort(byLatest), ...quiet(shown.filter((c) => !talked(c)))] }];
+    if (filter !== "all" || q.trim()) return { lists: [{ key: "all", label: "", items: [...shown.filter(talked).sort(byLatest), ...quiet(shown.filter((c) => !talked(c)))] }], apps: [] as ChatSummary[] };
     const pinned = shown.filter((c) => c.pinned_at);
     const rest = shown.filter((c) => !c.pinned_at);
-    return [
-      { key: "pinned", label: "Pinned", items: pinned },
-      { key: "recent", label: pinned.length ? "Recent" : "", items: rest.filter(talked).sort(byLatest) },
-      { key: "quiet", label: "No messages yet", items: quiet(rest.filter((c) => !talked(c))) },
-    ].filter((s) => s.items.length);
+    const silent = quiet(rest.filter((c) => !talked(c)));
+    return {
+      lists: [
+        { key: "pinned", label: "Pinned", items: pinned },
+        { key: "recent", label: pinned.length ? "Recent" : "", items: [...rest.filter(talked).sort(byLatest), ...silent.filter((c) => c.kind !== "app")] },
+      ].filter((s) => s.items.length),
+      // App groups nobody has written in yet fold into one row ("Quiet app groups") instead of a long list.
+      apps: silent.filter((c) => c.kind === "app"),
+    };
   }, [shown, filter, q, me?.id]);
+  const [appsOpen, setAppsOpen] = useState(false);
+  const appsShown = appsOpen || sections.apps.some((c) => c.id === selectedId);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-col gap-2.5 px-3 pb-2.5 pt-3 sm:px-3.5">
         <div className="flex items-center gap-2">
           <h1 className="min-w-0 flex-1 text-[19px] font-semibold tracking-tight text-ink">Chat</h1>
-          <button type="button" onClick={onNew} className="tap inline-flex h-9 items-center gap-1.5 rounded-lg bg-ink px-3 text-[13px] font-semibold text-on-ink hover:bg-ink-hover">
-            <IconPlus size={15} /> New chat
+          <button type="button" onClick={onNew} aria-label="New chat" title="New chat" className="tap grid h-9 w-9 place-items-center rounded-[10px] border border-line bg-surface text-ink transition-colors hover:bg-canvas">
+            <IconEdit size={16} />
           </button>
         </div>
-        <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-ink-subtle transition-[border-color,box-shadow] duration-150 focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10">
+        <label className="flex h-9 items-center gap-2 rounded-[10px] bg-ink/[0.05] px-2.5 text-ink-subtle ring-inset transition-[background-color,box-shadow] duration-150 focus-within:bg-surface focus-within:ring-1 focus-within:ring-ink/20">
           <IconSearch size={15} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-subtle" />
           {q && (
@@ -89,23 +95,26 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
             </button>
           )}
         </label>
-        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1">
+        <div className="no-scrollbar flex gap-4 overflow-x-auto border-b border-line px-0.5">
           {FILTERS.map((f) => (
             <button
               key={f.value}
               type="button"
               onClick={() => setFilter(f.value)}
               aria-pressed={filter === f.value}
-              className={cn("h-7 shrink-0 rounded-full px-2.5 text-[12.5px] font-medium ring-1 ring-inset transition-colors", filter === f.value ? "bg-ink text-on-ink ring-ink" : "bg-surface text-ink-muted ring-line hover:text-ink")}
+              className={cn(
+                "-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 pb-2 pt-1 text-[13px] transition-colors",
+                filter === f.value ? "border-ink font-semibold text-ink" : "border-transparent font-medium text-ink-muted hover:text-ink",
+              )}
             >
               {f.label}
-              {f.value === "unread" && unreadCount > 0 && <span className="ml-1 tabular-nums">{unreadCount}</span>}
+              {f.value === "unread" && unreadCount > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10.5px] font-bold tabular-nums text-on-ink">{unreadCount}</span>}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 sm:px-2">
+      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 sm:px-2">
         {list === null ? (
           listError ? (
             <div className="px-3 py-8 text-center text-[13px] text-ink-muted">
@@ -124,18 +133,50 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
             { filter === "unread" ? "You're all caught up." : list.length ? "Nothing here." : "No chats yet — start one with New chat."}
           </div>
         ) : (
-          sections.map((s) => (
-            <div key={s.key}>
-              {s.label && <div className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">{s.label}</div>}
-              <ul className="flex flex-col gap-px">
-                {s.items.map((c) => (
-                  <li key={c.id}>
-                    <ChatRow chat={c} active={c.id === selectedId} meId={me?.id ?? null} nameOf={nameOf} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))
+          <>
+            {sections.lists.map((s) => (
+              <div key={s.key}>
+                {s.label && <div className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">{s.label}</div>}
+                <ul className="flex flex-col gap-px pt-1">
+                  {s.items.map((c) => (
+                    <li key={c.id}>
+                      <ChatRow chat={c} active={c.id === selectedId} meId={me?.id ?? null} nameOf={nameOf} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {sections.apps.length > 0 && (
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => setAppsOpen((o) => !o)}
+                  aria-expanded={appsShown}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-ink/[0.04]"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[28%] bg-ink/[0.06] text-ink-muted" aria-hidden>
+                    <IconApps size={19} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-medium text-ink">Quiet app groups</span>
+                    <span className="block truncate text-[12.5px] text-ink-muted">
+                      {sections.apps.length} {sections.apps.length === 1 ? "group" : "groups"} with no messages yet
+                    </span>
+                  </span>
+                  <IconChevronDown size={16} className={cn("text-ink-subtle transition-transform", appsShown ? "rotate-180" : "")} />
+                </button>
+                {appsShown && (
+                  <ul className="flex flex-col gap-px">
+                    {sections.apps.map((c) => (
+                      <li key={c.id}>
+                        <ChatRow chat={c} active={c.id === selectedId} meId={me?.id ?? null} nameOf={nameOf} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </>
         )}
         {list && term && !shown.length && <p className="px-3 pb-1 pt-3 text-[12.5px] text-ink-muted">No chat by that name.</p>}
         {list && term.length >= 2 && (
@@ -190,16 +231,17 @@ function ChatRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: bo
       href={`/chat/${chat.id}`}
       scroll={false}
       aria-current={active ? "page" : undefined}
-      aria-label={`${title}${live ? `, ${live}` : ""}${chat.unread ? `, ${chat.unread} unread` : ""}`}
+      aria-label={`${title}${live === "online" ? ", online" : ""}${chat.unread ? `, ${chat.unread} unread` : ""}`}
       onMouseEnter={() => {
         hoverTimer = window.setTimeout(() => prefetchChat(chat.id), 120);
       }}
       onMouseLeave={() => window.clearTimeout(hoverTimer)}
       onTouchStart={() => prefetchChat(chat.id)}
       onFocus={() => prefetchChat(chat.id)}
-      className={cn("flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors", active ? "bg-surface shadow-[0_0_0_1px_var(--color-line)]" : "hover:bg-ink/[0.04] active:bg-ink/[0.07]")}
+      className={cn("flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors", active ? "bg-ink/[0.075]" : "hover:bg-ink/[0.04] active:bg-ink/[0.07]")}
     >
-      <ChatAvatar chat={chat} size={40} online={live} />
+      {/* The list marks only people who are online now (green); away people get no dot here. */}
+      <ChatAvatar chat={chat} size={40} online={live === "online" ? "online" : undefined} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-[14px]", bold ? "font-semibold text-ink" : "font-medium text-ink")}>{title}</span>

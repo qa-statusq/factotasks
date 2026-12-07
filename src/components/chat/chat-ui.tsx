@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { cn } from "@/lib/cn";
+import { IconApps, IconUsers } from "@/components/ui/icons";
 import { iconSrc } from "@/components/ui/task-chips";
 import { nameInitials } from "@/lib/name";
 import { dateTimeParts } from "@/lib/time";
@@ -59,7 +60,8 @@ export function ChatAvatar({ chat, size = 40, online, className }: { chat: Pick<
           className={cn("flex h-full w-full select-none items-center justify-center font-semibold uppercase text-white", isPerson ? "rounded-full" : "rounded-[28%]", inactive && "opacity-45 grayscale")}
           style={{ backgroundColor: bg, fontSize: Math.round(size * 0.34) }}
         >
-          {label}
+          {/* Groups: a people icon; an app group without its store icon: an app icon. People keep their initials. */}
+          {isPerson ? label : chat.kind === "app" ? <IconApps size={Math.round(size * 0.48)} strokeWidth={1.9} /> : <IconUsers size={Math.round(size * 0.5)} strokeWidth={1.9} />}
         </span>
       )}
       {online && (

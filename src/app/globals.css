@@ -456,6 +456,25 @@ select:focus-visible,
   display: none;
 }
 
+/* A list whose scrollbar shows only while the pointer is over it (the chat list): no grey bar at rest. */
+.scroll-quiet {
+  scrollbar-color: transparent transparent;
+}
+.scroll-quiet:hover,
+.scroll-quiet:focus-within {
+  scrollbar-color: var(--color-scroll) transparent;
+}
+.scroll-quiet::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-quiet::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+.scroll-quiet:hover::-webkit-scrollbar-thumb,
+.scroll-quiet:focus-within::-webkit-scrollbar-thumb {
+  background-color: var(--color-scroll);
+}
+
 /* Thin, unobtrusive scrollbars */
 * {
   scrollbar-width: thin;

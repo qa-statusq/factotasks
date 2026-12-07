@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
@@ -14,7 +14,7 @@ import { PeoplePicker } from "@/components/ui/people-picker";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/misc";
 import { IconSearch } from "@/components/ui/icons";
-import { refreshList } from "@/lib/chat/client";
+import { refreshList, useChatStore } from "@/lib/chat/client";
 import { CHAT_LIMITS } from "@/lib/chat/types";
 import type { UserBrief } from "@/lib/types";
 
@@ -33,10 +33,23 @@ export function NewChat({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const shown = useMemo(() => {
+  // "Person" offers only people I have no chat with yet: the rest are already in my chat list.
+  // A search still finds them (under "Already in your chats", opening the chat), so a name never dead-ends.
+  const list = useChatStore((s) => s.list);
+  useEffect(() => {
+    if (!list) void refreshList();
+  }, [list]);
+  const dmWith = useMemo(() => new Map((list ?? []).filter((c) => c.kind === "dm" && c.other).map((c) => [c.other!.id, c.id])), [list]);
+  const { fresh, existing } = useMemo(() => {
     const n = q.trim().toLowerCase();
-    return n ? people.filter((u) => `${u.name} ${u.title ?? ""} ${u.department}`.toLowerCase().includes(n)) : people;
-  }, [people, q]);
+    const hit = n ? people.filter((u) => `${u.name} ${u.title ?? ""} ${u.department}`.toLowerCase().includes(n)) : people;
+    return { fresh: hit.filter((u) => !dmWith.has(u.id)), existing: n ? hit.filter((u) => dmWith.has(u.id)) : [] };
+  }, [people, q, dmWith]);
+  const goTo = (chatId: string) => {
+    closeForNavigation();
+    onClose();
+    router.push(`/chat/${chatId}`);
+  };
 
   const open = async (body: Record<string, unknown>, key: string) => {
     setBusy(key);
@@ -64,7 +77,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
   return (
     <Sheet
       title="New chat"
-      description={mode === "dm" ? "Message anyone on the team." : "Anyone can make a group; you'll be its owner."}
+      description={mode === "dm" ? "People you haven't chatted with yet." : "Anyone can make a group; you'll be its owner."}
       onClose={onClose}
       footer={
         mode === "group" ? (
@@ -99,20 +112,21 @@ export function NewChat({ onClose }: { onClose: () => void }) {
               <IconSearch size={15} />
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" aria-label="Search people" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-subtle" />
             </label>
-            {!data ? (
+            {!data || !list ? (
               <div className="flex justify-center py-8 text-ink-subtle">
                 <Spinner />
               </div>
-            ) : !shown.length ? (
-              <p className="py-6 text-center text-[13px] text-ink-muted">No one by that name.</p>
+            ) : !fresh.length && !existing.length ? (
+              <p className="py-6 text-center text-[13px] text-ink-muted">{q.trim() ? "No one by that name." : "You already have a chat with everyone on the team."}</p>
             ) : (
               <ul className="-mx-2 flex flex-col">
-                {shown.map((u) => (
+                {[...fresh, ...existing].map((u, i) => (
                   <li key={u.id}>
+                    {i === fresh.length && <p className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">Already in your chats</p>}
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void open({ kind: "dm", user_id: u.id }, u.id)}
+                      onClick={() => (dmWith.has(u.id) ? goTo(dmWith.get(u.id)!) : void open({ kind: "dm", user_id: u.id }, u.id))}
                       className={cn("flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-canvas disabled:opacity-60")}
                     >
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[12px] font-semibold uppercase text-white" style={{ backgroundColor: u.color }}>
