@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
-import { broadcast, canManage, chatForUser, memberIds } from "@/lib/chat/server";
+import { broadcast, canManage, chatForUser, memberIds, forgetChat } from "@/lib/chat/server";
 import { CHAT_LIMITS, type ChatMember, type ChatSummary } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const sb = getSupabase();
   const [list, members] = await Promise.all([
     sb.rpc("chat_list", { p_user: r.u.uid }),
-    sb.from("chat_members").select("role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title)").eq("chat_id", r.id).order("joined_at"),
+    sb.from("chat_members").select("role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title, last_seen_at)").eq("chat_id", r.id).order("joined_at"),
   ]);
   if (list.error) return serverError(list.error);
   if (members.error) return serverError(members.error);
@@ -62,6 +62,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
       if (error) return serverError(error);
       const { data: me } = await sb.rpc("chat_user_name", { p_user: r.u.uid });
       await sb.rpc("chat_system", { p_chat: r.id, p_body: `${me} renamed the group to “${title}”` });
+      forgetChat(r.id);
       await broadcast(await memberIds(r.id), { type: "chat", chat_id: r.id, seq: 0 });
     }
     return ok();
@@ -87,6 +88,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   if (!Object.keys(patch).length) return fail("Nothing to change");
   const { error } = await sb.from("chat_members").update(patch).eq("chat_id", r.id).eq("user_id", r.u.uid);
   if (error) return serverError(error);
+  forgetChat(r.id);
   await broadcast([r.u.uid], { type: "chat", chat_id: r.id, seq: 0 });
   return ok();
 }
@@ -99,11 +101,13 @@ async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ i
   const sb = getSupabase();
   if (r.access.kind === "dm") {
     await sb.from("chat_members").update({ hidden_at: new Date().toISOString() }).eq("chat_id", r.id).eq("user_id", r.u.uid);
+    forgetChat(r.id);
     await broadcast([r.u.uid], { type: "removed", chat_id: r.id, seq: 0 });
     return ok();
   }
   const { error } = await sb.rpc("chat_remove_member", { p_chat: r.id, p_by: r.u.uid, p_user: r.u.uid });
   if (error) return serverError(error);
+  forgetChat(r.id);
   await Promise.all([broadcast([r.u.uid], { type: "removed", chat_id: r.id, seq: 0 }), memberIds(r.id).then((ids) => broadcast(ids, { type: "chat", chat_id: r.id, seq: 0 }))]);
   return ok();
 }

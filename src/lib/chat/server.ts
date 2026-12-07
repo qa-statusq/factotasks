@@ -31,6 +31,79 @@ export async function chatForUser(userId: string, chatId: string): Promise<ChatA
   return { id: c.id, kind: c.kind, archived: !!c.archived_at, role: data.role as ChatRole, title: c.kind === "app" ? (app?.name ?? null) : c.title };
 }
 
+/* ---------------- hot-path cache ---------------- */
+
+/** A chat's settings and members, as the hot paths (send, typing, read marks, reactions) need them. */
+export interface ChatContext {
+  id: string;
+  kind: ChatAccess["kind"];
+  title: string | null;
+  archived: boolean;
+  members: { id: string; role: ChatRole; active: boolean }[];
+}
+
+const CTX_TTL_MS = 15_000;
+const ctxCache = new Map<string, { at: number; p: Promise<ChatContext | null> }>();
+
+/**
+ * Cached for 15 s per server instance (dropped at once when this instance changes the members), so a
+ * send costs one database trip. Safe for writes: chat_send / chat_react / chat_edit check membership
+ * and read-only themselves — the cache only picks who gets the live event. Never use it to guard reads.
+ */
+export function chatContext(chatId: string): Promise<ChatContext | null> {
+  const hit = ctxCache.get(chatId);
+  if (hit && Date.now() - hit.at < CTX_TTL_MS) return hit.p;
+  const p = (async () => {
+    const { data, error } = await getSupabase()
+      .from("chats")
+      .select("id, kind, title, archived_at, app:apps(name), chat_members(user_id, role, user:users(is_active))")
+      .eq("id", chatId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const app = (Array.isArray(data.app) ? data.app[0] : data.app) as { name: string } | null;
+    const rows = (data.chat_members ?? []) as unknown as { user_id: string; role: ChatRole; user: { is_active: boolean } | { is_active: boolean }[] | null }[];
+    return {
+      id: data.id as string,
+      kind: data.kind as ChatAccess["kind"],
+      title: data.kind === "app" ? (app?.name ?? null) : ((data.title as string | null) ?? null),
+      archived: !!data.archived_at,
+      members: rows.map((r) => {
+        const usr = Array.isArray(r.user) ? r.user[0] : r.user;
+        return { id: r.user_id, role: r.role, active: usr?.is_active !== false };
+      }),
+    };
+  })();
+  ctxCache.set(chatId, { at: Date.now(), p });
+  p.then((v) => v === null && ctxCache.delete(chatId), () => ctxCache.delete(chatId));
+  if (ctxCache.size > 2000) for (const k of [...ctxCache.keys()].slice(0, 500)) ctxCache.delete(k);
+  return p;
+}
+
+/** Members, title or archive changed here: the next hot-path call reads them fresh. */
+export function forgetChat(chatId: string): void {
+  ctxCache.delete(chatId);
+}
+
+/** The person's place in a cached chat context (null = not a member as far as the cache knows). */
+export function accessIn(ctx: ChatContext | null, userId: string): ChatAccess | null {
+  const me = ctx?.members.find((m) => m.id === userId);
+  return ctx && me ? { id: ctx.id, kind: ctx.kind, archived: ctx.archived, role: me.role, title: ctx.title } : null;
+}
+
+/** From the cache; someone it doesn't list (just added) is looked up fresh. For writes only (see chatContext). */
+export async function cachedAccess(userId: string, chatId: string): Promise<{ access: ChatAccess; ctx: ChatContext | null } | null> {
+  const ctx = await chatContext(chatId);
+  const hit = accessIn(ctx, userId);
+  if (hit) return { access: hit, ctx };
+  forgetChat(chatId);
+  const access = await chatForUser(userId, chatId);
+  return access ? { access, ctx: null } : null;
+}
+
+export async function cachedMemberIds(chatId: string): Promise<string[]> {
+  return (await chatContext(chatId))?.members.map((m) => m.id) ?? memberIds(chatId);
+}
+
 export const canManage = (a: ChatAccess) => a.kind === "group" && (a.role === "owner" || a.role === "admin");
 
 export async function memberIds(chatId: string): Promise<string[]> {
@@ -91,7 +164,7 @@ export async function broadcast(userIds: string[], event: ChatEvent): Promise<vo
  * Members who should hear about a message: not the sender, active, the chat not muted (a mention gets
  * through anyway), their notify setting allows it, and not looking at this chat right now.
  */
-export async function notifyMessage(chatId: string, chatTitle: string, kind: ChatAccess["kind"], senderId: string, senderName: string, msg: ChatMessage): Promise<void> {
+export async function notifyMessage(chatId: string, chatTitle: string, kind: ChatAccess["kind"], senderId: string, senderName: string, msg: ChatMessage, thread?: { participants: string[] }): Promise<void> {
   try {
     const sb = getSupabase();
     const now = new Date().toISOString();
@@ -101,27 +174,50 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
     ]);
     const watching = new Set((viewing ?? []).map((v) => v.user_id as string));
     const mentioned = new Set(msg.mentions);
+    // A thread reply: the root's author and everyone who replied hear about it (the whole chat only when it
+    // was also sent to the chat). Muted / off still wins, a mention still gets through.
+    const following = new Set(thread?.participants ?? []);
+    const toEveryone = !thread || msg.also_in_chat;
     const to = (members ?? [])
       .filter((m) => {
         const u = (Array.isArray(m.user) ? m.user[0] : m.user) as { is_active?: boolean } | null;
         if (u?.is_active === false || watching.has(m.user_id as string)) return false;
         const isMention = mentioned.has(m.user_id as string);
         if (isMention) return true;
-        if (m.notify === "none" || m.notify === "mentions") return false;
-        return !(m.muted_until && (m.muted_until as string) > now);
+        if (m.notify === "none") return false;
+        if (m.muted_until && (m.muted_until as string) > now) return false;
+        if (following.has(m.user_id as string)) return true;
+        if (!toEveryone || m.notify === "mentions") return false;
+        return true;
       })
       .map((m) => m.user_id as string);
     if (!to.length) return;
     const text = msg.body.trim() ? msg.body.replace(/\s+/g, " ").trim() : msg.attachments.length ? (msg.attachments.length === 1 ? "Sent a file" : `Sent ${msg.attachments.length} files`) : "";
     const preview = text.length > 120 ? `${text.slice(0, 119)}…` : text;
     await pushToUsers(to, {
-      title: kind === "dm" ? senderName : `${chatTitle} · ${senderName}`,
+      title: thread ? `${senderName} replied in a thread${kind === "dm" ? "" : ` · ${chatTitle}`}` : kind === "dm" ? senderName : `${chatTitle} · ${senderName}`,
       body: preview,
-      url: `/chat/${chatId}`,
+      url: msg.parent_id ? `/chat/${chatId}?thread=${msg.parent_id}` : `/chat/${chatId}`,
       tag: `chat:${chatId}`,
       kind: "chat.message",
     });
   } catch (e) {
     console.error("[chat] notify failed:", e);
   }
+}
+
+/** Who is in a thread: the root's author and everyone who replied (not deleted). */
+export async function threadParticipants(rootId: string): Promise<string[]> {
+  const sb = getSupabase();
+  const [{ data: root }, { data: replies }] = await Promise.all([
+    sb.from("chat_messages").select("sender_id").eq("id", rootId).maybeSingle(),
+    sb.from("chat_messages").select("sender_id").eq("parent_id", rootId).is("deleted_at", null).limit(500),
+  ]);
+  return [...new Set([root?.sender_id, ...(replies ?? []).map((r) => r.sender_id)].filter((x): x is string => !!x))];
+}
+
+/** A message as it now stands (after an edit, delete, reaction, pin or new reply). */
+export async function messageJson(messageId: string): Promise<ChatMessage | null> {
+  const { data } = await getSupabase().rpc("chat_message_get", { p_msg: messageId });
+  return (data as ChatMessage | null) ?? null;
 }

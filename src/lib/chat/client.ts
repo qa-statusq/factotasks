@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
-import { postJson } from "@/lib/http";
+import { postJson, deleteJson } from "@/lib/http";
 import type { ChatAttachment, ChatEvent, ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
 
 /**
@@ -13,6 +13,7 @@ import type { ChatAttachment, ChatEvent, ChatMember, ChatMessage, ChatSummary } 
  */
 
 export type LiveStatus = "off" | "connecting" | "live" | "offline";
+export type Presence = "online" | "away";
 
 export interface PendingMessage {
   client_id: string;
@@ -20,6 +21,10 @@ export interface PendingMessage {
   body: string;
   files: ChatAttachment[];
   mentions: string[];
+  mention_all?: boolean;
+  /** A thread reply (and whether it is also shown in the chat). */
+  parent_id?: string | null;
+  also?: boolean;
   status: "sending" | "failed";
   error?: string;
   /** A network failure: retried when the connection is back. */
@@ -30,11 +35,23 @@ export interface PendingMessage {
 export interface ChatThreadState {
   messages: ChatMessage[];
   hasMore: boolean;
+  /** Opened at an older message (search, pin): newer ones are still to load. */
+  hasNewer: boolean;
   loading: boolean;
   loadingOlder: boolean;
+  loadingNewer: boolean;
   /** The chat's newest number the server reported (gap check). */
   lastSeq: number;
+  /** A message to scroll to and flash (jump). */
+  focus?: { seq: number; at: number };
   removed?: boolean;
+  error?: string;
+}
+
+export interface ReplyThreadState {
+  root: ChatMessage | null;
+  replies: ChatMessage[];
+  loading: boolean;
   error?: string;
 }
 
@@ -43,14 +60,21 @@ interface State {
   list: ChatSummary[] | null;
   listError: boolean;
   threads: Record<string, ChatThreadState>;
+  /** Thread replies by root message id. */
+  replies: Record<string, ReplyThreadState>;
   pending: Record<string, PendingMessage[]>;
   details: Record<string, { chat: ChatSummary; members: ChatMember[] }>;
+  /** Who is typing where: chat → person → { until, thread root }. */
+  typing: Record<string, Record<string, { until: number; parent: string | null }>>;
+  /** People with the panel open (online) or in a background tab (away). */
+  presence: Record<string, Presence>;
   status: LiveStatus;
   /** The chat open in front (visible tab), if any. */
   open: string | null;
 }
 
-let state: State = { me: null, list: null, listError: false, threads: {}, pending: {}, details: {}, status: "off", open: null };
+const EMPTY: State = { me: null, list: null, listError: false, threads: {}, replies: {}, pending: {}, details: {}, typing: {}, presence: {}, status: "off", open: null };
+let state: State = EMPTY;
 const listeners = new Set<() => void>();
 function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
   state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
@@ -63,7 +87,6 @@ const subscribe = (l: () => void) => {
 export function useChatStore<T>(pick: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => pick(state), () => pick(EMPTY));
 }
-const EMPTY: State = { me: null, list: null, listError: false, threads: {}, pending: {}, details: {}, status: "off", open: null };
 export const chatState = () => state;
 
 /* ---------------- list ---------------- */
@@ -74,6 +97,8 @@ export const unreadTotal = (list: ChatSummary[] | null) => (list ?? []).reduce((
 export const chatIsMuted = isMuted;
 /** Muted for a while (muted_until still ahead). */
 export const mutedNow = (c: ChatSummary) => !!c.muted_until && Date.parse(c.muted_until) > Date.now();
+/** In the chat's own list: top-level messages and thread replies also sent to the chat. */
+export const inMainList = (m: Pick<ChatMessage, "parent_id" | "also_in_chat">) => !m.parent_id || !!m.also_in_chat;
 
 function sortList(list: ChatSummary[]): ChatSummary[] {
   return [...list].sort((a, b) => {
@@ -108,7 +133,7 @@ function patchSummary(chatId: string, fn: (c: ChatSummary) => ChatSummary) {
 
 /* ---------------- one chat's messages ---------------- */
 
-const blankThread = (): ChatThreadState => ({ messages: [], hasMore: false, loading: true, loadingOlder: false, lastSeq: 0 });
+const blankThread = (): ChatThreadState => ({ messages: [], hasMore: false, hasNewer: false, loading: true, loadingOlder: false, loadingNewer: false, lastSeq: 0 });
 function patchThread(chatId: string, fn: (t: ChatThreadState) => Partial<ChatThreadState>) {
   set((s) => {
     const t = s.threads[chatId] ?? blankThread();
@@ -119,33 +144,50 @@ function patchThread(chatId: string, fn: (t: ChatThreadState) => Partial<ChatThr
 function merge(into: ChatMessage[], add: ChatMessage[]): ChatMessage[] {
   if (!add.length) return into;
   const bySeq = new Map(into.map((m) => [m.seq, m]));
-  for (const m of add) if (!m.parent_id) bySeq.set(m.seq, m);
+  for (const m of add) if (inMainList(m)) bySeq.set(m.seq, m);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 const newest = (t: ChatThreadState) => (t.messages.length ? t.messages[t.messages.length - 1].seq : 0);
 
-type Page = { messages: ChatMessage[]; has_more: boolean; last_seq: number };
-async function getPage(chatId: string, q: string): Promise<{ ok: true; page: Page } | { ok: false; status: number }> {
+type Page = { messages: ChatMessage[]; has_more: boolean; has_newer?: boolean; last_seq: number };
+async function getJson<T>(url: string): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
   try {
-    const res = await fetch(`/api/chats/${chatId}/messages${q}`, { cache: "no-store" });
+    const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return { ok: false, status: res.status };
-    return { ok: true, page: (await res.json()) as Page };
+    return { ok: true, data: (await res.json()) as T };
   } catch {
     return { ok: false, status: 0 };
   }
 }
+const getPage = (chatId: string, q: string) => getJson<Page>(`/api/chats/${chatId}/messages${q}`);
 
-/** Open a chat: the newest page (once), then only what is new. */
-export async function loadChat(chatId: string): Promise<void> {
+/** Open a chat: the newest page (once), then only what is new. `fresh` drops a jumped-to window first. */
+export async function loadChat(chatId: string, fresh = false): Promise<void> {
   const t = state.threads[chatId];
-  if (t && !t.loading && !t.error && !t.removed) return catchUp(chatId);
+  if (t && !fresh && !t.loading && !t.error && !t.removed) return t.hasNewer ? undefined : catchUp(chatId);
   patchThread(chatId, () => ({ loading: true, error: undefined }));
   const r = await getPage(chatId, "");
   if (!r.ok) {
     patchThread(chatId, () => ({ loading: false, error: r.status === 404 ? "gone" : "Couldn't load the messages", removed: r.status === 404 }));
     return;
   }
-  patchThread(chatId, (cur) => ({ loading: false, messages: merge(cur.messages, r.page.messages), hasMore: r.page.has_more, lastSeq: r.page.last_seq, removed: false }));
+  patchThread(chatId, (cur) => ({ loading: false, messages: fresh ? r.data.messages.filter(inMainList) : merge(cur.messages, r.data.messages), hasMore: r.data.has_more, hasNewer: false, lastSeq: r.data.last_seq, removed: false, focus: fresh ? undefined : cur.focus }));
+}
+
+/** Open a chat at one message (search result, pinned message), flashing it. */
+export async function jumpTo(chatId: string, seq: number): Promise<void> {
+  const t = state.threads[chatId];
+  if (t && !t.loading && t.messages.some((m) => m.seq === seq)) {
+    patchThread(chatId, () => ({ focus: { seq, at: Date.now() } }));
+    return;
+  }
+  patchThread(chatId, () => ({ loading: true, error: undefined }));
+  const r = await getPage(chatId, `?around=${seq}`);
+  if (!r.ok) {
+    patchThread(chatId, () => ({ loading: false, error: r.status === 404 ? "gone" : "Couldn't load the messages", removed: r.status === 404 }));
+    return;
+  }
+  patchThread(chatId, () => ({ loading: false, messages: r.data.messages.filter(inMainList), hasMore: r.data.has_more, hasNewer: !!r.data.has_newer, lastSeq: r.data.last_seq, focus: { seq, at: Date.now() } }));
 }
 
 export async function loadOlder(chatId: string): Promise<void> {
@@ -154,7 +196,17 @@ export async function loadOlder(chatId: string): Promise<void> {
   patchThread(chatId, () => ({ loadingOlder: true }));
   const r = await getPage(chatId, `?before=${t.messages[0].seq}`);
   if (!r.ok) return patchThread(chatId, () => ({ loadingOlder: false }));
-  patchThread(chatId, (cur) => ({ loadingOlder: false, messages: merge(r.page.messages, cur.messages), hasMore: r.page.has_more }));
+  patchThread(chatId, (cur) => ({ loadingOlder: false, messages: merge(r.data.messages, cur.messages), hasMore: r.data.has_more }));
+}
+
+/** After a jump: the next page of newer messages (until the newest is reached). */
+export async function loadNewer(chatId: string): Promise<void> {
+  const t = state.threads[chatId];
+  if (!t || t.loadingNewer || !t.hasNewer) return;
+  patchThread(chatId, () => ({ loadingNewer: true }));
+  const r = await getPage(chatId, `?after=${newest(t)}&limit=50`);
+  if (!r.ok) return patchThread(chatId, () => ({ loadingNewer: false }));
+  patchThread(chatId, (cur) => ({ loadingNewer: false, messages: merge(cur.messages, r.data.messages), hasNewer: r.data.has_more, lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
 }
 
 const catching = new Map<string, Promise<void>>();
@@ -165,28 +217,52 @@ export function catchUp(chatId: string): Promise<void> {
   const run = (async () => {
     for (let i = 0; i < 10; i++) {
       const t = state.threads[chatId];
-      if (!t || t.loading) return;
+      if (!t || t.loading || t.hasNewer) return;
       const r = await getPage(chatId, `?after=${newest(t)}&limit=200`);
       if (!r.ok) {
         if (r.status === 404) patchThread(chatId, () => ({ removed: true }));
         return;
       }
-      patchThread(chatId, (cur) => ({ messages: merge(cur.messages, r.page.messages), lastSeq: Math.max(cur.lastSeq, r.page.last_seq) }));
-      if (!r.page.has_more) return;
+      patchThread(chatId, (cur) => ({ messages: merge(cur.messages, r.data.messages), lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
+      if (!r.data.has_more) return;
     }
   })().finally(() => catching.delete(chatId));
   catching.set(chatId, run);
   return run;
 }
 
+/* ---------------- threads ---------------- */
+
+function patchReplies(rootId: string, fn: (t: ReplyThreadState) => Partial<ReplyThreadState>) {
+  set((s) => {
+    const t = s.replies[rootId] ?? { root: null, replies: [], loading: true };
+    return { replies: { ...s.replies, [rootId]: { ...t, ...fn(t) } } };
+  });
+}
+const mergeReplies = (into: ChatMessage[], add: ChatMessage[]) => {
+  const bySeq = new Map(into.map((m) => [m.seq, m]));
+  for (const m of add) bySeq.set(m.seq, m);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+};
+
+/** Open a thread: its root and replies (then only what is new). */
+export async function loadThread(chatId: string, rootId: string): Promise<void> {
+  const t = state.replies[rootId];
+  const after = t && !t.loading && !t.error && t.replies.length ? `&after=${t.replies[t.replies.length - 1].seq}` : "";
+  if (!t || t.error) patchReplies(rootId, () => ({ loading: true, error: undefined }));
+  const r = await getJson<{ root: ChatMessage; replies: ChatMessage[] }>(`/api/chats/${chatId}/messages?thread=${rootId}${after}`);
+  if (!r.ok) return patchReplies(rootId, () => ({ loading: false, error: r.status === 404 || r.status === 410 ? "This message was removed" : "Couldn't load the thread" }));
+  patchReplies(rootId, (cur) => ({ loading: false, root: r.data.root, replies: mergeReplies(cur.replies, r.data.replies) }));
+}
+
 /* ---------------- read marks ---------------- */
 
 const readTimers = new Map<string, number>();
-/** Read up to `seq` (debounced; only forward). */
+/** Read up to `seq` — the newest message in the open chat is on screen (debounced; only forward). */
 export function markRead(chatId: string, seq: number) {
   const c = state.list?.find((x) => x.id === chatId);
-  if (c && seq <= c.last_read_seq) return;
-  patchSummary(chatId, (x) => ({ ...x, last_read_seq: Math.max(x.last_read_seq, seq), unread: seq >= x.last_seq ? 0 : x.unread, mentioned: seq >= x.last_seq ? false : x.mentioned }));
+  if (c && seq <= c.last_read_seq && !c.unread && !c.mentioned) return;
+  patchSummary(chatId, (x) => ({ ...x, last_read_seq: Math.max(x.last_read_seq, seq), unread: 0, mentioned: false }));
   window.clearTimeout(readTimers.get(chatId));
   readTimers.set(chatId, window.setTimeout(() => void postJson(`/api/chats/${chatId}/read`, { seq }), 400));
 }
@@ -225,10 +301,22 @@ function setPending(chatId: string, fn: (list: PendingMessage[]) => PendingMessa
 const queues = new Map<string, Promise<void>>();
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16)));
 
-export function sendMessage(chatId: string, input: { body: string; files: ChatAttachment[]; mentions: string[] }) {
-  const p: PendingMessage = { client_id: uuid(), chat_id: chatId, body: input.body, files: input.files, mentions: input.mentions, status: "sending", created_at: new Date().toISOString() };
+export function sendMessage(chatId: string, input: { body: string; files: ChatAttachment[]; mentions: string[]; mentionAll?: boolean; parentId?: string | null; also?: boolean }) {
+  const p: PendingMessage = {
+    client_id: uuid(),
+    chat_id: chatId,
+    body: input.body,
+    files: input.files,
+    mentions: input.mentions,
+    mention_all: input.mentionAll,
+    parent_id: input.parentId ?? null,
+    also: !!input.parentId && !!input.also,
+    status: "sending",
+    created_at: new Date().toISOString(),
+  };
   setPending(chatId, (l) => [...l, p]);
   enqueue(p);
+  clearTyping(chatId, state.me);
 }
 
 export function retryMessage(chatId: string, clientId: string) {
@@ -252,13 +340,12 @@ function enqueue(p: PendingMessage) {
 async function deliver(p: PendingMessage): Promise<void> {
   const r = await postJson<{ message?: ChatMessage; error?: string }>(
     `/api/chats/${p.chat_id}/messages`,
-    { body: p.body, client_id: p.client_id, files: p.files.map((f) => f.id), mentions: p.mentions },
+    { body: p.body, client_id: p.client_id, files: p.files.map((f) => f.id), mentions: p.mentions, mention_all: !!p.mention_all, parent_id: p.parent_id ?? null, also: !!p.also },
     "POST",
     30_000,
   );
   if (r.ok && r.data?.message) {
-    const m = r.data.message;
-    received(m);
+    received(r.data.message);
     setPending(p.chat_id, (l) => l.filter((x) => x.client_id !== p.client_id));
     return;
   }
@@ -273,22 +360,118 @@ function retryNetworkFailures() {
   for (const [chatId, list] of Object.entries(state.pending)) for (const p of list) if (p.status === "failed" && p.retryable) retryMessage(chatId, p.client_id);
 }
 
+/* ---------------- changing a message ---------------- */
+
+type Done = { ok: true } | { ok: false; error: string };
+async function change(url: string, body: unknown, method: "POST" | "PATCH" | "DELETE"): Promise<Done> {
+  const r = method === "DELETE" ? await deleteJson<{ message?: ChatMessage; error?: string }>(url) : await postJson<{ message?: ChatMessage; error?: string }>(url, body, method);
+  if (r.ok && r.data?.message) {
+    applyMessage(r.data.message);
+    return { ok: true };
+  }
+  return { ok: false, error: r.data?.error || (r.status === 0 ? "You're offline — try again" : "Couldn't save — try again") };
+}
+
+export const editMessage = (chatId: string, msgId: string, body: string, mentions: string[]) => change(`/api/chats/${chatId}/messages/${msgId}`, { body, mentions }, "PATCH");
+export const deleteMessage = (chatId: string, msgId: string) => change(`/api/chats/${chatId}/messages/${msgId}`, null, "DELETE");
+export const pinMessage = (chatId: string, msgId: string, on: boolean) => change(`/api/chats/${chatId}/messages/${msgId}/pin`, { on }, "POST");
+
+/** Toggle a reaction: shown at once, then the server's answer. */
+export async function toggleReaction(chatId: string, m: ChatMessage, emoji: string): Promise<Done> {
+  const me = state.me;
+  if (!me) return { ok: false, error: "Not signed in" };
+  const has = m.reactions.some((r) => r.emoji === emoji && r.user_ids.includes(me));
+  const reactions = has
+    ? m.reactions.map((r) => (r.emoji === emoji ? { ...r, user_ids: r.user_ids.filter((u) => u !== me) } : r)).filter((r) => r.user_ids.length)
+    : m.reactions.some((r) => r.emoji === emoji)
+      ? m.reactions.map((r) => (r.emoji === emoji ? { ...r, user_ids: [...r.user_ids, me] } : r))
+      : [...m.reactions, { emoji, user_ids: [me] }];
+  applyMessage({ ...m, reactions });
+  const done = await change(`/api/chats/${chatId}/messages/${m.id}/reactions`, { emoji }, "POST");
+  if (!done.ok) applyMessage(m);
+  return done;
+}
+
+/* ---------------- typing ---------------- */
+
+let typingSentAt = 0;
+let typingChat = "";
+/** I'm typing (sent at most every 3 s). */
+export function sendTyping(chatId: string, parentId: string | null) {
+  const now = Date.now();
+  if (typingChat === chatId && now - typingSentAt < 3000) return;
+  typingSentAt = now;
+  typingChat = chatId;
+  void postJson(`/api/chats/${chatId}/typing`, { parent_id: parentId }, "POST", 5000);
+}
+function clearTyping(chatId: string, userId: string | null) {
+  if (!userId) return;
+  if (userId === state.me) typingSentAt = 0;
+  if (!state.typing[chatId]?.[userId]) return;
+  set((s) => {
+    const rest = { ...(s.typing[chatId] ?? {}) };
+    delete rest[userId];
+    return { typing: { ...s.typing, [chatId]: rest } };
+  });
+}
+function sweepTyping() {
+  const now = Date.now();
+  let changed = false;
+  const next: State["typing"] = {};
+  for (const [chat, people] of Object.entries(state.typing)) {
+    const keep = Object.fromEntries(Object.entries(people).filter(([, v]) => v.until > now));
+    if (Object.keys(keep).length !== Object.keys(people).length) changed = true;
+    next[chat] = keep;
+  }
+  if (changed) set({ typing: next });
+}
+
 /* ---------------- incoming ---------------- */
+
+/** A changed message (edit, delete, reaction, pin, thread count) replaces its copies wherever they are. */
+function applyMessage(m: ChatMessage) {
+  set((s) => {
+    const patch: Partial<State> = {};
+    const t = s.threads[m.chat_id];
+    if (t && t.messages.some((x) => x.id === m.id)) patch.threads = { ...s.threads, [m.chat_id]: { ...t, messages: t.messages.map((x) => (x.id === m.id ? m : x)) } };
+    const asRoot = s.replies[m.id];
+    const asReply = m.parent_id ? s.replies[m.parent_id] : undefined;
+    if (asRoot || asReply) {
+      const replies = { ...s.replies };
+      if (asRoot) replies[m.id] = { ...asRoot, root: m };
+      if (asReply && m.parent_id) replies[m.parent_id] = { ...asReply, replies: asReply.replies.map((x) => (x.id === m.id ? m : x)) };
+      patch.replies = replies;
+    }
+    // The list's preview follows the chat's newest message.
+    if (s.list && inMainList(m)) {
+      const c = s.list.find((x) => x.id === m.chat_id);
+      if (c?.last_message && c.last_message.created_at === m.created_at && c.last_message.sender_id === m.sender_id) {
+        patch.list = s.list.map((x) => (x.id === m.chat_id ? { ...x, last_message: { ...c.last_message!, body: m.body.slice(0, 160), deleted: !!m.deleted_at, files: m.attachments.length } } : x));
+      }
+    }
+    return patch;
+  });
+}
 
 /** A message arrived (live, or as the answer to my own send). */
 function received(m: ChatMessage) {
-  const t = state.threads[m.chat_id];
-  if (t && !t.loading) {
-    const gap = m.seq > Math.max(newest(t), 0) + 1 && newest(t) > 0;
-    patchThread(m.chat_id, (cur) => ({ messages: merge(cur.messages, [m]), lastSeq: Math.max(cur.lastSeq, m.seq) }));
-    if (gap) void catchUp(m.chat_id);
-  }
   const mine = m.sender_id === state.me;
   // My own message from another tab or device: drop its "sending" copy here too.
   if (mine && m.client_id && state.pending[m.chat_id]?.some((x) => x.client_id === m.client_id)) setPending(m.chat_id, (l) => l.filter((x) => x.client_id !== m.client_id));
+  if (m.sender_id) clearTyping(m.chat_id, m.sender_id);
+  // A thread reply goes to its thread (if open); the root's count comes as an update.
+  if (m.parent_id && state.replies[m.parent_id]) patchReplies(m.parent_id, (cur) => ({ replies: mergeReplies(cur.replies, [m]) }));
+  if (!inMainList(m)) return;
+
+  const t = state.threads[m.chat_id];
+  if (t && !t.loading && !t.hasNewer) {
+    const gap = newest(t) > 0 && m.seq > newest(t) + 1;
+    patchThread(m.chat_id, (cur) => ({ messages: merge(cur.messages, [m]), lastSeq: Math.max(cur.lastSeq, m.seq) }));
+    if (gap) void catchUp(m.chat_id);
+  } else if (t) patchThread(m.chat_id, (cur) => ({ lastSeq: Math.max(cur.lastSeq, m.seq) }));
   const known = state.list?.some((c) => c.id === m.chat_id);
   if (!known) return void refreshList();
-  const reading = state.open === m.chat_id && document.visibilityState === "visible";
+  const reading = state.open === m.chat_id && document.visibilityState === "visible" && !t?.hasNewer;
   patchSummary(m.chat_id, (c) => ({
     ...c,
     last_seq: Math.max(c.last_seq, m.seq),
@@ -299,15 +482,29 @@ function received(m: ChatMessage) {
     mentioned: c.mentioned || (!mine && !reading && !!state.me && m.mentions.includes(state.me)),
     last_read_seq: mine ? Math.max(c.last_read_seq, m.seq) : c.last_read_seq,
   }));
-  if (reading && !mine) markRead(m.chat_id, m.seq);
 }
 
 function onEvent(e: ChatEvent) {
   switch (e.type) {
     case "message":
       return received(e.message);
+    case "update":
+      return applyMessage(e.message);
     case "read":
-      patchSummary(e.chat_id, (c) => ({ ...c, last_read_seq: Math.max(c.last_read_seq, e.seq), unread: e.seq >= c.last_seq ? 0 : c.unread, mentioned: e.seq >= c.last_seq ? false : c.mentioned }));
+      if (e.user_id && e.user_id !== state.me) {
+        // Someone else read: their "Seen" moves.
+        set((s) => {
+          const d = s.details[e.chat_id];
+          if (!d) return {};
+          return { details: { ...s.details, [e.chat_id]: { ...d, members: d.members.map((m) => (m.id === e.user_id ? { ...m, last_read_seq: Math.max(m.last_read_seq, e.seq) } : m)) } } };
+        });
+        return;
+      }
+      patchSummary(e.chat_id, (c) => (e.seq >= c.last_read_seq ? { ...c, last_read_seq: e.seq, unread: e.seq >= c.last_seq ? 0 : c.unread, mentioned: e.seq >= c.last_seq ? false : c.mentioned } : c));
+      if (e.seq < (state.list?.find((c) => c.id === e.chat_id)?.last_seq ?? 0)) void refreshList();
+      return;
+    case "typing":
+      set((s) => ({ typing: { ...s.typing, [e.chat_id]: { ...(s.typing[e.chat_id] ?? {}), [e.user_id]: { until: Date.now() + 6000, parent: e.parent_id ?? null } } } }));
       return;
     case "chat":
       void refreshList();
@@ -325,8 +522,10 @@ function onEvent(e: ChatEvent) {
 
 let client: RealtimeClient | null = null;
 let channel: RealtimeChannel | null = null;
+let presenceChannel: RealtimeChannel | null = null;
 let token: { value: string; exp: number } | null = null;
 let pollTimer: number | null = null;
+let seenTimer: number | null = null;
 let downSince = 0;
 let started = false;
 
@@ -339,6 +538,8 @@ async function freshToken(): Promise<{ url: string; key: string; token: string; 
     return null;
   }
 }
+
+const myPresence = (): Presence => (document.visibilityState === "visible" ? "online" : "away");
 
 async function connect() {
   if (!state.me) return;
@@ -371,19 +572,47 @@ async function connect() {
       set({ status: "live" });
       downSince = 0;
       // Back after a break: fetch what happened meanwhile.
-      if (wasDown) resync();
+      if (wasDown) resync(true);
     } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
       if (state.status === "live") downSince = Date.now();
       set({ status: "offline" });
     }
   });
+
+  // Who's online: everyone with the panel open shares one presence channel (status only, nothing else).
+  presenceChannel = client.channel("presence:team", { config: { private: true, presence: { key: state.me } } });
+  presenceChannel.on("presence", { event: "sync" }, () => {
+    const all = (presenceChannel?.presenceState() ?? {}) as Record<string, { status?: Presence }[]>;
+    const next: Record<string, Presence> = {};
+    for (const [id, metas] of Object.entries(all)) next[id] = metas.some((m) => m.status === "online") ? "online" : "away";
+    set({ presence: next });
+  });
+  presenceChannel.subscribe((status: string) => {
+    if (status === "SUBSCRIBED") void presenceChannel?.track({ status: myPresence() });
+  });
 }
 
-/** The list and the open chat, caught up from the server. */
-function resync() {
+/**
+ * The list and the open chat, caught up from the server. `full` (after the live channel was down): also the newest
+ * messages again — edits, deletes, reactions and pins sent meanwhile were missed — and the members' read marks.
+ */
+function resync(full = false) {
   void refreshList();
-  if (state.open) void catchUp(state.open);
+  const open = state.open;
+  if (!open) return;
+  void catchUp(open).then(async () => {
+    if (!full) return;
+    const t = state.threads[open];
+    if (!t || t.loading || t.hasNewer) return;
+    const r = await getPage(open, "?limit=50");
+    if (r.ok) patchThread(open, (cur) => ({ messages: merge(cur.messages, r.data.messages), lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
+    void loadDetails(open);
+  });
 }
+
+const heartbeat = () => {
+  if (document.visibilityState === "visible") void postJson("/api/chat/presence", {}, "POST", 8000);
+};
 
 /** Start chat for the signed-in person (once per tab): the list (for the badge), the live channel, the safety poll. */
 export function startChat(me: string) {
@@ -399,29 +628,43 @@ export function startChat(me: string) {
   set({ me, pending: restored });
   void refreshList();
   void connect();
+  heartbeat();
   // Messages left unsent by a closed tab go again (the server stores each once).
   window.setTimeout(retryNetworkFailures, 1500);
   window.addEventListener("online", () => {
     retryNetworkFailures();
-    resync();
+    resync(true);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") resync();
+    void presenceChannel?.track({ status: myPresence() });
+    if (document.visibilityState === "visible") {
+      resync();
+      heartbeat();
+    }
   });
   // While the live channel is down (or not set up), poll: the list every 20 s, the open chat with it.
   pollTimer = window.setInterval(() => {
+    sweepTyping();
     if (document.visibilityState !== "visible") return;
     if (state.status === "live") return;
     if (state.status === "offline" && downSince && Date.now() - downSince < 15_000) return;
     resync();
   }, 20_000);
+  // Typing hints fade after 6 s; "last seen" is refreshed every 2 minutes while the panel is in front.
+  let ticks = 0;
+  seenTimer = window.setInterval(() => {
+    sweepTyping();
+    if (++ticks % 60 === 0) heartbeat();
+  }, 2_000);
 }
 
 export function stopChat() {
   if (pollTimer) window.clearInterval(pollTimer);
+  if (seenTimer) window.clearInterval(seenTimer);
   void channel?.unsubscribe();
+  void presenceChannel?.unsubscribe();
   client?.disconnect();
-  client = channel = null;
+  client = channel = presenceChannel = null;
   started = false;
 }
 
@@ -442,4 +685,11 @@ export function setOpenChat(chatId: string | null) {
   };
   ping();
   viewingTimer = window.setInterval(ping, 30_000);
+}
+
+/* ---------------- search ---------------- */
+
+export async function searchMessages(q: string, chatId?: string): Promise<ChatMessage[] | null> {
+  const r = await getJson<{ results: ChatMessage[] }>(`/api/chats/search?q=${encodeURIComponent(q)}${chatId ? `&chat=${chatId}` : ""}`);
+  return r.ok ? r.data.results : null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatTitle, taskNumbersIn, type ChatSummary } from "@/lib/chat/types";
+import { canEdit, chatTitle, taskNumbersIn, type ChatSummary } from "@/lib/chat/types";
 import { chatIsMuted, unreadTotal } from "@/lib/chat/client";
 
 const base: ChatSummary = {
@@ -53,5 +53,20 @@ describe("unread badge", () => {
     expect(chatIsMuted({ ...base, muted_until: "2000-01-01T00:00:00Z" })).toBe(false);
     expect(unreadTotal([base, muted, mutedMention])).toBe(8);
     expect(unreadTotal(null)).toBe(0);
+  });
+});
+
+describe("canEdit", () => {
+  const now = Date.parse("2026-12-07T10:00:00Z");
+  const msg = { sender_id: "me", kind: "text" as const, deleted_at: null, created_at: "2026-12-07T09:00:00Z" };
+  it("lets me edit my own text for 24 hours", () => {
+    expect(canEdit(msg, "me", now)).toBe(true);
+    expect(canEdit({ ...msg, created_at: "2026-12-06T09:59:00Z" }, "me", now)).toBe(false);
+  });
+  it("never someone else's, a deleted or a system message", () => {
+    expect(canEdit(msg, "other", now)).toBe(false);
+    expect(canEdit(msg, null, now)).toBe(false);
+    expect(canEdit({ ...msg, deleted_at: "2026-12-07T09:30:00Z" }, "me", now)).toBe(false);
+    expect(canEdit({ ...msg, kind: "system" as never }, "me", now)).toBe(false);
   });
 });

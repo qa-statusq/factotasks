@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
-import { broadcast, canManage, chatForUser, memberIds } from "@/lib/chat/server";
+import { broadcast, canManage, chatForUser, memberIds, forgetChat } from "@/lib/chat/server";
 import { CHAT_LIMITS } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +31,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (error) return serverError(error);
   const added = (data ?? []) as string[];
   if (!added.length) return fail("They're already in the group (or the group is full)");
+  forgetChat(r.id);
   await broadcast(await memberIds(r.id), { type: "chat", chat_id: r.id, seq: 0 });
   return ok({ added });
 }
@@ -49,6 +50,7 @@ async function handleDELETE(req: NextRequest, { params }: { params: Promise<{ id
   const before = await memberIds(r.id);
   const { error } = await sb.rpc("chat_remove_member", { p_chat: r.id, p_by: r.u.uid, p_user: target });
   if (error) return serverError(error);
+  forgetChat(r.id);
   await Promise.all([broadcast([target], { type: "removed", chat_id: r.id, seq: 0 }), broadcast(before.filter((x) => x !== target), { type: "chat", chat_id: r.id, seq: 0 })]);
   return ok();
 }
@@ -65,6 +67,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const { error, count } = await getSupabase().from("chat_members").update({ role: b.role }, { count: "exact" }).eq("chat_id", r.id).eq("user_id", target);
   if (error) return serverError(error);
   if (!count) return fail("They're not in this group", 404);
+  forgetChat(r.id);
   await broadcast(await memberIds(r.id), { type: "chat", chat_id: r.id, seq: 0 });
   return ok();
 }

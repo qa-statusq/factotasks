@@ -361,6 +361,42 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
   useEffect(() => {
     document.documentElement.classList.toggle("has-bottom-bar", !inConversation);
   }, [inConversation]);
+  // Phones: is the on-screen keyboard open? (html.kb-open + --kb-h = how much of the window it covers).
+  // Android (interactive-widget=resizes-content) shrinks the page itself, so --kb-h stays 0 there; iOS Safari
+  // only shrinks the visual viewport, so the keyboard's height is what's left over.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv || !window.matchMedia("(pointer: coarse)").matches) return;
+    const root = document.documentElement;
+    const typing = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return !!el && (el.tagName === "TEXTAREA" || el.isContentEditable || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "file", "range", "color"].includes((el as HTMLInputElement).type)));
+    };
+    let base = window.innerHeight;
+    const apply = () => {
+      if (!typing()) base = Math.max(base, window.innerHeight);
+      const covered = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      const open = typing() && (covered > 80 || base - window.innerHeight > 80);
+      root.classList.toggle("kb-open", open);
+      root.style.setProperty("--kb-h", open && covered > 80 ? `${covered}px` : "0px");
+    };
+    const later = () => window.setTimeout(apply, 60);
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    document.addEventListener("focusin", later);
+    document.addEventListener("focusout", later);
+    apply();
+    return () => {
+      vv.removeEventListener("resize", apply);
+      vv.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      document.removeEventListener("focusin", later);
+      document.removeEventListener("focusout", later);
+      root.classList.remove("kb-open");
+      root.style.removeProperty("--kb-h");
+    };
+  }, []);
   useEffect(() => {
     const el = headerRef.current;
     const root = document.documentElement;
@@ -613,7 +649,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
 /** Phones: the five screens people use most, one tap away (hidden on wide screens, where the side menu is). */
 function BottomBar({ pathname, items }: { pathname: string; items: { href: string; label: string; icon: React.ReactNode; badge?: number }[] }) {
   return (
-    <nav aria-label="Main" className="glass fixed inset-x-0 bottom-0 z-30 flex border-t border-line/70 pb-[env(safe-area-inset-bottom)] lg:hidden">
+    <nav aria-label="Main" data-bottom-bar className="glass fixed inset-x-0 bottom-0 z-30 flex border-t border-line/70 pb-[env(safe-area-inset-bottom)] lg:hidden">
       {items.map((it) => {
         const active = it.href === "/" ? pathname === "/" : pathname === it.href || pathname.startsWith(`${it.href}/`);
         return (

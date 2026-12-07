@@ -704,5 +704,81 @@ console.log("\n— chat (049) —");
   assert(priv.a === false && priv.f === false, "chat tables and functions are closed to anon");
 }
 
+console.log("\n— chat phase 2 (050) —");
+{
+  const mk = async (email, first) => (await one("insert into users (email, password_hash, first_name) values ($1,'h',$2) returning id", [email, first])).id;
+  const [pa, pb, pc] = [await mk("p2-a@x.com", "Pia"), await mk("p2-b@x.com", "Ravi"), await mk("p2-c@x.com", "Out")];
+  const g = (await one("select chat_create_group($1,'P2',array[$2]::uuid[],null) id", [pa, pb])).id;
+  const root = (await json("select chat_send($1,$2,'Release notes ready? ગુજરાતી નોંધ',null,null,'{}','{}','{}') j", [g, pa])).message;
+  const r1 = (await json("select chat_send($1,$2,'Yes, in the doc',$3,null,'{}','{}','{}') j", [g, pb, root.id])).message;
+  const r2 = (await json("select chat_send($1,$2,'Shipping now',$3,null,'{}','{}','{}',true) j", [g, pa, root.id])).message;
+  const th = await json("select chat_thread_page($1,$2,null,null) j", [g, root.id]);
+  assert(th.root.reply_count === 2 && th.replies.length === 2 && th.root.repliers[0] === pa && th.root.repliers.length === 2, "a thread: replies, count and repliers (newest first)");
+  const main = await json("select chat_messages_page($1,null,null,50) j", [g]);
+  const seqs = main.messages.map((m) => m.seq);
+  assert(seqs.includes(r2.seq) && !seqs.includes(r1.seq), "the chat shows a reply only when it is also sent to the chat");
+  const lb = (await json("select chat_list($1) j", [pb])).find((c) => c.id === g);
+  assert(lb.unread === 2 && lb.last_message.body === "Shipping now", "unread and the last message count replies also sent to the chat");
+
+  const ed = await json("select chat_edit($1,$2,'Release notes ready now?','{}','{}') j", [root.id, pa]);
+  assert(ed.body === "Release notes ready now?" && ed.edited_at, "you can edit your own message");
+  try { await json("select chat_edit($1,$2,'hack','{}','{}') j", [root.id, pb]); fail("editing someone else's message must fail"); }
+  catch (e) { assert(/own messages/.test(String(e.message)), "only the sender edits a message"); }
+  await db.query("update chat_messages set created_at = now() - interval '25 hours' where id = $1", [r1.id]);
+  try { await json("select chat_edit($1,$2,'late','{}','{}') j", [r1.id, pb]); fail("editing after 24 h must fail"); }
+  catch (e) { assert(/24 hours/.test(String(e.message)), "edits close after 24 hours"); }
+
+  await json("select chat_react($1,$2,'👍') j", [root.id, pb]);
+  let rx = await json("select chat_react($1,$2,'👍') j", [root.id, pa]);
+  assert(rx.reactions[0].emoji === "👍" && rx.reactions[0].user_ids.length === 2, "reactions collect who reacted");
+  rx = await json("select chat_react($1,$2,'👍') j", [root.id, pa]);
+  assert(rx.reactions[0].user_ids.length === 1, "reacting again takes it back");
+  try { await json("select chat_react($1,$2,'👍') j", [root.id, pc]); fail("outsiders must not react"); }
+  catch (e) { assert(/Not in this chat/.test(String(e.message)), "only members react"); }
+
+  const pin = await json("select chat_pin($1,$2,true) j", [root.id, pb]);
+  assert(pin.pinned_at && pin.pinned_by === pb, "any member pins a message");
+
+  const hits = await json("select chat_search($1,'notes now',null,30) j", [pb]);
+  assert(hits.length === 1 && hits[0].id === root.id, "search: every word must appear");
+  assert((await json("select chat_search($1,'ગુજરાતી',null,30) j", [pb])).length === 0, "search sees the edited text, not the old one");
+  await json("select chat_send($1,$2,'નવું વર્ઝન તૈયાર છે',null,null,'{}','{}','{}') j", [g, pb]);
+  assert((await json("select chat_search($1,'વર્ઝન',null,30) j", [pa])).length === 1, "search finds Gujarati words");
+  assert((await json("select chat_search($1,'%',null,30) j", [pb])).length === 0, "a % in the search is a plain character");
+  assert((await json("select chat_search($1,'notes',null,30) j", [pc])).length === 0, "search only looks in your own chats");
+
+  for (let i = 0; i < 6; i++) await json("select chat_send($1,$2,$3,null,null,'{}','{}','{}') j", [g, pa, "filler " + i]);
+  const ar = await json("select chat_messages_around($1,$2,2) j", [g, root.seq]);
+  assert(ar.messages.some((m) => m.id === root.id) && ar.has_newer === true, "jump to a message: the window around it, newer ones still to load");
+
+  await db.query("insert into chat_attachments (chat_id, message_id, uploaded_by, file_name, mime, size_bytes, drive_file_id, preview_file_id) values ($1,$2,$3,'a.docx','x',1,'drv-del','drv-prev')", [g, r2.id, pa]);
+  await json("select chat_react($1,$2,'🎉') j", [r2.id, pb]);
+  const del = await json("select chat_delete($1,$2) j", [r2.id, pa]);
+  assert(del.message.deleted_at && del.message.body === "" && del.message.reactions.length === 0 && del.files.includes("drv-del") && del.files.includes("drv-prev"), "delete: text, files and reactions go; stored files are handed back");
+  const th2 = await json("select chat_thread_page($1,$2,null,null) j", [g, root.id]);
+  assert(th2.root.reply_count === 1, "a deleted reply leaves the thread count");
+  try { await json("select chat_delete($1,$2) j", [root.id, pb]); fail("deleting someone else's message must fail"); }
+  catch (e) { assert(/own messages/.test(String(e.message)), "only the sender deletes a message"); }
+  const priv = await one("select has_function_privilege('anon','chat_search(uuid, text, uuid, int)','execute') f");
+  assert(priv.f === false, "phase 2 functions are closed to anon");
+}
+
+console.log("\n— chat live send (051) —");
+{
+  const u1 = (await one("insert into users (email, password_hash, first_name) values ('live-a@x.com','h','Lia') returning id")).id;
+  const u2 = (await one("insert into users (email, password_hash, first_name) values ('live-b@x.com','h','Leo') returning id")).id;
+  const lg = (await one("select chat_create_group($1,'Live',array[$2]::uuid[],null) id", [u1, u2])).id;
+  const cid = "00000000-0000-4000-8000-0000000005a1";
+  const r1 = await json("select chat_send_live($1,$2,'Fast hello',null,$3,'{}','{}','{}') j", [lg, u1, cid]);
+  assert(r1.message?.body === "Fast hello" && r1.duplicate === false, "chat_send_live stores the message like chat_send");
+  assert(r1.live === false, "no realtime.send here: live = false, so the server broadcasts instead");
+  const r2 = await json("select chat_send_live($1,$2,'Fast hello',null,$3,'{}','{}','{}') j", [lg, u1, cid]);
+  assert(r2.duplicate === true && r2.message.id === r1.message.id, "a retried live send is stored once");
+  try { await json("select chat_send_live($1,$2,'x',null,null,'{}','{}','{}') j", [lg, (await one("insert into users (email, password_hash, first_name) values ('live-c@x.com','h','Out') returning id")).id]); fail("an outsider's live send must fail"); }
+  catch (e) { assert(/Not in this chat/.test(String(e.message)), "chat_send_live keeps chat_send's checks"); }
+  const lp = await one("select has_function_privilege('anon','chat_send_live(uuid, uuid, text, uuid, uuid, uuid[], int[], uuid[], boolean)','execute') f");
+  assert(lp.f === false, "chat_send_live is closed to anon");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

@@ -92,7 +92,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p>}
         {mode === "dm" ? (
           <>
-            <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-ink-subtle focus-within:border-ink">
+            <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-ink-subtle transition-[border-color,box-shadow] duration-150 focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10">
               <IconSearch size={15} />
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" aria-label="Search people" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-subtle" />
             </label>

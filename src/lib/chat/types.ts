@@ -11,6 +11,8 @@ export interface ChatPerson {
   color: string;
   is_active: boolean;
   title?: string | null;
+  /** When they last had the panel open (any page). */
+  last_seen_at?: string | null;
 }
 
 export interface ChatSummary {
@@ -57,7 +59,11 @@ export interface ChatMessage {
   kind: "text" | "system";
   body: string;
   parent_id: string | null;
+  /** A thread reply also shown in the chat. */
+  also_in_chat: boolean;
   reply_count: number;
+  /** Up to 3 people who replied in the thread, newest first. */
+  repliers: string[];
   last_reply_at: string | null;
   mentions: string[];
   task_numbers: number[];
@@ -65,6 +71,8 @@ export interface ChatMessage {
   edited_at: string | null;
   deleted_at: string | null;
   created_at: string;
+  pinned_at: string | null;
+  pinned_by: string | null;
   attachments: ChatAttachment[];
   reactions: { emoji: string; user_ids: string[] }[];
 }
@@ -77,7 +85,10 @@ export interface ChatMember extends ChatPerson {
 /** Events on a person's live channel `user:<id>`. */
 export type ChatEvent =
   | { type: "message"; chat_id: string; seq: number; message: ChatMessage }
-  | { type: "read"; chat_id: string; seq: number }
+  | { type: "read"; chat_id: string; seq: number; user_id?: string }
+  /** A message changed: edited, deleted, reacted to, pinned, or its thread grew. */
+  | { type: "update"; chat_id: string; seq: number; message: ChatMessage }
+  | { type: "typing"; chat_id: string; seq: number; user_id: string; parent_id?: string | null }
   | { type: "chat"; chat_id: string; seq: number }
   | { type: "removed"; chat_id: string; seq: number };
 
@@ -88,7 +99,19 @@ export const CHAT_LIMITS = {
   title: 80,
   page: 50,
   retentionDays: 90,
+  editHours: 24,
+  /** @all in a group this big or bigger: owners and admins only. */
+  mentionAllOpenTo: 20,
+  pinned: 50,
 } as const;
+
+/** Quick reactions on every message. */
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"] as const;
+
+/** A message can still be edited (own, text, not deleted, within the edit window). */
+export function canEdit(m: Pick<ChatMessage, "sender_id" | "kind" | "deleted_at" | "created_at">, meId: string | null, now = Date.now()): boolean {
+  return !!meId && m.sender_id === meId && m.kind === "text" && !m.deleted_at && now - Date.parse(m.created_at) < CHAT_LIMITS.editHours * 3_600_000;
+}
 
 /** The name a chat shows. */
 export function chatTitle(c: Pick<ChatSummary, "kind" | "title" | "other">, meId?: string): string {

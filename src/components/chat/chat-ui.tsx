@@ -91,3 +91,20 @@ export function isOnlyEmoji(body: string): boolean {
 
 export const sameAuthorRun = (a: ChatMessage | undefined, b: ChatMessage) =>
   !!a && a.kind === "text" && b.kind === "text" && a.sender_id === b.sender_id && Date.parse(b.created_at) - Date.parse(a.created_at) < 5 * 60_000 && istDay(a.created_at) === istDay(b.created_at);
+
+/** "Last seen 5 min ago" / "Last seen yesterday" / "Last seen 27 Oct". */
+export function lastSeenText(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "";
+  const ago = now - Date.parse(iso);
+  if (Number.isNaN(ago)) return "";
+  if (ago < 90_000) return "Last seen just now";
+  if (ago < 3_600_000) return `Last seen ${Math.round(ago / 60_000)} min ago`;
+  if (ago < 86_400_000 && istDay(iso) === istDay(new Date(now).toISOString())) return `Last seen ${Math.round(ago / 3_600_000)} h ago`;
+  if (istDay(iso) === istDay(new Date(now - 86_400_000).toISOString())) return `Last seen yesterday, ${clock(iso)}`;
+  return `Last seen ${(dateTimeParts(iso)?.date ?? "").replace(` ${new Date(now).getFullYear()}`, "")}`;
+}
+
+/** "4:07 pm" today, else "27 Oct 4:07 pm" (search results, pinned messages). */
+export function whenText(iso: string): string {
+  return istDay(iso) === istDay(new Date().toISOString()) ? clock(iso) : `${listTime(iso)} ${clock(iso)}`;
+}

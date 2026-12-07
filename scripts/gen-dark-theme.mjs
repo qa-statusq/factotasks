@@ -21,6 +21,10 @@ const tokens = `
   --color-select: rgba(237, 237, 239, 0.18);
   --color-scroll: #3a3d43;
   --color-scroll-hover: #4d5057;
+  --color-chat-bg: #0e0f11;
+  --color-chat-in: #1c1d21;
+  --color-chat-mine: #1f3354;
+  --color-chat-mine-line: #2c4673;
   --color-brand-50: #1f2125;
   --color-brand-100: #25272c;
   --color-brand-200: #31343a;
@@ -59,6 +63,10 @@ const lightTokens = `
   --color-ink-subtle: #8c8c85;
   --color-on-ink: #ffffff;
   --color-ink-hover: #2a2a27;
+  --color-chat-bg: #f3f3f0;
+  --color-chat-in: #ffffff;
+  --color-chat-mine: #dde6f6;
+  --color-chat-mine-line: #c6d4ee;
   --color-brand-50: #f1f1ee;
   --color-brand-100: #e6e6e1;
   --color-brand-200: #d3d3cc;

@@ -3,22 +3,44 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
-import { rateLimited } from "@/lib/rate-limit";
+import { rateLimitedLocal } from "@/lib/rate-limit";
 import { displayName } from "@/lib/name";
-import { broadcast, chatForUser, memberIds, notifyMessage } from "@/lib/chat/server";
+import { broadcast, cachedAccess, chatContext, chatForUser, memberIds, messageJson, notifyMessage, threadParticipants } from "@/lib/chat/server";
 import { CHAT_LIMITS, taskNumbersIn, type ChatMessage } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
 
+/** chat_send_live missing (051 not run yet): use chat_send until this time, then look again. */
+let liveOffUntil = 0;
+
 const seqParam = (v: string | null) => (v && /^\d{1,15}$/.test(v) ? Number(v) : null);
 
-/** A page of messages: newest by default, ?before=<seq> for older, ?after=<seq> for what came since. */
+/**
+ * A page of messages: newest by default, ?before=<seq> for older, ?after=<seq> for what came since,
+ * ?around=<seq> for the window around one message, ?thread=<root id>[&after=<seq>] for a thread.
+ */
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
-  if (!isUuid(id) || !(await chatForUser(u.uid, id))) return fail("Chat not found", 404);
+  if (!isUuid(id)) return fail("Chat not found", 404);
+  const [access] = await Promise.all([chatForUser(u.uid, id), chatContext(id)]); // opening a chat warms the send cache
+  if (!access) return fail("Chat not found", 404);
   const sp = new URL(req.url).searchParams;
+  const thread = sp.get("thread");
+  if (thread) {
+    if (!isUuid(thread)) return fail("Thread not found", 404);
+    const { data, error } = await getSupabase().rpc("chat_thread_page", { p_chat: id, p_root: thread, p_after: seqParam(sp.get("after")), p_limit: 500 });
+    if (error) return serverError(error);
+    if (!(data as { root: unknown }).root) return fail("That message is gone", 404);
+    return NextResponse.json(data);
+  }
+  const around = seqParam(sp.get("around"));
+  if (around !== null) {
+    const { data, error } = await getSupabase().rpc("chat_messages_around", { p_chat: id, p_seq: around, p_half: 25 });
+    if (error) return serverError(error);
+    return NextResponse.json(data);
+  }
   const { data, error } = await getSupabase().rpc("chat_messages_page", {
     p_chat: id,
     p_before: seqParam(sp.get("before")),
@@ -30,7 +52,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
 }
 
 /**
- * Send: {body, client_id, files?: attachment ids, mentions?: user ids}. The same client_id twice (a retry)
+ * Send: {body, client_id, files?: attachment ids, mentions?: user ids, mention_all?, parent_id? (a thread reply),
+ * also? (the reply shown in the chat too)}. The same client_id twice (a retry)
  * returns the first message, never a second one. Members get it live; the rest by push.
  */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -38,9 +61,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (u instanceof NextResponse) return u;
   const { id } = await params;
   if (!isUuid(id)) return fail("Chat not found", 404);
-  const [access, limited, b] = await Promise.all([chatForUser(u.uid, id), rateLimited(u.uid, "chat-send", 30, 10), readJsonObject(req)]);
-  if (!access) return fail("Chat not found", 404);
+  // Hot path: one database trip when warm (the chat's members are cached; chat_send re-checks membership).
+  const limited = rateLimitedLocal(u.uid, "chat-send", 30, 10);
   if (limited) return limited;
+  const [found, b] = await Promise.all([cachedAccess(u.uid, id), readJsonObject(req)]);
+  if (!found) return fail("Chat not found", 404);
+  const { access, ctx } = found;
   if (access.archived) return fail("This app is archived — its group is read-only", 400);
 
   const body = typeof b.body === "string" ? b.body.replace(/\r\n/g, "\n").replace(/^\s*\n|\s+$/g, "") : "";
@@ -52,39 +78,68 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!clientId) return fail("Invalid message");
 
   const sb = getSupabase();
-  const members = await memberIds(id);
-  if (access.kind === "dm") {
-    const other = members.find((m) => m !== u.uid);
-    if (other) {
-      const { data: p } = await sb.from("users").select("is_active").eq("id", other).maybeSingle();
-      if (p && !p.is_active) return fail("This person has left the team — the chat is read-only", 400);
+  let members: string[];
+  if (ctx) {
+    members = ctx.members.map((m) => m.id);
+    if (access.kind === "dm" && ctx.members.some((m) => m.id !== u.uid && !m.active)) return fail("This person has left the team — the chat is read-only", 400);
+  } else {
+    members = await memberIds(id);
+    if (access.kind === "dm") {
+      const other = members.find((m) => m !== u.uid);
+      if (other) {
+        const { data: p } = await sb.from("users").select("is_active").eq("id", other).maybeSingle();
+        if (p && !p.is_active) return fail("This person has left the team — the chat is read-only", 400);
+      }
     }
   }
   const memberSet = new Set(members);
-  const mentions = Array.isArray(b.mentions) ? [...new Set(b.mentions.filter((x: unknown): x is string => isUuid(x) && memberSet.has(x) && x !== u.uid))].slice(0, 50) : [];
+  let mentions = Array.isArray(b.mentions) ? [...new Set(b.mentions.filter((x: unknown): x is string => isUuid(x) && memberSet.has(x) && x !== u.uid))].slice(0, 50) : [];
+  // @all: groups only; in a big group, owners and admins only.
+  if (b.mention_all === true && access.kind !== "dm" && /(^|\s)@all\b/i.test(body)) {
+    if (members.length >= CHAT_LIMITS.mentionAllOpenTo && access.role !== "owner" && access.role !== "admin" && u.role !== "admin") {
+      return fail(`In groups of ${CHAT_LIMITS.mentionAllOpenTo} or more, only the group's owners and admins can use @all`, 403);
+    }
+    mentions = members.filter((m) => m !== u.uid);
+  }
+  const parentId = isUuid(b.parent_id) ? (b.parent_id as string) : null;
 
-  const { data, error } = await sb.rpc("chat_send", {
+  const args = {
     p_chat: id,
     p_sender: u.uid,
     p_body: body,
-    p_parent: null,
+    p_parent: parentId,
     p_client: clientId,
     p_mentions: mentions,
     p_tasks: taskNumbersIn(body),
     p_files: files,
-  });
+    p_also: !!parentId && b.also === true,
+  };
+  // 051: the database delivers the message itself (one trip sooner). Before 051 is run: chat_send + our broadcast.
+  let { data, error } = Date.now() >= liveOffUntil ? await sb.rpc("chat_send_live", args) : { data: null, error: { code: "PGRST202" } as { code?: string; message?: string } };
+  if (error && (error as { code?: string }).code === "PGRST202") {
+    liveOffUntil = Date.now() + 60_000;
+    ({ data, error } = await sb.rpc("chat_send", args));
+  }
   if (error) {
     const code = (error as { code?: string }).code;
     if (code === "P0010") return fail("Chat not found", 404);
     if (code === "P0011") return fail("This chat is read-only", 400);
+    if (code === "P0012") return fail("That message is gone — the thread was removed", 410);
     return serverError(error);
   }
-  const res = data as { message: ChatMessage; duplicate: boolean };
+  const res = data as { message: ChatMessage; duplicate: boolean; live?: boolean };
   if (!res.duplicate) {
     const name = displayName(u.firstName, u.lastName) || u.email.split("@")[0];
     after(async () => {
-      await broadcast(members, { type: "message", chat_id: id, seq: res.message.seq, message: res.message });
-      await notifyMessage(id, access.title ?? "Chat", access.kind, u.uid, name, res.message);
+      if (!res.live) await broadcast(members, { type: "message", chat_id: id, seq: res.message.seq, message: res.message });
+      if (parentId) {
+        // The root's reply count and repliers changed: everyone's copy updates.
+        const [root, participants] = await Promise.all([messageJson(parentId), threadParticipants(parentId)]);
+        if (root) await broadcast(members, { type: "update", chat_id: id, seq: root.seq, message: root });
+        await notifyMessage(id, access.title ?? "Chat", access.kind, u.uid, name, res.message, { participants });
+      } else {
+        await notifyMessage(id, access.title ?? "Chat", access.kind, u.uid, name, res.message);
+      }
     });
   }
   return NextResponse.json({ message: res.message });

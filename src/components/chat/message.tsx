@@ -1,0 +1,470 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/cn";
+import { RichText } from "@/components/ui/rich-text";
+import { useDialog } from "@/components/ui/dialog";
+import { useToast } from "@/components/ui/toast";
+import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconPin, IconPlay, IconRefresh, IconTrash, IconX, IconMore } from "@/components/ui/icons";
+import { fmtBytes } from "@/lib/format";
+import { istTime } from "@/lib/time";
+import { deleteMessage, discardMessage, pinMessage, retryMessage, toggleReaction, type PendingMessage } from "@/lib/chat/client";
+import { canEdit, QUICK_REACTIONS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { clock, isOnlyEmoji, personName } from "@/components/chat/chat-ui";
+
+/** Bubbles: mine a calm blue-grey with dark text, theirs a raised white card — both stand clear of the chat backdrop. */
+const MINE_BUBBLE = "border border-chat-mine-line bg-chat-mine text-ink";
+const THEIR_BUBBLE = "border border-line bg-chat-in text-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]";
+
+export const MORE_EMOJI = [
+  "👍", "👎", "❤️", "🔥", "😂", "🤣", "😊", "😍", "🥳", "🎉", "👏", "🙌", "🙏", "💯", "✅", "❌",
+  "😮", "😢", "😡", "🤔", "👀", "😅", "😎", "🤝", "💪", "🚀", "⭐", "💡", "📌", "⚠️", "🐛", "🛠️",
+  "📱", "🍎", "🤖", "☕", "🎯", "⏰", "📅", "👌",
+];
+
+export interface MessageActions {
+  chatId: string;
+  meId: string | null;
+  members: Map<string, ChatMember>;
+  /** Open (or not offer, inside a thread) the thread of this message. */
+  onReply?: (m: ChatMessage) => void;
+  onEdit: (m: ChatMessage) => void;
+  onOpenFile: (m: ChatMessage, a: ChatAttachment) => void;
+}
+
+const nameOf = (members: Map<string, ChatMember>, id: string | null, meId: string | null) => (id === meId ? "You" : id && members.get(id) ? personName(members.get(id)) : "Former member");
+
+/** The @names in a message to highlight (mine stronger). */
+function mentionMarks(m: ChatMessage, members: Map<string, ChatMember>, meId: string | null) {
+  const marks: { token: string; me?: boolean }[] = [];
+  for (const id of m.mentions) {
+    const p = members.get(id);
+    if (p) marks.push({ token: `@${p.first_name || personName(p)}`, me: id === meId });
+  }
+  if (/(^|\s)@all\b/i.test(m.body)) marks.push({ token: "@all", me: !!meId && m.mentions.includes(meId) });
+  return marks;
+}
+
+export function MessageRow({ m, grouped, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; flash?: boolean; seen?: { label: string; title: string } | null; inThread?: boolean; a: MessageActions }) {
+  const [menu, setMenu] = useState<null | "more" | "emoji" | "sheet">(null);
+  const press = useRef<number | null>(null);
+  if (m.kind === "system") {
+    return (
+      <p data-seq={m.seq} className="my-2 text-center text-[12px] text-ink-muted">
+        {m.body} · {clock(m.created_at)}
+      </p>
+    );
+  }
+  const mine = m.sender_id === a.meId;
+  const deleted = !!m.deleted_at;
+  const emoji = !deleted && isOnlyEmoji(m.body) && !m.attachments.length;
+  const member = m.sender_id ? a.members.get(m.sender_id) : undefined;
+  const marks = mentionMarks(m, a.members, a.meId);
+
+  const body = deleted ? (
+    <p className="text-[13.5px] italic text-ink-subtle">Message deleted</p>
+  ) : (
+    <>
+      {m.body &&
+        (emoji ? (
+          <p className="text-[34px] leading-tight">{m.body}</p>
+        ) : (
+          <RichText text={m.body} highlight={marks} className="text-[14.5px] leading-[1.5]" />
+        ))}
+      {m.attachments.length > 0 && <Files chatId={a.chatId} m={m} onOpen={a.onOpenFile} mine={mine} />}
+    </>
+  );
+
+  const meta = (
+    <>
+      <span title={istTime(m.created_at)}>{clock(m.created_at)}</span>
+      {m.edited_at && !deleted && <span title={`Edited ${istTime(m.edited_at)}`}> · edited</span>}
+    </>
+  );
+
+  // Phones: hold a message for the actions.
+  const touch = {
+    onTouchStart: () => {
+      if (deleted) return;
+      press.current = window.setTimeout(() => setMenu("sheet"), 450);
+    },
+    onTouchEnd: () => press.current && window.clearTimeout(press.current),
+    onTouchMove: () => press.current && window.clearTimeout(press.current),
+    // Android's long-press menu would open on top of ours.
+    onContextMenu: (e: React.MouseEvent) => {
+      if (window.matchMedia("(pointer: coarse)").matches) e.preventDefault();
+    },
+  };
+
+  const extras = (
+    <>
+      {m.parent_id && m.also_in_chat && !inThread && <p className="mb-0.5 text-[11.5px] text-ink-subtle">Replied in a thread</p>}
+      {m.pinned_at && !deleted && (
+        <p className={cn("mb-0.5 inline-flex items-center gap-1 text-[11.5px] font-medium text-amber-700", mine && "justify-end")}>
+          <IconPin size={11} /> Pinned{m.pinned_by ? ` by ${nameOf(a.members, m.pinned_by, a.meId)}` : ""}
+        </p>
+      )}
+    </>
+  );
+
+  const after = (
+    <>
+      {m.reactions.length > 0 && <Reactions m={m} a={a} mine={mine} />}
+      {!inThread && m.reply_count > 0 && a.onReply && (
+        <button type="button" onClick={() => a.onReply?.(m)} className={cn("mt-1 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] font-semibold text-brand-700 hover:bg-surface", mine && "self-end")}>
+          <span className="flex -space-x-1.5">
+            {m.repliers.slice(0, 3).map((id) => {
+              const p = a.members.get(id);
+              return (
+                <span key={id} className="grid h-5 w-5 place-items-center rounded-full text-[8.5px] font-semibold uppercase text-white ring-2 ring-chat-bg" style={{ backgroundColor: p?.color || "#64748b" }}>
+                  {(p?.first_name?.[0] ?? "?") + (p?.last_name?.[0] ?? "")}
+                </span>
+              );
+            })}
+          </span>
+          {m.reply_count} {m.reply_count === 1 ? "reply" : "replies"}
+          {m.last_reply_at && <span className="font-normal text-ink-subtle">· last {clock(m.last_reply_at)}</span>}
+        </button>
+      )}
+      {seen && (
+        <span className="mt-0.5 text-[11px] font-medium text-ink-subtle" title={seen.title}>
+          {seen.label}
+        </span>
+      )}
+    </>
+  );
+
+  const toolbar = !deleted && (
+    <Toolbar m={m} a={a} inThread={inThread} menu={menu} setMenu={setMenu} />
+  );
+
+  return (
+    <div data-seq={m.seq} className={cn("group/msg relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
+      {mine ? (
+        <div className="flex justify-end">
+          <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
+            {extras}
+            {emoji ? body : <div className={cn("max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[18px_18px_6px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : MINE_BUBBLE)}>{body}</div>}
+            {!grouped && <span className="mt-0.5 text-[11px] text-ink-subtle">{meta}</span>}
+            {grouped && m.edited_at && !deleted && <span className="mt-0.5 text-[11px] text-ink-subtle" title={`Edited ${istTime(m.edited_at)}`}>edited</span>}
+            {after}
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-2.5">
+          <span className="w-8 shrink-0">
+            {!grouped && (
+              <span className="grid h-8 w-8 place-items-center rounded-full text-[11px] font-semibold uppercase text-white" style={{ backgroundColor: member?.color || "#64748b" }} aria-hidden>
+                {(member?.first_name?.[0] ?? "?") + (member?.last_name?.[0] ?? "")}
+              </span>
+            )}
+          </span>
+          <div className="flex min-w-0 max-w-[85%] flex-col items-start sm:max-w-[75%]">
+            {!grouped && (
+              <p className="mb-0.5 text-[12.5px]">
+                <span className="font-semibold text-ink">{member ? personName(member) : "Former member"}</span> <span className="text-ink-subtle">{meta}</span>
+              </p>
+            )}
+            {extras}
+            {emoji ? body : <div className={cn("inline-block max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[6px_18px_18px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : THEIR_BUBBLE)}>{body}</div>}
+            {grouped && m.edited_at && !deleted && <span className="mt-0.5 text-[11px] text-ink-subtle" title={`Edited ${istTime(m.edited_at)}`}>edited</span>}
+            {after}
+          </div>
+        </div>
+      )}
+      {toolbar}
+    </div>
+  );
+}
+
+/* ---------------- reactions ---------------- */
+
+function Reactions({ m, a, mine }: { m: ChatMessage; a: MessageActions; mine: boolean }) {
+  const { toast } = useToast();
+  return (
+    <div className={cn("mt-1 flex flex-wrap gap-1", mine && "justify-end")}>
+      {m.reactions.map((r) => {
+        const minePicked = !!a.meId && r.user_ids.includes(a.meId);
+        const who = r.user_ids.map((id) => nameOf(a.members, id, a.meId)).join(", ");
+        return (
+          <button
+            key={r.emoji}
+            type="button"
+            title={who}
+            aria-label={`${r.emoji} ${r.user_ids.length}: ${who}${minePicked ? " — tap to take back" : ""}`}
+            aria-pressed={minePicked}
+            onClick={async () => {
+              const done = await toggleReaction(a.chatId, m, r.emoji);
+              if (!done.ok) toast(done.error, "error");
+            }}
+            className={cn("inline-flex h-6 items-center gap-1 rounded-full px-2 text-[12.5px] ring-1 ring-inset transition-colors", minePicked ? "bg-chat-mine ring-chat-mine-line" : "bg-surface ring-line hover:bg-canvas")}
+          >
+            <span>{r.emoji}</span>
+            <span className="text-[11.5px] font-semibold tabular-nums text-ink-muted">{r.user_ids.length}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------------- actions ---------------- */
+
+function useActions(m: ChatMessage, a: MessageActions, close: () => void) {
+  const { confirm } = useDialog();
+  const { toast } = useToast();
+  const mine = m.sender_id === a.meId;
+  const react = async (e: string) => {
+    close();
+    const done = await toggleReaction(a.chatId, m, e);
+    if (!done.ok) toast(done.error, "error");
+  };
+  const items: { key: string; label: string; icon: React.ReactNode; danger?: boolean; run: () => void }[] = [];
+  if (canEdit(m, a.meId)) items.push({ key: "edit", label: "Edit", icon: <IconEdit size={15} />, run: () => (close(), a.onEdit(m)) });
+  items.push({
+    key: "pin",
+    label: m.pinned_at ? "Unpin" : "Pin to this chat",
+    icon: <IconPin size={15} />,
+    run: async () => {
+      close();
+      const done = await pinMessage(a.chatId, m.id, !m.pinned_at);
+      if (!done.ok) toast(done.error, "error");
+      else toast(m.pinned_at ? "Unpinned" : "Pinned — find it in the chat's details", "success");
+    },
+  });
+  if (m.body)
+    items.push({
+      key: "copy",
+      label: "Copy text",
+      icon: <IconCopy size={15} />,
+      run: async () => {
+        close();
+        try {
+          await navigator.clipboard.writeText(m.body);
+          toast("Copied", "success");
+        } catch {
+          toast("Couldn't copy", "error");
+        }
+      },
+    });
+  if (mine)
+    items.push({
+      key: "delete",
+      label: "Delete",
+      icon: <IconTrash size={15} />,
+      danger: true,
+      run: async () => {
+        close();
+        const ok = await confirm({ title: "Delete this message?", message: "It's removed for everyone, with its files. This can't be undone.", confirmLabel: "Delete", tone: "danger" });
+        if (!ok) return;
+        const done = await deleteMessage(a.chatId, m.id);
+        if (!done.ok) toast(done.error, "error");
+      },
+    });
+  return { react, items };
+}
+
+function Toolbar({ m, a, inThread, menu, setMenu }: { m: ChatMessage; a: MessageActions; inThread?: boolean; menu: null | "more" | "emoji" | "sheet"; setMenu: (v: null | "more" | "emoji" | "sheet") => void }) {
+  const close = () => setMenu(null);
+  // Near the bottom of the list, menus open upwards (below would be cut off by the composer).
+  const [up, setUp] = useState(false);
+  const open = (which: "more" | "emoji") => {
+    if (menu === which) return close();
+    const el = box.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const limit = el.closest("[role=log]")?.getBoundingClientRect().bottom ?? window.innerHeight;
+      setUp(r.bottom + (which === "emoji" ? 220 : 180) > limit);
+    }
+    setMenu(which);
+  };
+  const { react, items } = useActions(m, a, close);
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menu || menu === "sheet") return;
+    const onDown = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  });
+  return (
+    <>
+      <div
+        ref={box}
+        className={cn(
+          "absolute -top-4 z-10 hidden items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pop [@media(hover:hover)]:flex",
+          "right-2",
+          menu && menu !== "sheet" ? "visible" : "invisible group-hover/msg:visible group-focus-within/msg:visible",
+        )}
+      >
+        {QUICK_REACTIONS.slice(0, 4).map((e) => (
+          <button key={e} type="button" onClick={() => void react(e)} className="grid h-7 w-7 place-items-center rounded-lg text-[15px] hover:bg-canvas" aria-label={`React ${e}`}>
+            {e}
+          </button>
+        ))}
+        <button type="button" onClick={() => open("emoji")} className="grid h-7 w-7 place-items-center rounded-lg text-[13px] text-ink-muted hover:bg-canvas" aria-label="More reactions" title="More reactions">
+          ＋
+        </button>
+        {!inThread && a.onReply && (
+          <button type="button" onClick={() => a.onReply?.(m)} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Reply in thread" title="Reply in thread">
+            <IconChat size={15} />
+          </button>
+        )}
+        <button type="button" onClick={() => open("more")} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="More actions" aria-expanded={menu === "more"}>
+          <IconMore size={15} />
+        </button>
+        {menu === "emoji" && (
+          <div className={cn("absolute right-0 z-20 grid w-[272px] grid-cols-8 gap-0.5 rounded-xl border border-line bg-surface p-1.5 shadow-pop", up ? "bottom-full mb-1" : "top-full mt-1")}>
+            {MORE_EMOJI.map((e) => (
+              <button key={e} type="button" onClick={() => void react(e)} className="grid h-8 w-8 place-items-center rounded-lg text-[17px] hover:bg-canvas" aria-label={`React ${e}`}>
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
+        {menu === "more" && (
+          <div role="menu" className={cn("absolute right-0 z-20 w-48 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop", up ? "bottom-full mb-1" : "top-full mt-1")}>
+            {items.map((it) => (
+              <button key={it.key} role="menuitem" type="button" onClick={it.run} className={cn("flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-canvas", it.danger ? "text-red-600" : "text-ink")}>
+                {it.icon} {it.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {menu === "sheet" && <ActionSheet m={m} a={a} inThread={inThread} react={react} items={items} onClose={close} />}
+    </>
+  );
+}
+
+/** Phones: the actions as a sheet from the bottom. */
+function ActionSheet({ m, a, inThread, react, items, onClose }: { m: ChatMessage; a: MessageActions; inThread?: boolean; react: (e: string) => void; items: ReturnType<typeof useActions>["items"]; onClose: () => void }) {
+  const [more, setMore] = useState(false);
+  return createPortal(
+    <div className="fixed inset-0 z-[120] flex items-end bg-ink/40" onClick={onClose} role="dialog" aria-modal="true" aria-label="Message actions">
+      <div className="w-full rounded-t-2xl bg-surface p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
+        <div className="flex justify-between gap-1 pb-2">
+          {QUICK_REACTIONS.map((e) => (
+            <button key={e} type="button" onClick={() => react(e)} className="grid h-11 w-11 place-items-center rounded-full bg-canvas text-[21px]" aria-label={`React ${e}`}>
+              {e}
+            </button>
+          ))}
+          <button type="button" onClick={() => setMore((v) => !v)} className="grid h-11 w-11 place-items-center rounded-full bg-canvas text-[18px] text-ink-muted" aria-label="More reactions">
+            ＋
+          </button>
+        </div>
+        {more && (
+          <div className="grid grid-cols-8 gap-1 pb-2">
+            {MORE_EMOJI.map((e) => (
+              <button key={e} type="button" onClick={() => react(e)} className="grid h-10 place-items-center rounded-lg text-[19px] active:bg-canvas" aria-label={`React ${e}`}>
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-col border-t border-line pt-1">
+          {!inThread && a.onReply && (
+            <button type="button" onClick={() => (onClose(), a.onReply?.(m))} className="flex items-center gap-3 px-2 py-3 text-left text-[15px] text-ink">
+              <IconChat size={18} /> Reply in thread
+            </button>
+          )}
+          {items.map((it) => (
+            <button key={it.key} type="button" onClick={it.run} className={cn("flex items-center gap-3 px-2 py-3 text-left text-[15px]", it.danger ? "text-red-600" : "text-ink")}>
+              {it.icon} {it.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/* ---------------- files ---------------- */
+
+function Files({ chatId, m, onOpen, mine }: { chatId: string; m: ChatMessage; onOpen: (m: ChatMessage, a: ChatAttachment) => void; mine: boolean }) {
+  const base = `/api/chats/${chatId}/attachments`;
+  const images = m.attachments.filter((x) => /^image\/(png|jpeg|webp|gif)$/.test(x.mime));
+  const videos = m.attachments.filter((x) => x.mime.startsWith("video/"));
+  const others = m.attachments.filter((x) => !images.includes(x) && !videos.includes(x));
+  return (
+    <div className={cn("flex flex-col gap-1.5", m.body && "mt-2")}>
+      {images.length > 0 && (
+        <div className={cn("grid gap-1.5", images.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
+          {images.map((x) => (
+            <button key={x.id} type="button" onClick={() => onOpen(m, x)} className="overflow-hidden rounded-lg bg-canvas ring-1 ring-line" aria-label={`Open ${x.file_name}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`${base}/${x.id}`}
+                alt={x.file_name}
+                loading="lazy"
+                className={cn("block w-full object-cover", images.length === 1 ? "max-h-80" : "h-36")}
+                style={images.length === 1 && x.width && x.height ? { aspectRatio: `${x.width} / ${x.height}` } : undefined}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+      {videos.map((x) => (
+        <div key={x.id} className="overflow-hidden rounded-lg bg-black">
+          <video src={`${base}/${x.id}`} controls preload="metadata" playsInline className="max-h-80 w-full" aria-label={x.file_name} />
+        </div>
+      ))}
+      {others.map((x) => (
+        <button key={x.id} type="button" onClick={() => onOpen(m, x)} className={cn("flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ring-1", mine ? "bg-surface/70 ring-chat-mine-line" : "bg-canvas ring-line")}>
+          <span className={cn("grid h-9 w-8 shrink-0 place-items-center rounded-md", mine ? "bg-chat-mine" : "bg-surface")}>{x.mime.startsWith("video/") ? <IconPlay size={15} /> : <IconFile size={15} />}</span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13px] font-semibold">{x.file_name}</span>
+            <span className={cn("block text-[11.5px]", "text-ink-subtle")}>{fmtBytes(x.size_bytes)}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---------------- my message on its way ---------------- */
+
+export function PendingRow({ p, chatId }: { p: PendingMessage; chatId: string }) {
+  const failed = p.status === "failed";
+  return (
+    <div className="mt-3 flex justify-end">
+      <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
+        <div className={cn("rounded-[18px_18px_6px_18px] px-3.5 py-2", MINE_BUBBLE, !failed && "opacity-70", failed && "ring-2 ring-red-400")}>
+          {p.body && <RichText text={p.body} className="text-[14.5px] leading-[1.5]" />}
+          {p.files.length > 0 && <p className={cn("text-[12.5px] text-ink-muted", p.body && "mt-1")}>{p.files.length === 1 ? p.files[0].file_name : `${p.files.length} files`}</p>}
+        </div>
+        {failed ? (
+          <span className="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-[11.5px] text-red-600">
+            <IconAlert size={12} /> {p.error || "Not sent"}
+            <button type="button" onClick={() => retryMessage(chatId, p.client_id)} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
+              <IconRefresh size={11} /> Retry
+            </button>
+            <button type="button" onClick={() => discardMessage(chatId, p.client_id)} className="inline-flex items-center gap-1 font-semibold text-ink-muted underline underline-offset-2">
+              <IconX size={11} /> Delete
+            </button>
+          </span>
+        ) : (
+          <span className="mt-0.5 text-[11px] text-ink-subtle">Sending…</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** "Riya is typing…", "Riya and Yash are typing…", "4 people are typing…". */
+export function typingText(ids: string[], members: Map<string, ChatMember>): string {
+  const names = ids.map((id) => members.get(id)?.first_name || "Someone");
+  if (!names.length) return "";
+  if (names.length === 1) return `${names[0]} is typing…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+  return `${names.length} people are typing…`;
+}

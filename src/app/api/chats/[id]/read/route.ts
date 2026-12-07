@@ -1,13 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
-import { broadcast } from "@/lib/chat/server";
+import { broadcast, cachedMemberIds } from "@/lib/chat/server";
 
 export const dynamic = "force-dynamic";
 
-/** Read up to {seq} (only ever forward). The person's other tabs and devices clear their badge at once. */
+/**
+ * Read up to {seq} (only ever forward). The person's other tabs and devices clear their badge at once, and
+ * the others in the chat see "Seen".
+ */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
@@ -19,7 +22,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const { data, error } = await getSupabase().rpc("chat_mark_read", { p_chat: id, p_user: u.uid, p_seq: seq });
   if (error) return serverError(error);
   if (data == null) return fail("Chat not found", 404);
-  await broadcast([u.uid], { type: "read", chat_id: id, seq: Number(data) });
+  after(async () => broadcast(await cachedMemberIds(id), { type: "read", chat_id: id, seq: Number(data), user_id: u.uid }));
   return NextResponse.json({ seq: Number(data) });
 }
 

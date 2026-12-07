@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-049
+supabase/migrations/     numbered incremental migrations 001-051
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -109,6 +109,17 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   (`/api/chat/realtime-token`), the server broadcasts over REST after each write; a 20 s poll covers a dropped socket.
   Push per message (120-char preview) except to people viewing that chat (`chat_viewing`, 45 s heartbeat), muted or mentions-only.
   Phones get a bottom bar (`--bottom-bar-h` on `<html>`, class `has-bottom-bar`); an open conversation hides it and the top bar.
+- Chat phase 2 (050): threads (`parent_id`; thread-only replies don't move the chat's read mark, "Also send to the chat" =
+  `also_in_chat`; replies notify the root's author + repliers, push opens `/chat/<id>?thread=<root>`), reactions (toggle, 20 max),
+  edit (own, 24 h) / delete (files removed), pinned messages (50), Seen / Seen by N from members' `last_read_seq` (`read` event
+  goes to everyone), typing (`typing` broadcast, 3 s throttle), online/away via Realtime presence channel `presence:team` +
+  `users.last_seen_at` heartbeat, search (`chat_search`, ILIKE per word; `?m=<seq>` jumps via `chat_messages_around`),
+  details tabs Pinned / Files / Links, Ctrl+K switcher, Alt+Up/Down next unread, Esc closes the thread.
+- Chat speed: a send is ONE database trip when warm — `chatContext()` (lib/chat/server.ts) caches a chat's settings + members
+  15 s per instance (`forgetChat` on member/title changes; writes only — RPCs re-check membership, reads stay uncached) and the
+  send/typing/reaction limits are in memory (`rateLimitedLocal`). 051 `chat_send_live` broadcasts from inside the database
+  (`realtime.send`, returns `live`); the route falls back to chat_send + REST broadcast if 051 is missing (rechecked every 60 s).
+  After the live channel was down, the open chat's newest 50 messages are fetched again (missed edits/reactions).
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
 import { useSession } from "@/components/providers/session-provider";
-import { chatIsMuted, refreshList, useChatStore } from "@/lib/chat/client";
-import { chatTitle, type ChatSummary } from "@/lib/chat/types";
+import { chatIsMuted, refreshList, searchMessages, useChatStore } from "@/lib/chat/client";
+import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
+import { Snippet } from "@/components/chat/conversation";
 import type { UserBrief } from "@/lib/types";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
 import { IconBellOff, IconPin, IconPlus, IconSearch, IconX } from "@/components/ui/icons";
@@ -32,6 +33,16 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
 
   const names = useMemo(() => new Map((usersData?.users ?? []).map((u) => [u.id, u.first_name || u.name?.split(" ")[0] || "Someone"])), [usersData]);
   const nameOf = (id: string | null) => (id ? names.get(id) ?? "Someone" : "");
+  // Messages matching the search, across every chat (2+ letters, after a short pause).
+  const [found, setFound] = useState<{ q: string; items: ChatMessage[] | null } | null>(null);
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) return;
+    const t = window.setTimeout(async () => setFound({ q: term, items: await searchMessages(term) }), 320);
+    return () => window.clearTimeout(t);
+  }, [q]);
+  const term = q.trim();
+  const msgHits = term.length >= 2 && found?.q === term ? found.items : undefined;
   const unreadCount = useMemo(() => (list ?? []).filter((c) => c.unread > 0 && (!chatIsMuted(c) || c.mentioned)).length, [list]);
 
   const shown = useMemo(() => {
@@ -64,7 +75,7 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
             <IconPlus size={15} /> New chat
           </button>
         </div>
-        <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-ink-subtle focus-within:border-ink">
+        <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-ink-subtle transition-[border-color,box-shadow] duration-150 focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10">
           <IconSearch size={15} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-subtle" />
           {q && (
@@ -103,9 +114,9 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
               <Spinner />
             </div>
           )
-        ) : !shown.length ? (
+        ) : !shown.length && !term ? (
           <div className="px-4 py-10 text-center text-[13px] text-ink-muted">
-            {q.trim() ? "No chat by that name." : filter === "unread" ? "You're all caught up." : list.length ? "Nothing here." : "No chats yet — start one with New chat."}
+            { filter === "unread" ? "You're all caught up." : list.length ? "Nothing here." : "No chats yet — start one with New chat."}
           </div>
         ) : (
           sections.map((s) => (
@@ -120,6 +131,40 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
               </ul>
             </div>
           ))
+        )}
+        {list && term && !shown.length && <p className="px-3 pb-1 pt-3 text-[12.5px] text-ink-muted">No chat by that name.</p>}
+        {list && term.length >= 2 && (
+          <div>
+            <div className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">Messages</div>
+            {msgHits === undefined ? (
+              <div className="flex justify-center py-4 text-ink-subtle">
+                <Spinner />
+              </div>
+            ) : msgHits === null ? (
+              <p className="px-3 py-2 text-[12.5px] text-ink-muted">Couldn&apos;t search messages — try again.</p>
+            ) : !msgHits.length ? (
+              <p className="px-3 py-2 text-[12.5px] text-ink-muted">No messages with &ldquo;{term}&rdquo;.</p>
+            ) : (
+              <ul className="flex flex-col gap-px">
+                {msgHits.map((m) => {
+                  const chat = list.find((c) => c.id === m.chat_id);
+                  const href = m.parent_id && !m.also_in_chat ? `/chat/${m.chat_id}?thread=${m.parent_id}` : `/chat/${m.chat_id}?m=${m.seq}`;
+                  return (
+                    <li key={m.id}>
+                      <Link href={href} className="flex flex-col gap-0.5 rounded-lg px-2.5 py-2 hover:bg-surface">
+                        <span className="flex items-baseline gap-2 text-[12px]">
+                          <span className="min-w-0 truncate font-semibold text-ink">{chat ? chatTitle(chat, me?.id) : "Chat"}</span>
+                          <span className="shrink-0 text-ink-subtle">{listTime(m.created_at)}</span>
+                        </span>
+                        <span className="text-[12px] text-ink-subtle">{nameOf(m.sender_id)}{m.parent_id ? " · in a thread" : ""}</span>
+                        <Snippet text={m.body} term={term} />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         )}
       </div>
     </div>

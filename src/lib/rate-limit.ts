@@ -56,3 +56,22 @@ export async function rateLimited(
     return null; // fail-open
   }
 }
+
+const localHits = new Map<string, number>();
+
+/**
+ * The same fixed window kept in this server's memory — no database trip, for the chat's hot paths
+ * (send, typing). Per instance, so with N instances the real ceiling is up to N × max: fine for abuse
+ * mitigation.
+ */
+export function rateLimitedLocal(identity: string, action: string, max: number, windowSec: number): NextResponse | null {
+  const now = Date.now();
+  const bucket = Math.floor(now / (windowSec * 1000));
+  const key = `${action}:${identity}:${bucket}`;
+  const used = (localHits.get(key) ?? 0) + 1;
+  localHits.set(key, used);
+  if (localHits.size > 5000) for (const k of [...localHits.keys()].slice(0, 2500)) localHits.delete(k);
+  if (used <= max) return null;
+  const retryAfterSec = Math.max(1, windowSec - Math.floor((now % (windowSec * 1000)) / 1000));
+  return NextResponse.json({ error: "You're doing that too fast — please wait a moment and try again." }, { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
+}

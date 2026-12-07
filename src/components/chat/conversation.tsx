@@ -3,16 +3,14 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
 import { useSession } from "@/components/providers/session-provider";
-import { RichText } from "@/components/ui/rich-text";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
-import { IconBack, IconAlert, IconChevronDown, IconFile, IconMore, IconRefresh, IconX, IconPlay } from "@/components/ui/icons";
-import { fmtBytes } from "@/lib/format";
-import { istTime } from "@/lib/time";
-import { discardMessage, loadChat, loadDetails, loadOlder, markRead, retryMessage, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
-import { chatTitle, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { IconBack, IconChevronDown, IconMore, IconSearch, IconX } from "@/components/ui/icons";
+import { jumpTo, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
-import { ChatAvatar, clock, dayLabel, firstName, isOnlyEmoji, istDay, personName, sameAuthorRun } from "@/components/chat/chat-ui";
+import { ChatAvatar, dayLabel, istDay, lastSeenText, personName, sameAuthorRun, whenText } from "@/components/chat/chat-ui";
+import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
 import { Composer } from "@/components/chat/composer";
 
 const subscribeVisibility = (cb: () => void) => {
@@ -28,19 +26,38 @@ const subscribeVisibility = (cb: () => void) => {
 const useInFront = () => useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "visible" && document.hasFocus(), () => false);
 
 const EMPTY_PENDING: PendingMessage[] = [];
+const NO_TYPING: Record<string, { until: number; parent: string | null }> = {};
 
 /** One open chat: header, messages, composer. Mounted per chat (key = id), so every chat starts fresh. */
-export function Conversation({ chatId, onBack, onDetails }: { chatId: string; onBack: () => void; onDetails: () => void }) {
-  const { me } = useSession();
+export function Conversation({
+  chatId,
+  jumpSeq,
+  onBack,
+  onDetails,
+  onOpenThread,
+}: {
+  chatId: string;
+  /** Open at this message (search result / pinned message). */
+  jumpSeq: number | null;
+  onBack: () => void;
+  onDetails: () => void;
+  onOpenThread: (rootId: string) => void;
+}) {
+  const { me, isAdmin } = useSession();
   const meId = me?.id ?? null;
   const summary = useChatStore((s) => s.list?.find((c) => c.id === chatId) ?? null);
   const thread = useChatStore((s) => s.threads[chatId]);
   const pending = useChatStore((s) => s.pending[chatId] ?? EMPTY_PENDING);
   const details = useChatStore((s) => s.details[chatId]);
+  const typing = useChatStore((s) => s.typing[chatId] ?? NO_TYPING);
+  const presence = useChatStore((s) => s.presence);
   const inFront = useInFront();
 
   useEffect(() => {
-    void loadChat(chatId);
+    if (jumpSeq) void jumpTo(chatId, jumpSeq);
+    else void loadChat(chatId);
+  }, [chatId, jumpSeq]);
+  useEffect(() => {
     void loadDetails(chatId);
   }, [chatId]);
   // This chat is the one on screen while the tab is in front (read marks, no push for it).
@@ -55,27 +72,33 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
 
   const members = useMemo(() => new Map((details?.members ?? []).map((m) => [m.id, m])), [details]);
   const messages = useMemo(() => thread?.messages ?? [], [thread]);
+  const mainPending = useMemo(() => pending.filter((p) => !p.parent_id || p.also), [pending]);
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
   const firstSeq = messages.length ? messages[0].seq : 0;
+  const hasNewer = !!thread?.hasNewer;
 
   /* ---------- scrolling ---------- */
   const scroller = useRef<HTMLDivElement | null>(null);
   const topSentinel = useRef<HTMLDivElement | null>(null);
+  const bottomSentinel = useRef<HTMLDivElement | null>(null);
   const positioned = useRef(false);
   const stick = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
+  const focusAt = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
   const [leftAt, setLeftAt] = useState(0);
+  const [flashSeq, setFlashSeq] = useState<number | null>(null);
 
   const toBottom = useCallback((smooth = false) => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   }, []);
 
-  // First paint of the messages: at the first unread one, or the bottom.
+  // First paint of the messages: at the first unread one, or the bottom (a jump positions itself below).
   useLayoutEffect(() => {
     if (positioned.current || !thread || thread.loading || !scroller.current) return;
     positioned.current = true;
+    if (thread.focus) return;
     const divider = scroller.current.querySelector<HTMLElement>("[data-unread-divider]");
     if (divider) {
       scroller.current.scrollTop = Math.max(0, divider.offsetTop - 80);
@@ -95,37 +118,62 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
   // New messages (or my own being sent): follow them when already at the bottom.
   const lastMine = messages.length ? messages[messages.length - 1].sender_id === meId : false;
   useLayoutEffect(() => {
-    if (!positioned.current) return;
-    if (stick.current || lastMine || pending.length) toBottom();
-  }, [lastSeq, pending.length, lastMine, toBottom]);
+    if (!positioned.current || hasNewer || Date.now() - focusAt.current < 1500) return;
+    if (stick.current || lastMine || mainPending.length) toBottom();
+  }, [lastSeq, mainPending.length, lastMine, toBottom, hasNewer]);
+
+  // A jump: the message in the middle of the screen, flashed for a moment.
+  const focus = thread?.focus;
+  const focusLoading = !!thread?.loading;
+  useLayoutEffect(() => {
+    if (!focus || !scroller.current || focusLoading) return;
+    const el = scroller.current.querySelector<HTMLElement>(`[data-seq="${focus.seq}"]`);
+    if (!el) return;
+    focusAt.current = Date.now();
+    stick.current = false;
+    el.scrollIntoView({ block: "center" });
+    setFlashSeq(focus.seq);
+    const t = window.setTimeout(() => setFlashSeq(null), 2200);
+    return () => window.clearTimeout(t);
+  }, [focus, focusLoading]);
 
   // Images load after layout: stay at the bottom while they do.
   useEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current && !hasNewer) el.scrollTop = el.scrollHeight;
     });
     const inner = el.firstElementChild;
     if (inner) ro.observe(inner);
+    // The list itself got shorter (keyboard opened, composer grew): stay on the newest message.
+    ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [hasNewer]);
 
-  // The top reached: load older messages.
+  // The top reached: load older messages. The bottom reached after a jump: load newer ones.
+  const hasMore = !!thread?.hasMore;
   useEffect(() => {
-    const el = topSentinel.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
+    const top = topSentinel.current;
+    const bottom = bottomSentinel.current;
+    if (typeof IntersectionObserver === "undefined" || !scroller.current) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((e) => e.isIntersecting) || !positioned.current || !scroller.current) return;
-        prepend.current = { height: scroller.current.scrollHeight, top: scroller.current.scrollTop };
-        void loadOlder(chatId);
+        if (!positioned.current || !scroller.current) return;
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          if (e.target === top) {
+            prepend.current = { height: scroller.current.scrollHeight, top: scroller.current.scrollTop };
+            void loadOlder(chatId);
+          } else if (e.target === bottom) void loadNewer(chatId);
+        }
       },
-      { root: scroller.current, rootMargin: "400px 0px 0px 0px" },
+      { root: scroller.current, rootMargin: "400px 0px 400px 0px" },
     );
-    io.observe(el);
+    if (top) io.observe(top);
+    if (bottom) io.observe(bottom);
     return () => io.disconnect();
-  }, [chatId, thread?.hasMore]);
+  }, [chatId, hasMore, hasNewer, lastSeq]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -140,27 +188,71 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
 
   // Read while the newest message is on screen and the tab is in front.
   useEffect(() => {
-    if (atBottom && inFront && lastSeq && positioned.current) markRead(chatId, lastSeq);
-  }, [atBottom, inFront, lastSeq, chatId]);
+    if (atBottom && inFront && lastSeq && positioned.current && !hasNewer) markRead(chatId, lastSeq);
+  }, [atBottom, inFront, lastSeq, chatId, hasNewer]);
 
   const newBelow = atBottom ? 0 : messages.filter((m) => m.seq > leftAt && m.sender_id !== meId && m.kind === "text").length;
+  const goLatest = async () => {
+    if (hasNewer) {
+      await loadChat(chatId, true);
+      positioned.current = true;
+      stick.current = true;
+      requestAnimationFrame(() => toBottom());
+    } else toBottom(true);
+  };
+
+  /* ---------- seen, typing, editing ---------- */
+  const others = useMemo(() => (details?.members ?? []).filter((m) => m.id !== meId), [details, meId]);
+  const myLast = useMemo(() => [...messages].reverse().find((m) => m.sender_id === meId && m.kind === "text" && !m.deleted_at) ?? null, [messages, meId]);
+  const seen = useMemo(() => {
+    if (!myLast || !others.length || mainPending.length) return null;
+    const readers = others.filter((m) => m.last_read_seq >= myLast.seq);
+    if (!readers.length) return null;
+    if (summary?.kind === "dm") return { label: "Seen", title: `Seen by ${personName(readers[0])}` };
+    const names = readers.map((m) => personName(m)).join(", ");
+    return { label: readers.length === others.length && others.length > 1 ? "Seen by everyone" : `Seen by ${readers.length}`, title: names };
+  }, [myLast, others, summary?.kind, mainPending.length]);
+  const typingIds = Object.entries(typing)
+    .filter(([id, v]) => id !== meId && !v.parent)
+    .map(([id]) => id);
+  const [editRequest, setEditRequest] = useState<{ m: ChatMessage; at: number } | null>(null);
 
   /* ---------- files viewer ---------- */
   const [viewer, setViewer] = useState<{ items: TaskAttachment[]; start: string } | null>(null);
-  const openFile = (m: ChatMessage, a: ChatAttachment) =>
-    setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id });
+  const openFile = (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id });
+
+  const actions: MessageActions = {
+    chatId,
+    meId,
+    members,
+    onReply: (m) => onOpenThread(m.parent_id ?? m.id),
+    onEdit: (m) => setEditRequest({ m, at: Date.now() }),
+    onOpenFile: openFile,
+  };
+
+  const [searching, setSearching] = useState(false);
 
   /* ---------- header ---------- */
   const title = summary ? chatTitle(summary, meId ?? undefined) : details ? chatTitle(details.chat, meId ?? undefined) : "Chat";
   const other = summary?.other ?? details?.chat.other ?? null;
+  const otherIsMe = !!other && other.id === meId;
+  const otherLive = other && !otherIsMe ? presence[other.id] : undefined;
+  const onlineCount = others.filter((m) => presence[m.id] === "online").length;
   const subtitle = !summary
     ? ""
     : summary.kind === "dm"
       ? other?.is_active === false
         ? "Left the team"
-        : other?.title || ""
-      : `${summary.kind === "app" ? "App group · " : ""}${summary.member_count} member${summary.member_count === 1 ? "" : "s"}`;
-  const readOnly = summary?.archived_at ? "This app is archived — its group is read-only." : summary?.kind === "dm" && other?.is_active === false && other.id !== meId ? `${personName(other)} has left the team — this chat is read-only.` : null;
+        : otherIsMe
+          ? "Notes to yourself"
+          : otherLive === "online"
+            ? "Online"
+            : otherLive === "away"
+              ? "Away"
+              : lastSeenText(members.get(other?.id ?? "")?.last_seen_at ?? other?.last_seen_at) || other?.title || ""
+      : `${summary.kind === "app" ? "App group · " : ""}${summary.member_count} member${summary.member_count === 1 ? "" : "s"}${onlineCount ? ` · ${onlineCount} online` : ""}`;
+  const readOnly = summary?.archived_at ? "This app is archived — its group is read-only." : summary?.kind === "dm" && other?.is_active === false && !otherIsMe ? `${personName(other)} has left the team — this chat is read-only.` : null;
+  const canMentionAll = !!summary && summary.kind !== "dm" && (summary.member_count < CHAT_LIMITS.mentionAllOpenTo || summary.role === "owner" || summary.role === "admin" || isAdmin);
 
   if (thread?.removed) {
     return (
@@ -180,19 +272,24 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
         <button type="button" onClick={onBack} className="tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink lg:hidden" aria-label="Back to chats">
           <IconBack size={20} />
         </button>
-        {summary && <ChatAvatar chat={summary} size={36} />}
+        {summary && <ChatAvatar chat={summary} size={36} online={otherLive === "online"} />}
         <button type="button" onClick={onDetails} className="min-w-0 flex-1 text-left" aria-label={`${title} — chat details`}>
           <span className="block truncate text-[15px] font-semibold text-ink">{title}</span>
-          {subtitle && <span className="block truncate text-[12px] text-ink-muted">{subtitle}</span>}
+          {subtitle && <span className={cn("block truncate text-[12px]", otherLive === "online" ? "font-medium text-emerald-700" : "text-ink-muted")}>{subtitle}</span>}
         </button>
-        <button type="button" onClick={onDetails} className="tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Chat details" title="Members and settings">
+        <button type="button" onClick={() => setSearching((v) => !v)} aria-pressed={searching} className={cn("tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink", searching && "bg-canvas text-ink")} aria-label="Search in this chat" title="Search in this chat">
+          <IconSearch size={18} />
+        </button>
+        <button type="button" onClick={onDetails} className="tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Chat details" title="Members, files, links, pinned messages">
           <IconMore size={18} />
         </button>
       </header>
 
+      {searching && <ChatSearch chatId={chatId} members={members} meId={meId} onClose={() => setSearching(false)} onPick={(m) => (m.parent_id && !m.also_in_chat ? onOpenThread(m.parent_id) : void jumpTo(chatId, m.seq))} />}
+
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain" role="log" aria-live="polite" aria-relevant="additions" aria-label={`Messages in ${title}`}>
-          <div className="mx-auto flex max-w-[860px] flex-col px-3 pb-3 pt-2 sm:px-6">
+        <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain bg-chat-bg" role="log" aria-live="polite" aria-relevant="additions" aria-label={`Messages in ${title}`}>
+          <div className="mx-auto flex max-w-[860px] flex-col px-3 pb-6 pt-2 sm:px-6">
             <div ref={topSentinel} aria-hidden className="h-px" />
             {!thread || thread.loading ? (
               <div className="flex justify-center py-16 text-ink-subtle">
@@ -201,7 +298,7 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
             ) : thread.error ? (
               <div className="py-16 text-center text-[13px] text-ink-muted">
                 {thread.error}.{" "}
-                <button type="button" onClick={() => void loadChat(chatId)} className="font-semibold text-ink underline underline-offset-2">
+                <button type="button" onClick={() => void loadChat(chatId, true)} className="font-semibold text-ink underline underline-offset-2">
                   Try again
                 </button>
               </div>
@@ -212,7 +309,7 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
                     <Spinner />
                   </div>
                 )}
-                {!thread.hasMore && <ChatStart title={title} kind={summary?.kind ?? "group"} />}
+                {!thread.hasMore && <ChatStart title={title} kind={summary?.kind ?? "group"} self={otherIsMe} />}
                 {messages.map((m, i) => {
                   const prev = messages[i - 1];
                   const newDay = !prev || istDay(prev.created_at) !== istDay(m.created_at);
@@ -221,28 +318,34 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
                     <Fragment key={m.id}>
                       {newDay && <DayDivider label={dayLabel(m.created_at)} />}
                       {showUnread && (
-                        <div data-unread-divider className="my-2 flex items-center gap-3 text-[11.5px] font-semibold text-red-600">
+                        <div data-unread-divider className="my-3 flex items-center gap-3 text-[11.5px] font-semibold text-red-600">
                           <span className="h-px flex-1 bg-red-200" /> New messages <span className="h-px flex-1 bg-red-200" />
                         </div>
                       )}
-                      <MessageRow m={m} grouped={!newDay && !showUnread && sameAuthorRun(prev, m)} meId={meId} member={m.sender_id ? members.get(m.sender_id) : undefined} chatId={chatId} onOpenFile={openFile} />
+                      <MessageRow
+                        m={m}
+                        grouped={!newDay && !showUnread && sameAuthorRun(prev, m) && !m.pinned_at && !(m.parent_id && m.also_in_chat)}
+                        flash={flashSeq === m.seq}
+                        seen={m.id === myLast?.id && !hasNewer ? seen : null}
+                        a={actions}
+                      />
                     </Fragment>
                   );
                 })}
-                {pending.map((p) => (
-                  <PendingRow key={p.client_id} p={p} chatId={chatId} />
-                ))}
+                {thread.loadingNewer && (
+                  <div className="flex justify-center py-3 text-ink-subtle">
+                    <Spinner />
+                  </div>
+                )}
+                {!hasNewer && mainPending.map((p) => <PendingRow key={p.client_id} p={p} chatId={chatId} />)}
               </>
             )}
+            <div ref={bottomSentinel} aria-hidden className="h-px" />
           </div>
         </div>
-        {!atBottom && (
-          <button
-            type="button"
-            onClick={() => toBottom(true)}
-            className="absolute bottom-3 right-4 inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-semibold text-ink shadow-pop"
-          >
-            <IconChevronDown size={15} /> {newBelow ? `${newBelow} new` : "Latest"}
+        {(!atBottom || hasNewer) && (
+          <button type="button" onClick={() => void goLatest()} className="absolute bottom-3 right-4 inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-semibold text-ink shadow-pop">
+            <IconChevronDown size={15} /> {newBelow && !hasNewer ? `${newBelow} new` : "Latest"}
           </button>
         )}
       </div>
@@ -250,7 +353,7 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
       {readOnly ? (
         <p className="shrink-0 border-t border-line bg-canvas px-4 py-3 text-center text-[13px] text-ink-muted">{readOnly}</p>
       ) : (
-        <Composer chatId={chatId} chatName={title} members={details?.members ?? []} meId={meId} />
+        <Composer chatId={chatId} chatName={title} members={details?.members ?? []} meId={meId} canMentionAll={canMentionAll} editRequest={editRequest} lastOwn={myLast} typingLine={typingText(typingIds, members)} />
       )}
 
       {viewer && <AttachmentViewer items={viewer.items} startId={viewer.start} base={`/api/chats/${chatId}/attachments`} onClose={() => setViewer(null)} />}
@@ -258,10 +361,10 @@ export function Conversation({ chatId, onBack, onDetails }: { chatId: string; on
   );
 }
 
-function ChatStart({ title, kind }: { title: string; kind: "dm" | "group" | "app" }) {
+function ChatStart({ title, kind, self }: { title: string; kind: "dm" | "group" | "app"; self?: boolean }) {
   return (
     <div className="py-8 text-center">
-      <p className="text-[14px] font-semibold text-ink">{kind === "dm" ? `This is the start of your chat with ${title}` : `Welcome to ${title}`}</p>
+      <p className="text-[14px] font-semibold text-ink">{self ? "Your own notes — only you can see them" : kind === "dm" ? `This is the start of your chat with ${title}` : `Welcome to ${title}`}</p>
       <p className="mt-1 text-[12.5px] text-ink-muted">Only the people in this chat can read it. Messages are kept for 3 months.</p>
     </div>
   );
@@ -269,129 +372,86 @@ function ChatStart({ title, kind }: { title: string; kind: "dm" | "group" | "app
 
 function DayDivider({ label }: { label: string }) {
   return (
-    <div className="my-3 flex items-center gap-3 text-[11.5px] font-medium text-ink-muted" role="separator">
-      <span className="h-px flex-1 bg-line" />
-      {label}
-      <span className="h-px flex-1 bg-line" />
+    <div className="my-3 flex justify-center" role="separator" aria-label={label}>
+      <span className="rounded-full border border-line bg-surface/95 px-3 py-0.5 text-[11.5px] font-medium text-ink-muted shadow-[0_1px_2px_rgba(15,23,42,0.06)] backdrop-blur">{label}</span>
     </div>
   );
 }
 
-function MessageRow({ m, grouped, meId, member, chatId, onOpenFile }: { m: ChatMessage; grouped: boolean; meId: string | null; member?: ChatMember; chatId: string; onOpenFile: (m: ChatMessage, a: ChatAttachment) => void }) {
-  if (m.kind === "system") {
-    return <p className="my-2 text-center text-[12px] text-ink-muted">{m.body} · {clock(m.created_at)}</p>;
-  }
-  const mine = m.sender_id === meId;
-  const emoji = isOnlyEmoji(m.body) && !m.attachments.length;
-  const body = m.deleted_at ? (
-    <p className="text-[13.5px] italic text-ink-subtle">Message deleted</p>
-  ) : (
-    <>
-      {m.body && (emoji ? <p className="text-[34px] leading-tight">{m.body}</p> : <RichText text={m.body} className={cn("text-[14.5px] leading-[1.5]", mine && "text-on-ink [&_a]:text-on-ink [&_a]:decoration-white/50")} />)}
-      {m.attachments.length > 0 && <Files chatId={chatId} m={m} onOpen={onOpenFile} mine={mine} />}
-    </>
-  );
-  if (mine) {
-    return (
-      <div className={cn("flex justify-end", grouped ? "mt-0.5" : "mt-3")}>
-        <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
-          {emoji ? body : <div className="rounded-[16px_16px_4px_16px] bg-ink px-3.5 py-2 text-on-ink">{body}</div>}
-          {!grouped && <span className="mt-0.5 text-[11px] text-ink-subtle" title={istTime(m.created_at)}>{clock(m.created_at)}{m.edited_at ? " · edited" : ""}</span>}
-        </div>
-      </div>
-    );
-  }
+/** Search inside one chat: results as you type; a pick jumps to the message (or opens its thread). */
+function ChatSearch({ chatId, members, meId, onClose, onPick }: { chatId: string; members: Map<string, ChatMember>; meId: string | null; onClose: () => void; onPick: (m: ChatMessage) => void }) {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<{ q: string; items: ChatMessage[] | null } | null>(null);
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) return;
+    const t = window.setTimeout(async () => setRes({ q: term, items: await searchMessages(term, chatId) }), 280);
+    return () => window.clearTimeout(t);
+  }, [q, chatId]);
+  const term = q.trim();
+  const items = res && res.q === term ? res.items : undefined;
   return (
-    <div className={cn("flex gap-2.5", grouped ? "mt-0.5" : "mt-3")}>
-      <span className="w-8 shrink-0">
-        {!grouped && (
-          <span className="grid h-8 w-8 place-items-center rounded-full text-[11px] font-semibold uppercase text-white" style={{ backgroundColor: member?.color || "#64748b" }} aria-hidden>
-            {(member?.first_name?.[0] ?? "?") + (member?.last_name?.[0] ?? "")}
-          </span>
-        )}
-      </span>
-      <div className="min-w-0 max-w-[85%] sm:max-w-[75%]">
-        {!grouped && (
-          <p className="mb-0.5 text-[12.5px]">
-            <span className="font-semibold text-ink">{member ? personName(member) : "Former member"}</span>{" "}
-            <span className="text-ink-subtle" title={istTime(m.created_at)}>{clock(m.created_at)}</span>
-            {m.edited_at && <span className="text-ink-subtle"> · edited</span>}
-          </p>
-        )}
-        {emoji ? body : <div className={cn("inline-block max-w-full rounded-[4px_16px_16px_16px] border border-line bg-canvas/60 px-3.5 py-2", grouped && "rounded-[16px]")}>{body}</div>}
-      </div>
-    </div>
-  );
-}
-
-function Files({ chatId, m, onOpen, mine }: { chatId: string; m: ChatMessage; onOpen: (m: ChatMessage, a: ChatAttachment) => void; mine: boolean }) {
-  const base = `/api/chats/${chatId}/attachments`;
-  const images = m.attachments.filter((a) => /^image\/(png|jpeg|webp|gif)$/.test(a.mime));
-  const videos = m.attachments.filter((a) => a.mime.startsWith("video/"));
-  const others = m.attachments.filter((a) => !images.includes(a) && !videos.includes(a));
-  return (
-    <div className={cn("flex flex-col gap-1.5", m.body && "mt-2")}>
-      {images.length > 0 && (
-        <div className={cn("grid gap-1.5", images.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
-          {images.map((a) => (
-            <button key={a.id} type="button" onClick={() => onOpen(m, a)} className="overflow-hidden rounded-lg bg-canvas ring-1 ring-line" aria-label={`Open ${a.file_name}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`${base}/${a.id}`}
-                alt={a.file_name}
-                loading="lazy"
-                className={cn("block w-full object-cover", images.length === 1 ? "max-h-80" : "h-36")}
-                style={images.length === 1 && a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}` } : undefined}
-              />
-            </button>
-          ))}
+    <div className="relative z-10 shrink-0 border-b border-line bg-surface px-3 py-2 sm:px-4">
+      <label className="flex h-9 items-center gap-2 rounded-lg border border-line px-2.5 text-ink-subtle transition-[border-color,box-shadow] duration-150 focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10">
+        <IconSearch size={15} />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            onClose();
+          }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-subtle" />
+        <button type="button" onClick={onClose} aria-label="Close search" className="rounded p-0.5 hover:text-ink">
+          <IconX size={14} />
+        </button>
+      </label>
+      {term.length >= 2 && (
+        <div className="absolute inset-x-3 top-full mt-1 max-h-[50vh] overflow-y-auto rounded-xl border border-line bg-surface py-1 shadow-pop sm:inset-x-4">
+          {items === undefined ? (
+            <div className="flex justify-center py-4 text-ink-subtle">
+              <Spinner />
+            </div>
+          ) : items === null ? (
+            <p className="px-3 py-3 text-[13px] text-ink-muted">Couldn&apos;t search — try again.</p>
+          ) : !items.length ? (
+            <p className="px-3 py-3 text-[13px] text-ink-muted">No messages with &ldquo;{term}&rdquo;.</p>
+          ) : (
+            items.map((m) => (
+              <button key={m.id} type="button" onClick={() => onPick(m)} className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-canvas">
+                <span className="flex items-baseline gap-2 text-[12px]">
+                  <span className="font-semibold text-ink">{m.sender_id === meId ? "You" : m.sender_id && members.get(m.sender_id) ? personName(members.get(m.sender_id)) : "Former member"}</span>
+                  <span className="text-ink-subtle">
+                    {whenText(m.created_at)}
+                  </span>
+                  {m.parent_id && <span className="text-ink-subtle">· in a thread</span>}
+                </span>
+                <Snippet text={m.body} term={term} />
+              </button>
+            ))
+          )}
         </div>
       )}
-      {videos.map((a) => (
-        <div key={a.id} className="overflow-hidden rounded-lg bg-black">
-          <video src={`${base}/${a.id}`} controls preload="metadata" playsInline className="max-h-80 w-full" aria-label={a.file_name} />
-        </div>
-      ))}
-      {others.map((a) => (
-        <button key={a.id} type="button" onClick={() => onOpen(m, a)} className={cn("flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ring-1", mine ? "bg-white/10 ring-white/20" : "bg-surface ring-line")}>
-          <span className={cn("grid h-9 w-8 shrink-0 place-items-center rounded-md", mine ? "bg-white/15" : "bg-canvas")}>
-            {a.mime.startsWith("video/") ? <IconPlay size={15} /> : <IconFile size={15} />}
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-[13px] font-semibold">{a.file_name}</span>
-            <span className={cn("block text-[11.5px]", mine ? "text-white/70" : "text-ink-subtle")}>{fmtBytes(a.size_bytes)}</span>
-          </span>
-        </button>
-      ))}
     </div>
   );
 }
 
-function PendingRow({ p, chatId }: { p: PendingMessage; chatId: string }) {
-  const failed = p.status === "failed";
+/** A result's text around the first word searched for, the words marked. */
+export function Snippet({ text, term }: { text: string; term: string }) {
+  const words = term.split(/\s+/).filter(Boolean);
+  const flat = text.replace(/\s+/g, " ");
+  const at = Math.max(0, flat.toLowerCase().indexOf(words[0]?.toLowerCase() ?? ""));
+  const start = Math.max(0, at - 40);
+  const piece = (start ? "…" : "") + flat.slice(start, start + 160) + (flat.length > start + 160 ? "…" : "");
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "giu");
   return (
-    <div className="mt-3 flex justify-end">
-      <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
-        <div className={cn("rounded-[16px_16px_4px_16px] bg-ink px-3.5 py-2 text-on-ink", !failed && "opacity-60", failed && "ring-2 ring-red-400")}>
-          {p.body && <RichText text={p.body} className="text-[14.5px] leading-[1.5] text-on-ink [&_a]:text-on-ink" />}
-          {p.files.length > 0 && <p className={cn("text-[12.5px] text-white/80", p.body && "mt-1")}>{p.files.length === 1 ? p.files[0].file_name : `${p.files.length} files`}</p>}
-        </div>
-        {failed ? (
-          <span className="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-[11.5px] text-red-600">
-            <IconAlert size={12} /> {p.error || "Not sent"}
-            <button type="button" onClick={() => retryMessage(chatId, p.client_id)} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
-              <IconRefresh size={11} /> Retry
-            </button>
-            <button type="button" onClick={() => discardMessage(chatId, p.client_id)} className="inline-flex items-center gap-1 font-semibold text-ink-muted underline underline-offset-2">
-              <IconX size={11} /> Delete
-            </button>
-          </span>
+    <span className="line-clamp-2 text-[13px] text-ink-muted">
+      {piece.split(re).map((part, i) =>
+        i % 2 ? (
+          <mark key={i} className="rounded bg-amber-200/70 px-0.5 text-ink">
+            {part}
+          </mark>
         ) : (
-          <span className="mt-0.5 text-[11px] text-ink-subtle">Sending…</span>
-        )}
-      </div>
-    </div>
+          <Fragment key={i}>{part}</Fragment>
+        ),
+      )}
+    </span>
   );
 }
-
-export { firstName };

@@ -43,6 +43,11 @@
   --color-select: rgba(28, 28, 26, 0.12);
   --color-scroll: #cbd5e1;
   --color-scroll-hover: #94a3b8;
+  /* Chat: the conversation's backdrop, their bubbles, mine (a calm blue-grey, dark text) and its edge. */
+  --color-chat-bg: #f3f3f0;
+  --color-chat-in: #ffffff;
+  --color-chat-mine: #dde6f6;
+  --color-chat-mine-line: #c6d4ee;
 
   /* Brand = ink. Primary actions are near-black, selection is a soft warm
      grey, links are ink underlined — the calm, professional register of a
@@ -285,6 +290,20 @@ body {
 [data-nested-input]:focus-visible {
   outline: none;
   box-shadow: none;
+}
+/* Text fields count as :focus-visible even on a mouse click or a tap, so the ring above drew a hard black
+   box (2px, offset 2px) around EVERY text box in the panel — on top of the field's own focus border.
+   Typing fields show focus their own way (controlClass: border + soft halo; wrappers: :focus-within),
+   so they never get the ring. Buttons, links, checkboxes keep it for keyboard users. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible,
+[contenteditable="true"]:focus,
+[contenteditable="true"]:focus-visible {
+  outline: none;
 }
 
 /* iOS Safari AUTO-ZOOMS the whole page whenever a focused form control's text
@@ -538,5 +557,12 @@ body {
 @media (max-width: 1023.98px) {
   html.has-bottom-bar {
     --bottom-bar-h: calc(3.5rem + env(safe-area-inset-bottom));
+  }
+  /* The on-screen keyboard is open (app-shell): the bottom bar steps aside instead of riding on top of it. */
+  html.kb-open {
+    --bottom-bar-h: 0px;
+  }
+  html.kb-open nav[data-bottom-bar] {
+    display: none;
   }
 }

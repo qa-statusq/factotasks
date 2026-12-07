@@ -5,9 +5,10 @@ import { cn } from "@/lib/cn";
 import { LIMITS } from "@/lib/domain";
 import { fmtBytes } from "@/lib/format";
 import { postWithProgress, uploadLarge, UploadCancelled } from "@/components/task-attachments";
-import { sendMessage } from "@/lib/chat/client";
-import { CHAT_LIMITS, type ChatAttachment, type ChatMember } from "@/lib/chat/types";
-import { IconFile, IconImage, IconPaperclip, IconSend, IconX } from "@/components/ui/icons";
+import { editMessage, sendMessage, sendTyping } from "@/lib/chat/client";
+import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { IconEdit, IconFile, IconImage, IconPaperclip, IconSend, IconX } from "@/components/ui/icons";
+import { useToast } from "@/components/ui/toast";
 import { personName } from "@/components/chat/chat-ui";
 
 interface Upload {
@@ -23,6 +24,8 @@ let uploadSeq = 0;
 const nextUploadKey = () => `up-${++uploadSeq}`;
 
 const draftKey = (chatId: string) => `ft-chat-draft:${chatId}`;
+/** "@all" in the mention list. */
+const ALL: ChatMember = { id: "__all__", first_name: "all", last_name: null, color: "#0f172a", is_active: true, role: "member", last_read_seq: 0 };
 const readDraft = (chatId: string) => {
   try {
     return localStorage.getItem(draftKey(chatId)) ?? "";
@@ -32,8 +35,42 @@ const readDraft = (chatId: string) => {
 };
 
 /** Write a message: Enter sends, Shift+Enter a new line; @ mentions people in the chat; files by button, paste or drop. */
-export function Composer({ chatId, chatName, members, meId }: { chatId: string; chatName: string; members: ChatMember[]; meId: string | null }) {
-  const [text, setText] = useState(() => readDraft(chatId));
+export function Composer({
+  chatId,
+  chatName,
+  members,
+  meId,
+  parentId = null,
+  allowAlso = false,
+  canMentionAll = false,
+  editRequest = null,
+  lastOwn = null,
+  typingLine = "",
+  autoFocus = true,
+}: {
+  chatId: string;
+  chatName: string;
+  members: ChatMember[];
+  meId: string | null;
+  /** Replying in this thread. */
+  parentId?: string | null;
+  /** Offer "Also send to the chat" (thread replies). */
+  allowAlso?: boolean;
+  canMentionAll?: boolean;
+  /** Edit this message (from its menu); `at` makes a repeat request count. */
+  editRequest?: { m: ChatMessage; at: number } | null;
+  /** My newest message here: the Up arrow in an empty box edits it. */
+  lastOwn?: ChatMessage | null;
+  typingLine?: string;
+  autoFocus?: boolean;
+}) {
+  const draftId = parentId ? `${chatId}:${parentId}` : chatId;
+  const { toast } = useToast();
+  const [text, setText] = useState(() => readDraft(draftId));
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [also, setAlso] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [mentionAll, setMentionAll] = useState(false);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [mentionIds, setMentionIds] = useState<string[]>([]);
   const [picker, setPicker] = useState<{ q: string; start: number; index: number } | null>(null);
@@ -46,14 +83,15 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
-        if (text.trim()) localStorage.setItem(draftKey(chatId), text);
-        else localStorage.removeItem(draftKey(chatId));
+        if (editing) return;
+        if (text.trim()) localStorage.setItem(draftKey(draftId), text);
+        else localStorage.removeItem(draftKey(draftId));
       } catch {
         /* private mode */
       }
     }, 300);
     return () => window.clearTimeout(t);
-  }, [text, chatId]);
+  }, [text, draftId, editing]);
 
   // Grow with the text, up to about 8 lines.
   useEffect(() => {
@@ -64,8 +102,34 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
   }, [text]);
 
   useEffect(() => {
-    if (window.matchMedia("(pointer: fine)").matches) area.current?.focus();
-  }, [chatId]);
+    if (autoFocus && window.matchMedia("(pointer: fine)").matches) area.current?.focus();
+  }, [chatId, parentId, autoFocus]);
+
+  /* ---------- editing ---------- */
+  const startEdit = (m: ChatMessage) => {
+    setEditing(m);
+    setText(m.body);
+    setMentionIds(m.mentions);
+    setMentionAll(/(^|\s)@all\b/i.test(m.body));
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setText(readDraft(draftId));
+    setMentionIds([]);
+    setMentionAll(false);
+  };
+  const lastEditAt = useRef(0);
+  useEffect(() => {
+    if (!editRequest || editRequest.at === lastEditAt.current) return;
+    lastEditAt.current = editRequest.at;
+    startEdit(editRequest.m);
+  }, [editRequest]);
 
   // Cancel uploads still running when the chat closes.
   const uploadsRef = useRef(uploads);
@@ -78,8 +142,9 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
   const candidates = useMemo(() => {
     if (!picker) return [];
     const q = picker.q.toLowerCase();
-    return members.filter((m) => m.id !== meId && m.is_active && personName(m).toLowerCase().split(" ").some((w) => w.startsWith(q))).slice(0, 6);
-  }, [picker, members, meId]);
+    const people = members.filter((m) => m.id !== meId && m.is_active && personName(m).toLowerCase().split(" ").some((w) => w.startsWith(q))).slice(0, 6);
+    return canMentionAll && "all".startsWith(q) ? [ALL, ...people] : people;
+  }, [picker, members, meId, canMentionAll]);
 
   const syncPicker = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -93,7 +158,8 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
     const caret = area.current.selectionStart;
     const next = `${text.slice(0, picker.start)}@${name} ${text.slice(caret)}`;
     setText(next);
-    setMentionIds((ids) => (ids.includes(m.id) ? ids : [...ids, m.id]));
+    if (m.id === ALL.id) setMentionAll(true);
+    else setMentionIds((ids) => (ids.includes(m.id) ? ids : [...ids, m.id]));
     setPicker(null);
     const pos = picker.start + name.length + 2;
     requestAnimationFrame(() => {
@@ -153,22 +219,34 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
   const uploading = uploads.some((u) => !u.done && !u.error);
   const ready = uploads.filter((u) => u.done).map((u) => u.done as ChatAttachment);
   const body = text.trim();
-  const canSend = !uploading && (body.length > 0 || ready.length > 0) && body.length <= CHAT_LIMITS.body;
+  const canSend = editing ? !saving && body.length <= CHAT_LIMITS.body && (body.length > 0 || editing.attachments.length > 0) : !uploading && (body.length > 0 || ready.length > 0) && body.length <= CHAT_LIMITS.body;
 
-  const send = () => {
+  const send = async () => {
     if (!canSend) return;
     // Only mentions whose name is still in the text count.
     const mentions = mentionIds.filter((id) => {
       const m = members.find((x) => x.id === id);
       return m && body.includes(`@${m.first_name || personName(m)}`);
     });
-    sendMessage(chatId, { body, files: ready, mentions });
+    if (editing) {
+      if (body === editing.body) return cancelEdit();
+      setSaving(true);
+      const done = await editMessage(chatId, editing.id, body, mentions);
+      setSaving(false);
+      if (!done.ok) return toast(done.error, "error");
+      cancelEdit();
+      area.current?.focus();
+      return;
+    }
+    sendMessage(chatId, { body, files: ready, mentions, mentionAll: mentionAll && /(^|\s)@all\b/i.test(body), parentId, also: allowAlso && also });
     setText("");
     setUploads((l) => l.filter((u) => !u.done));
     setMentionIds([]);
+    setMentionAll(false);
+    setAlso(false);
     setNote(null);
     try {
-      localStorage.removeItem(draftKey(chatId));
+      localStorage.removeItem(draftKey(draftId));
     } catch {
       /* private mode */
     }
@@ -194,16 +272,28 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
         return;
       }
     }
+    if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEdit();
+      return;
+    }
+    // The Up arrow in an empty box edits my last message (while it still can be).
+    if (e.key === "ArrowUp" && !text && !editing && lastOwn && canEdit(lastOwn, meId)) {
+      e.preventDefault();
+      startEdit(lastOwn);
+      return;
+    }
     // Phones: Enter is a new line (the send button sends); keyboards: Enter sends.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia("(pointer: fine)").matches) {
       e.preventDefault();
-      send();
+      void send();
     }
   };
 
   return (
     <div
-      className={cn("relative shrink-0 border-t border-line bg-surface px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-5", dragging && "bg-brand-50")}
+      className={cn("relative shrink-0 border-t border-line bg-surface px-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-3", dragging && "bg-brand-50")}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -215,9 +305,10 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
-        addFiles([...e.dataTransfer.files]);
+        if (!editing) addFiles([...e.dataTransfer.files]);
       }}
     >
+      {typingLine && <p className="pointer-events-none absolute -top-6 left-4 right-4 truncate text-[12px] italic text-ink-muted sm:left-6" aria-live="polite">{typingLine}</p>}
       {picker && candidates.length > 0 && (
         <ul role="listbox" aria-label="Mention someone" className="absolute bottom-full left-3 z-10 mb-1 w-64 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop sm:left-5">
           {candidates.map((m, i) => (
@@ -231,9 +322,15 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
                 className={cn("flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13.5px]", i === picker.index ? "bg-canvas" : "hover:bg-canvas")}
               >
                 <span className="grid h-6 w-6 place-items-center rounded-full text-[10px] font-semibold uppercase text-white" style={{ backgroundColor: m.color }}>
-                  {(m.first_name?.[0] ?? "") + (m.last_name?.[0] ?? "")}
+                  {m.id === ALL.id ? "@" : (m.first_name?.[0] ?? "") + (m.last_name?.[0] ?? "")}
                 </span>
-                <span className="truncate font-medium text-ink">{personName(m)}</span>
+                {m.id === ALL.id ? (
+                  <span className="truncate text-ink">
+                    <span className="font-semibold">@all</span> <span className="text-ink-muted">— everyone in this chat</span>
+                  </span>
+                ) : (
+                  <span className="truncate font-medium text-ink">{personName(m)}</span>
+                )}
               </button>
             </li>
           ))}
@@ -267,8 +364,17 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
         </p>
       )}
 
-      <div className="flex items-end gap-2 rounded-2xl border border-line bg-surface px-2 py-1.5 focus-within:border-ink">
-        <button type="button" onClick={() => fileInput.current?.click()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Attach files" title="Attach files">
+      {editing && (
+        <p className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink-muted">
+          <IconEdit size={13} /> Editing your message
+          <span className="hidden text-ink-subtle sm:inline">· Esc to cancel</span>
+          <button type="button" onClick={cancelEdit} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-semibold text-ink hover:bg-canvas">
+            <IconX size={12} /> Cancel
+          </button>
+        </p>
+      )}
+      <div className={cn("flex items-end gap-1 rounded-[22px] border px-1.5 py-1 transition-[border-color,box-shadow,background-color] duration-150 focus-within:bg-surface", editing ? "border-amber-400 bg-surface ring-[3px] ring-amber-400/20" : "border-line bg-canvas focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10")}>
+        <button type="button" disabled={!!editing} onClick={() => fileInput.current?.click()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30" aria-label="Attach files" title="Attach files">
           <IconPaperclip size={18} />
         </button>
         <input
@@ -289,6 +395,7 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
           onChange={(e) => {
             setText(e.target.value);
             syncPicker(e.target.value, e.target.selectionStart);
+            if (!editing && e.target.value.trim()) sendTyping(chatId, parentId);
           }}
           onKeyDown={onKeyDown}
           onClick={(e) => syncPicker(text, e.currentTarget.selectionStart)}
@@ -300,21 +407,27 @@ export function Composer({ chatId, chatName, members, meId }: { chatId: string; 
               addFiles(files);
             }
           }}
-          placeholder={`Message ${chatName}`}
-          aria-label={`Message ${chatName}`}
-          className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:text-ink-subtle"
+          placeholder={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
+          aria-label={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
+          className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:text-ink-subtle"
         />
         <button
           type="button"
-          onClick={send}
+          onClick={() => void send()}
           disabled={!canSend}
-          className="tap grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-ink text-on-ink transition-opacity hover:bg-ink-hover disabled:opacity-35"
-          aria-label={uploading ? "Waiting for files to finish uploading" : "Send"}
-          title={uploading ? "Files still uploading" : "Send (Enter)"}
+          className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-on-ink transition-[opacity,transform] hover:bg-ink-hover active:scale-95 disabled:opacity-30 disabled:active:scale-100"
+          aria-label={editing ? "Save the edit" : uploading ? "Waiting for files to finish uploading" : "Send"}
+          title={editing ? "Save (Enter)" : uploading ? "Files still uploading" : "Send (Enter)"}
         >
           <IconSend size={16} />
         </button>
       </div>
+      {allowAlso && !editing && (
+        <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink-muted">
+          <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--color-ink)]" />
+          Also send to {chatName}
+        </label>
+      )}
       {body.length > CHAT_LIMITS.body - 200 && (
         <p className={cn("mt-1 text-right text-[11px] tabular-nums", body.length > CHAT_LIMITS.body ? "text-red-600" : "text-ink-subtle")}>
           {body.length} / {CHAT_LIMITS.body}

@@ -58,6 +58,9 @@ export async function generateViewport(): Promise<Viewport> {
     width: "device-width",
     initialScale: 1,
     viewportFit: "cover",
+    // Android: the keyboard shrinks the page (chat composer stays right above it). iOS ignores this —
+    // app-shell measures the keyboard there (--kb-h).
+    interactiveWidget: "resizes-content",
   };
 }
 

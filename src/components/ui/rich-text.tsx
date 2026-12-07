@@ -10,12 +10,29 @@ const URL_RE = /(https?:\/\/[^\s<>"')\]]+)|(\bT-\d+\b)/g;
  * to their task. No markdown engine — nothing to sanitise, nothing to ship.
  * Text is React-escaped; the only elements created are our own <a>/<Link>.
  */
-export function RichText({ text, className, taskLinks = true }: { text: string | null | undefined; className?: string; taskLinks?: boolean }) {
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function RichText({
+  text,
+  className,
+  taskLinks = true,
+  highlight,
+}: {
+  text: string | null | undefined;
+  className?: string;
+  taskLinks?: boolean;
+  /** Words to mark (chat @mentions): "me" ones stand out more. */
+  highlight?: { token: string; me?: boolean }[];
+}) {
   if (!text) return null;
   const parts: React.ReactNode[] = [];
   let last = 0;
   let key = 0;
-  for (const m of text.matchAll(URL_RE)) {
+  const marks = (highlight ?? []).filter((h) => h.token);
+  const re = marks.length
+    ? new RegExp(String.raw`(https?:\/\/[^\s<>"')\]]+)|(\bT-\d+\b)|((?:` + marks.map((h) => escapeRe(h.token)).sort((a, b) => b.length - a.length).join("|") + String.raw`)(?![\p{L}\p{N}]))`, "gu")
+    : URL_RE;
+  for (const m of text.matchAll(re)) {
     const idx = m.index ?? 0;
     if (idx > last) parts.push(<Fragment key={key++}>{text.slice(last, idx)}</Fragment>);
     const tok = m[0];
@@ -29,6 +46,13 @@ export function RichText({ text, className, taskLinks = true }: { text: string |
         </a>
       );
       if (tail) parts.push(<Fragment key={key++}>{tail}</Fragment>);
+    } else if (m[3]) {
+      const me = marks.find((h) => h.token === tok)?.me;
+      parts.push(
+        <span key={key++} className={cn("rounded px-0.5 font-semibold", me ? "bg-amber-200/70 text-ink" : "bg-brand-100/80 text-ink")}>
+          {tok}
+        </span>
+      );
     } else if (taskLinks) {
       parts.push(
         <Link key={key++} href={`/tasks/${tok.slice(2)}`} className="font-medium text-brand-700 hover:underline">
