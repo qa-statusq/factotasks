@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { RichText } from "@/components/ui/rich-text";
 import { useDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
-import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconPin, IconPlay, IconRefresh, IconTasks, IconTrash, IconX, IconMore } from "@/components/ui/icons";
+import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconInfo, IconPin, IconPlay, IconRefresh, IconReply, IconTasks, IconTrash, IconX, IconMore } from "@/components/ui/icons";
 import { fmtBytes } from "@/lib/format";
 import { istTime } from "@/lib/time";
 import { deleteMessage, discardMessage, pinMessage, retryMessage, toggleReaction, type PendingMessage } from "@/lib/chat/client";
@@ -35,6 +35,45 @@ export interface MessageActions {
   onOpenFile: (m: ChatMessage, a: ChatAttachment) => void;
   /** "Make a task" from this message (task form filled from it). */
   onMakeTask?: (m: ChatMessage) => void;
+  /** Reply quoting this message (the chat, not a thread). */
+  onQuote?: (m: ChatMessage) => void;
+  /** "Message info" for my message: sent / delivered / read times. */
+  onInfo?: (m: ChatMessage) => void;
+  /** Go to a message of this chat (tapping a quote). */
+  onJumpTo?: (seq: number) => void;
+}
+
+/** The short line for a quoted message: its text, or what it carried. */
+export function quoteText(q: { body: string; deleted: boolean; files: number; mime: string | null }): string {
+  if (q.deleted) return "Message deleted";
+  if (q.body.trim()) return q.body.replace(/s+/g, " ").trim();
+  if (!q.files) return "Message";
+  if (q.mime?.startsWith("audio/")) return "🎤 Voice note";
+  if (q.mime?.startsWith("image/")) return q.files > 1 ? `📷 ${q.files} photos` : "📷 Photo";
+  if (q.mime?.startsWith("video/")) return "🎬 Video";
+  return q.files > 1 ? `📎 ${q.files} files` : "📎 File";
+}
+
+/** A quote inside a bubble (or above the composer): who wrote it and the start of it; tap to go there. */
+export function QuoteBlock({ q, a, mine, onClick }: { q: NonNullable<ChatMessage["reply_to"]>; a: Pick<MessageActions, "members" | "meId">; mine: boolean; onClick?: () => void }) {
+  const who = q.sender_id === a.meId ? "You" : q.sender_id && a.members.get(q.sender_id) ? personName(a.members.get(q.sender_id)) : "Former member";
+  const color = q.sender_id && a.members.get(q.sender_id)?.color;
+  const inner = (
+    <>
+      <span className="block truncate text-[12px] font-semibold" style={{ color: q.sender_id === a.meId ? undefined : color || undefined }}>
+        {who}
+      </span>
+      <span className={cn("line-clamp-2 text-[12.5px] leading-snug text-ink-muted", q.deleted && "italic")}>{quoteText(q)}</span>
+    </>
+  );
+  const cls = cn("mb-1.5 block w-full min-w-[8rem] rounded-lg border-l-[3px] px-2.5 py-1.5 text-left", mine ? "border-ink/40 bg-ink/[0.06]" : "border-ink/30 bg-ink/[0.045]");
+  return onClick ? (
+    <button type="button" onClick={onClick} className={cn(cls, "hover:bg-ink/[0.09]")} aria-label={`Go to the message from ${who}`}>
+      {inner}
+    </button>
+  ) : (
+    <span className={cls}>{inner}</span>
+  );
 }
 
 const nameOf = (members: Map<string, ChatMember>, id: string | null, meId: string | null) => (id === meId ? "You" : id && members.get(id) ? personName(members.get(id)) : "Former member");
@@ -81,6 +120,10 @@ export const MessageRow = memo(
 function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; tail?: boolean; receipt?: Receipt; flash?: boolean; seen?: SeenInfo | null; inThread?: boolean; a: MessageActions }) {
   const [menu, setMenu] = useState<null | "more" | "emoji" | "sheet">(null);
   const press = useRef<number | null>(null);
+  // Swipe right to reply (phones): the message follows the finger; past ~60 px it replies on release.
+  const swipe = useRef<{ x: number; y: number; dx: number; locked: boolean | null } | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const hintRef = useRef<HTMLSpanElement | null>(null);
   if (m.kind === "system") {
     return (
       <p data-seq={m.seq} className="my-2 text-center text-[12px] text-ink-muted">
@@ -98,6 +141,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
     <p className="text-[13.5px] italic text-ink-subtle">Message deleted</p>
   ) : (
     <>
+      {m.reply_to && <QuoteBlock q={m.reply_to} a={a} mine={mine} onClick={a.onJumpTo ? () => a.onJumpTo?.(m.reply_to!.seq) : undefined} />}
       {m.body &&
         (emoji ? (
           <p className="text-[34px] leading-tight">{m.body}</p>
@@ -116,13 +160,48 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   );
 
   // Phones: hold a message for the actions.
+  const SWIPE_AT = 60;
+  const paint = (dx: number, animate: boolean) => {
+    const row = rowRef.current;
+    if (row) {
+      row.style.transition = animate ? "transform 180ms ease-out" : "none";
+      row.style.transform = dx ? `translateX(${dx}px)` : "";
+    }
+    if (hintRef.current) {
+      hintRef.current.style.opacity = String(Math.min(1, dx / SWIPE_AT));
+      hintRef.current.style.transform = `translateY(-50%) scale(${dx >= SWIPE_AT ? 1.15 : 0.8 + (0.2 * dx) / SWIPE_AT})`;
+    }
+  };
   const touch = {
-    onTouchStart: () => {
+    onTouchStart: (e: React.TouchEvent) => {
       if (deleted) return;
       press.current = window.setTimeout(() => setMenu("sheet"), 450);
+      const t = e.touches[0];
+      swipe.current = a.onQuote && t ? { x: t.clientX, y: t.clientY, dx: 0, locked: null } : null;
     },
-    onTouchEnd: () => press.current && window.clearTimeout(press.current),
-    onTouchMove: () => press.current && window.clearTimeout(press.current),
+    onTouchMove: (e: React.TouchEvent) => {
+      if (press.current) window.clearTimeout(press.current);
+      const sw = swipe.current;
+      const t = e.touches[0];
+      if (!sw || !t) return;
+      const dx = t.clientX - sw.x;
+      const dy = t.clientY - sw.y;
+      // Decide once: a sideways pull to the right is a reply; anything else is scrolling.
+      if (sw.locked === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) sw.locked = dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.4;
+      if (!sw.locked) return;
+      const was = sw.dx;
+      sw.dx = Math.max(0, Math.min(90, dx));
+      if (was < SWIPE_AT && sw.dx >= SWIPE_AT) navigator.vibrate?.(8);
+      paint(sw.dx, false);
+    },
+    onTouchEnd: () => {
+      if (press.current) window.clearTimeout(press.current);
+      const sw = swipe.current;
+      swipe.current = null;
+      if (!sw?.locked) return;
+      if (sw.dx >= SWIPE_AT) a.onQuote?.(m);
+      paint(0, true);
+    },
     // Android's long-press menu would open on top of ours.
     onContextMenu: (e: React.MouseEvent) => {
       if (window.matchMedia("(pointer: coarse)").matches) e.preventDefault();
@@ -168,7 +247,12 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const toolbar = !deleted && <Toolbar m={m} a={a} inThread={inThread} menu={menu} setMenu={setMenu} side={mine ? "right" : "left"} />;
 
   return (
-    <div data-seq={m.seq} className={cn("relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
+    <div ref={rowRef} data-seq={m.seq} className={cn("relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
+      {a.onQuote && (
+        <span ref={hintRef} aria-hidden className="pointer-events-none absolute -left-9 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full bg-surface text-ink-muted opacity-0 shadow-sm ring-1 ring-line">
+          <IconReply size={15} />
+        </span>
+      )}
       {mine ? (
         <div className="flex justify-end">
           <div className="group/msg relative flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
@@ -319,6 +403,9 @@ function useActions(m: ChatMessage, a: MessageActions, close: () => void) {
     if (!done.ok) toast(done.error, "error");
   };
   const items: { key: string; label: string; icon: React.ReactNode; danger?: boolean; run: () => void }[] = [];
+  if (a.onQuote) items.push({ key: "quote", label: "Reply", icon: <IconReply size={15} />, run: () => (close(), a.onQuote?.(m)) });
+  if (a.onReply) items.push({ key: "thread", label: "Reply in thread", icon: <IconChat size={15} />, run: () => (close(), a.onReply?.(m)) });
+  if (mine && a.onInfo && m.kind === "text") items.push({ key: "info", label: "Info", icon: <IconInfo size={15} />, run: () => (close(), a.onInfo?.(m)) });
   if (canEdit(m, a.meId)) items.push({ key: "edit", label: "Edit", icon: <IconEdit size={15} />, run: () => (close(), a.onEdit(m)) });
   items.push({
     key: "pin",
@@ -413,10 +500,17 @@ function Toolbar({ m, a, inThread, menu, setMenu, side }: { m: ChatMessage; a: M
         <button type="button" onClick={() => open("emoji")} className="grid h-7 w-7 place-items-center rounded-lg text-[13px] text-ink-muted hover:bg-canvas" aria-label="More reactions" title="More reactions">
           ＋
         </button>
-        {!inThread && a.onReply && (
-          <button type="button" onClick={() => a.onReply?.(m)} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Reply in thread" title="Reply in thread">
-            <IconChat size={15} />
+        {a.onQuote ? (
+          <button type="button" onClick={() => a.onQuote?.(m)} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Reply" title="Reply">
+            <IconReply size={15} />
           </button>
+        ) : (
+          !inThread &&
+          a.onReply && (
+            <button type="button" onClick={() => a.onReply?.(m)} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Reply in thread" title="Reply in thread">
+              <IconChat size={15} />
+            </button>
+          )
         )}
         <button type="button" onClick={() => open("more")} className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="More actions" aria-expanded={menu === "more"}>
           <IconMore size={15} />
@@ -440,13 +534,13 @@ function Toolbar({ m, a, inThread, menu, setMenu, side }: { m: ChatMessage; a: M
           </div>
         )}
       </div>
-      {menu === "sheet" && <ActionSheet m={m} a={a} inThread={inThread} react={react} items={items} onClose={close} />}
+      {menu === "sheet" && <ActionSheet react={react} items={items} onClose={close} />}
     </>
   );
 }
 
 /** Phones: the actions as a sheet from the bottom. */
-function ActionSheet({ m, a, inThread, react, items, onClose }: { m: ChatMessage; a: MessageActions; inThread?: boolean; react: (e: string) => void; items: ReturnType<typeof useActions>["items"]; onClose: () => void }) {
+function ActionSheet({ react, items, onClose }: { react: (e: string) => void; items: ReturnType<typeof useActions>["items"]; onClose: () => void }) {
   const [more, setMore] = useState(false);
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-end bg-ink/40" onClick={onClose} role="dialog" aria-modal="true" aria-label="Message actions">
@@ -472,11 +566,6 @@ function ActionSheet({ m, a, inThread, react, items, onClose }: { m: ChatMessage
           </div>
         )}
         <div className="flex flex-col border-t border-line pt-1">
-          {!inThread && a.onReply && (
-            <button type="button" onClick={() => (onClose(), a.onReply?.(m))} className="flex items-center gap-3 px-2 py-3 text-left text-[15px] text-ink">
-              <IconChat size={18} /> Reply in thread
-            </button>
-          )}
           {items.map((it) => (
             <button key={it.key} type="button" onClick={it.run} className={cn("flex items-center gap-3 px-2 py-3 text-left text-[15px]", it.danger ? "text-red-600" : "text-ink")}>
               {it.icon} {it.label}
@@ -538,12 +627,13 @@ function Files({ chatId, m, onOpen, mine }: { chatId: string; m: ChatMessage; on
 
 /* ---------------- my message on its way ---------------- */
 
-export function PendingRow({ p, chatId }: { p: PendingMessage; chatId: string }) {
+export function PendingRow({ p, chatId, members, meId }: { p: PendingMessage; chatId: string; members?: Map<string, ChatMember>; meId?: string | null }) {
   const failed = p.status === "failed";
   return (
     <div className="mt-3 flex justify-end">
       <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
         <div className={cn("rounded-[18px_18px_6px_18px] px-3.5 py-2", MINE_BUBBLE, !failed && "opacity-70", failed && "ring-2 ring-red-400")}>
+          {p.reply_to && <QuoteBlock q={p.reply_to} a={{ members: members ?? new Map(), meId: meId ?? null }} mine />}
           {p.body && <RichText text={p.body} className="text-[14.5px] leading-[1.5]" />}
           {p.files.length > 0 && <p className={cn("text-[12.5px] text-ink-muted", p.body && "mt-1")}>{p.files.length === 1 ? p.files[0].file_name : `${p.files.length} files`}</p>}
         </div>

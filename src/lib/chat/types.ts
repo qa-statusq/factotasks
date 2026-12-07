@@ -53,6 +53,27 @@ export interface ChatAttachment {
   height: number | null;
 }
 
+/** A quoted message, as a reply shows it. */
+export interface ChatQuote {
+  id: string;
+  seq: number;
+  sender_id: string | null;
+  body: string;
+  deleted: boolean;
+  /** How many files it had, and the first one's type (for "Photo" / "Voice note" / "File"). */
+  files: number;
+  mime: string | null;
+}
+
+/** "Message info": one person's delivered / read state for my message (times from 054 on). */
+export interface ChatReceipt {
+  user_id: string;
+  delivered: boolean;
+  read: boolean;
+  delivered_at: string | null;
+  read_at: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   chat_id: string;
@@ -75,6 +96,8 @@ export interface ChatMessage {
   created_at: string;
   pinned_at: string | null;
   pinned_by: string | null;
+  /** (054) The message this one quotes (a short preview), or null. */
+  reply_to?: ChatQuote | null;
   attachments: ChatAttachment[];
   reactions: { emoji: string; user_ids: string[] }[];
 }
@@ -84,12 +107,16 @@ export interface ChatMember extends ChatPerson {
   last_read_seq: number;
   /** (053) When they last read further in this chat; null before 053 or if never. */
   last_read_at?: string | null;
+  /** (054) How far their devices have received the chat; absent before 054. */
+  last_delivered_seq?: number;
 }
 
 /** Events on a person's live channel `user:<id>`. */
 export type ChatEvent =
   | { type: "message"; chat_id: string; seq: number; message: ChatMessage }
   | { type: "read"; chat_id: string; seq: number; user_id?: string; at?: string }
+  /** (054) Someone's device received the chat up to seq (sent to the people whose messages arrived). */
+  | { type: "delivered"; chat_id: string; seq: number; user_id: string; at: string }
   /** A message changed: edited, deleted, reacted to, pinned, or its thread grew. */
   | { type: "update"; chat_id: string; seq: number; message: ChatMessage }
   | { type: "typing"; chat_id: string; seq: number; user_id: string; parent_id?: string | null }

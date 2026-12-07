@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-053
+supabase/migrations/     numbered incremental migrations 001-054
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -141,6 +141,12 @@ T-n"; app groups show the next
   groups everyone), time + ticks under the LAST message of my run, "Seen 5 min ago" (DM) / "Seen by A, B +2 · when" (groups,
   opens who saw it, when, and who hasn't). Last seen: header + member list ("Away, Last seen …"), set locally when presence drops.
   Edit / delete / pin are optimistic (rolled back on refusal); the hover toolbar sits on the message's own side.
+- Receipts + replies (054): `chat_members.last_delivered_seq` (browser batches POST /api/chat/delivered on arrival / list load ->
+  `chat_mark_delivered`, "delivered" event to the senders), `chat_receipts` (per person delivered/read time, trimmed with chat) ->
+  "Info" on my message (`/api/chats/[id]/messages/[msgId]/info`, WhatsApp-style). Ticks only in DMs (no Seen line); groups keep
+  "Seen by". Quote replies: `chat_messages.reply_to` (Reply in hover toolbar / menu, swipe right on phones; tap a quote to jump).
+  Without 054 everything falls back quietly (presence-guess ticks, quote dropped). A jump (`thread.focus` / `?m=`) is one-shot:
+  `consumeFocus` after the flash and the page drops `?m=`.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

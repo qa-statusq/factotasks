@@ -24,5 +24,7 @@ export async function trimChat(budgetMs = 15_000): Promise<number> {
     }
     if (r.deleted < 500) break;
   }
+  // (054) Delivered / read times go with the messages they describe (a missing table before 054 is fine).
+  await sb.from("chat_receipts").delete().lt("at", new Date(Date.now() - CHAT_LIMITS.retentionDays * 86_400_000).toISOString());
   return total;
 }

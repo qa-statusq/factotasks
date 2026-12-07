@@ -43,7 +43,7 @@ export const personName = (p: { first_name: string | null; last_name: string | n
 export const firstName = (p: { first_name: string | null; last_name: string | null } | null | undefined) => p?.first_name || personName(p).split(" ")[0];
 
 /** A chat's picture: a person's initials (round) or a group's / app's (rounded square), on its colour. */
-export function ChatAvatar({ chat, size = 40, online, className }: { chat: Pick<ChatSummary, "kind" | "title" | "color" | "other" | "icon_url">; size?: number; online?: boolean; className?: string }) {
+export function ChatAvatar({ chat, size = 40, online, className }: { chat: Pick<ChatSummary, "kind" | "title" | "color" | "other" | "icon_url">; size?: number; online?: boolean | "online" | "away"; className?: string }) {
   const isPerson = chat.kind === "dm";
   const inactive = isPerson && chat.other?.is_active === false;
   const label = isPerson ? nameInitials(chat.other?.first_name ?? null, chat.other?.last_name ?? null, "?") : initialsOf(chat.title || "G");
@@ -62,7 +62,12 @@ export function ChatAvatar({ chat, size = 40, online, className }: { chat: Pick<
           {label}
         </span>
       )}
-      {online && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-600 ring-2 ring-surface" />}
+      {online && (
+        <span
+          className={cn("absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-surface", size >= 36 ? "h-3 w-3" : "h-2.5 w-2.5", online === "away" ? "bg-amber-400" : "bg-emerald-500")}
+          title={online === "away" ? "Away" : "Online"}
+        />
+      )}
     </span>
   );
 }

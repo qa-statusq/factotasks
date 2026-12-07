@@ -57,9 +57,16 @@ async function load(params: Promise<{ id: string }>) {
 
 /** Read time (053) is asked for until the database says the column isn't there; then rechecked every 10 min. */
 let readTimeOffUntil = 0;
+/** Delivered marks (054): the same, one step earlier. */
+let receiptsOffUntil = 0;
 const PEOPLE = "role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title, last_seen_at)";
 async function chatMembers(chatId: string) {
   const sb = getSupabase();
+  if (Date.now() >= receiptsOffUntil) {
+    const r = await sb.from("chat_members").select(`${PEOPLE}, last_read_at, last_delivered_seq`).eq("chat_id", chatId).order("joined_at");
+    if (!r.error || r.error.code !== "42703") return r;
+    receiptsOffUntil = Date.now() + 600_000;
+  }
   if (Date.now() >= readTimeOffUntil) {
     const r = await sb.from("chat_members").select(`${PEOPLE}, last_read_at`).eq("chat_id", chatId).order("joined_at");
     if (!r.error || r.error.code !== "42703") return r;
@@ -89,8 +96,9 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   }
   if (!chat) return fail("Chat not found", 404);
   const people: ChatMember[] = (members.data ?? []).map((m) => {
-    const p = (Array.isArray(m.user) ? m.user[0] : m.user) as Omit<ChatMember, "role" | "last_read_seq" | "last_read_at">;
-    return { ...p, role: m.role as ChatMember["role"], last_read_seq: Number(m.last_read_seq), last_read_at: (m as { last_read_at?: string | null }).last_read_at ?? null };
+    const p = (Array.isArray(m.user) ? m.user[0] : m.user) as Omit<ChatMember, "role" | "last_read_seq" | "last_read_at" | "last_delivered_seq">;
+    const extra = m as unknown as { last_read_at?: string | null; last_delivered_seq?: number | string | null };
+    return { ...p, role: m.role as ChatMember["role"], last_read_seq: Number(m.last_read_seq), last_read_at: extra.last_read_at ?? null, ...(extra.last_delivered_seq != null ? { last_delivered_seq: Number(extra.last_delivered_seq) } : {}) };
   });
   return NextResponse.json({ chat, members: people, extras });
 }

@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
 import { postJson, deleteJson } from "@/lib/http";
-import type { ChatAttachment, ChatEvent, ChatExtras, ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
+import type { ChatAttachment, ChatEvent, ChatExtras, ChatMember, ChatMessage, ChatSummary, ChatQuote } from "@/lib/chat/types";
 import { reportClientError } from "@/components/error-reporter";
 
 /**
@@ -26,6 +26,8 @@ export interface PendingMessage {
   /** A thread reply (and whether it is also shown in the chat). */
   parent_id?: string | null;
   also?: boolean;
+  /** The message this one quotes. */
+  reply_to?: ChatQuote | null;
   status: "sending" | "failed";
   error?: string;
   /** A network failure: retried when the connection is back. */
@@ -120,6 +122,8 @@ export function refreshList(): Promise<void> {
       const data = (await res.json()) as { chats: ChatSummary[] };
       // A setting still being saved wins over a list fetched before the save landed (no flicker back).
       set({ list: sortList(data.chats.map((c) => (overrides[c.id] ? { ...c, ...overrides[c.id] } : c))), listError: false });
+      // This device now has every chat up to its newest message: say so (the senders' ticks turn double).
+      for (const c of data.chats) if (c.last_seq > 0) ackDelivered(c.id, c.last_seq);
     } catch {
       set((s) => ({ listError: !s.list }));
     } finally {
@@ -218,6 +222,11 @@ export function trimThread(chatId: string): void {
   patchThread(chatId, (cur) => ({ messages: cur.messages.slice(-CHAT_KEEP), hasMore: true }));
 }
 
+/** A jump is shown once: the conversation clears it after scrolling there, so reopening the chat doesn't flash it again. */
+export function consumeFocus(chatId: string): void {
+  if (state.threads[chatId]?.focus) patchThread(chatId, () => ({ focus: undefined }));
+}
+
 /** After a jump: the next page of newer messages (until the newest is reached). */
 export async function loadNewer(chatId: string): Promise<void> {
   const t = state.threads[chatId];
@@ -284,6 +293,32 @@ export function markRead(chatId: string, seq: number) {
   patchSummary(chatId, (x) => ({ ...x, last_read_seq: Math.max(x.last_read_seq, seq), unread: 0, mentioned: false }));
   window.clearTimeout(readTimers.get(chatId));
   readTimers.set(chatId, window.setTimeout(() => void postJson(`/api/chats/${chatId}/read`, { seq }), 400));
+}
+
+/* ---------------- delivered (054) ---------------- */
+
+/**
+ * "This device received chat X up to seq": batched (one request per ~1.5 s at most), each mark sent once per
+ * tab. The server answers {off: true} before 054 is run: then nothing more is sent this session.
+ */
+const acked = new Map<string, number>();
+const ackQueue = new Map<string, number>();
+let ackTimer = 0;
+let ackOff = false;
+function ackDelivered(chatId: string, seq: number) {
+  if (ackOff || !state.me || seq <= (acked.get(chatId) ?? 0)) return;
+  acked.set(chatId, seq);
+  ackQueue.set(chatId, seq);
+  if (!ackTimer) ackTimer = window.setTimeout(flushAcks, 1500);
+}
+async function flushAcks() {
+  ackTimer = 0;
+  if (!ackQueue.size) return;
+  const marks = [...ackQueue].map(([chat_id, seq]) => ({ chat_id, seq }));
+  ackQueue.clear();
+  const r = await postJson<{ off?: boolean }>("/api/chat/delivered", { marks }, "POST", 10_000);
+  if (r.data?.off) ackOff = true;
+  else if (!r.ok && r.status !== 403) for (const m of marks) if ((acked.get(m.chat_id) ?? 0) === m.seq) acked.delete(m.chat_id); // try again next time
 }
 
 /* ---------------- monitoring ---------------- */
@@ -408,7 +443,7 @@ function setPending(chatId: string, fn: (list: PendingMessage[]) => PendingMessa
 const queues = new Map<string, Promise<void>>();
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16)));
 
-export function sendMessage(chatId: string, input: { body: string; files: ChatAttachment[]; mentions: string[]; mentionAll?: boolean; parentId?: string | null; also?: boolean }) {
+export function sendMessage(chatId: string, input: { body: string; files: ChatAttachment[]; mentions: string[]; mentionAll?: boolean; parentId?: string | null; also?: boolean; replyTo?: ChatQuote | null }) {
   const p: PendingMessage = {
     client_id: uuid(),
     chat_id: chatId,
@@ -418,6 +453,7 @@ export function sendMessage(chatId: string, input: { body: string; files: ChatAt
     mention_all: input.mentionAll,
     parent_id: input.parentId ?? null,
     also: !!input.parentId && !!input.also,
+    reply_to: input.replyTo ?? null,
     status: "sending",
     created_at: new Date().toISOString(),
   };
@@ -447,7 +483,7 @@ function enqueue(p: PendingMessage) {
 async function deliver(p: PendingMessage): Promise<void> {
   const r = await postJson<{ message?: ChatMessage; error?: string }>(
     `/api/chats/${p.chat_id}/messages`,
-    { body: p.body, client_id: p.client_id, files: p.files.map((f) => f.id), mentions: p.mentions, mention_all: !!p.mention_all, parent_id: p.parent_id ?? null, also: !!p.also },
+    { body: p.body, client_id: p.client_id, files: p.files.map((f) => f.id), mentions: p.mentions, mention_all: !!p.mention_all, parent_id: p.parent_id ?? null, also: !!p.also, reply_to: p.reply_to?.id ?? null },
     "POST",
     30_000,
   );
@@ -569,7 +605,14 @@ function applyMessage(m: ChatMessage) {
   set((s) => {
     const patch: Partial<State> = {};
     const t = s.threads[m.chat_id];
-    if (t && t.messages.some((x) => x.id === m.id)) patch.threads = { ...s.threads, [m.chat_id]: { ...t, messages: t.messages.map((x) => (x.id === m.id ? m : x)) } };
+    if (t && t.messages.some((x) => x.id === m.id)) {
+      // Replies quoting this message follow its edit / delete too.
+      const q = { body: m.deleted_at ? "" : m.body.slice(0, 160), deleted: !!m.deleted_at, files: m.deleted_at ? 0 : m.attachments.length, mime: m.deleted_at ? null : (m.attachments[0]?.mime ?? null) };
+      patch.threads = {
+        ...s.threads,
+        [m.chat_id]: { ...t, messages: t.messages.map((x) => (x.id === m.id ? m : x.reply_to?.id === m.id ? { ...x, reply_to: { ...x.reply_to, ...q } } : x)) },
+      };
+    }
     const asRoot = s.replies[m.id];
     const asReply = m.parent_id ? s.replies[m.parent_id] : undefined;
     if (asRoot || asReply) {
@@ -623,7 +666,16 @@ function received(m: ChatMessage) {
 function onEvent(e: ChatEvent) {
   switch (e.type) {
     case "message":
+      if (e.message.sender_id && e.message.sender_id !== state.me) ackDelivered(e.chat_id, e.seq);
       return received(e.message);
+    case "delivered":
+      if (e.user_id !== state.me)
+        set((s) => {
+          const d = s.details[e.chat_id];
+          if (!d) return {};
+          return { details: { ...s.details, [e.chat_id]: { ...d, members: d.members.map((m) => (m.id === e.user_id ? { ...m, last_delivered_seq: Math.max(m.last_delivered_seq ?? 0, e.seq) } : m)) } } };
+        });
+      return;
     case "update":
       return applyMessage(e.message);
     case "read":

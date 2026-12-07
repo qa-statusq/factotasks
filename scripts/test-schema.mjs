@@ -776,7 +776,7 @@ console.log("\n— chat live send (051) —");
   assert(r2.duplicate === true && r2.message.id === r1.message.id, "a retried live send is stored once");
   try { await json("select chat_send_live($1,$2,'x',null,null,'{}','{}','{}') j", [lg, (await one("insert into users (email, password_hash, first_name) values ('live-c@x.com','h','Out') returning id")).id]); fail("an outsider's live send must fail"); }
   catch (e) { assert(/Not in this chat/.test(String(e.message)), "chat_send_live keeps chat_send's checks"); }
-  const lp = await one("select has_function_privilege('anon','chat_send_live(uuid, uuid, text, uuid, uuid, uuid[], int[], uuid[], boolean)','execute') f");
+  const lp = await one("select has_function_privilege('anon','chat_send_live(uuid, uuid, text, uuid, uuid, uuid[], int[], uuid[], boolean, uuid)','execute') f");
   assert(lp.f === false, "chat_send_live is closed to anon");
 }
 
@@ -826,6 +826,45 @@ console.log("\n— chat read time (053) —");
   assert(r2.y === 2020, "reading nothing new keeps the read time");
   const p = await one("select has_function_privilege('anon','chat_mark_read(uuid, uuid, bigint)','execute') f");
   assert(p.f === false, "chat_mark_read is closed to anon");
+}
+
+console.log("\n— chat receipts + replies (054) —");
+{
+  const a = (await one("insert into users (email, password_hash, first_name) values ('rc-a@x.com','h','Ann') returning id")).id;
+  const b = (await one("insert into users (email, password_hash, first_name) values ('rc-b@x.com','h','Ben') returning id")).id;
+  const dm = (await one("select chat_open_dm($1,$2) id", [a, b])).id;
+  const other = (await one("select chat_open_dm($1,(select id from users where email = 'rt-a@x.com')) id", [a])).id;
+  const m1 = (await json("select chat_send($1,$2,'First',null,$3,'{}','{}','{}') j", [dm, a, "00000000-0000-4000-8000-0000000000b1"])).message;
+  const m2 = (await json("select chat_send($1,$2,'Answer',null,$3,'{}','{}','{}',false,$4) j", [dm, b, "00000000-0000-4000-8000-0000000000b2", m1.id])).message;
+  assert(m2.reply_to && m2.reply_to.id === m1.id && m2.reply_to.body === "First" && m2.reply_to.sender_id === a, "a reply carries the quoted message's preview");
+  const elsewhere = (await json("select chat_send($1,$2,'Elsewhere',null,$3,'{}','{}','{}') j", [other, a, "00000000-0000-4000-8000-0000000000b3"])).message;
+  const m3 = (await json("select chat_send($1,$2,'Odd',null,$3,'{}','{}','{}',false,$4) j", [dm, a, "00000000-0000-4000-8000-0000000000b4", elsewhere.id])).message;
+  assert(m3.reply_to === null, "quoting a message of another chat is dropped");
+  const live = await json("select chat_send_live($1,$2,'Live quote',null,$3,'{}','{}','{}',false,$4) j", [dm, a, "00000000-0000-4000-8000-0000000000b5", m2.id]);
+  assert(live.message.reply_to && live.message.reply_to.id === m2.id, "chat_send_live passes the quote on");
+  const nine = await one("select count(*)::int n from pg_proc where proname = 'chat_send' and pronargs <> 10");
+  assert(nine.n === 0, "only the 10-argument chat_send is left (calls by name find one)");
+  // Ben's own message (2) means he has received up to 2; Ann's messages 3 and 4 are new to him.
+  const before = await json("select chat_mark_delivered($1, array[$2]::uuid[], array[4]::bigint[]) j", [b, dm]);
+  assert(before.length === 1 && Number(before[0].seq) === 4 && before[0].senders.includes(a) && !before[0].senders.includes(b), "delivery moves forward and names whose messages arrived");
+  const again = await json("select chat_mark_delivered($1, array[$2]::uuid[], array[4]::bigint[]) j", [b, dm]);
+  assert(again.length === 0, "delivering the same again changes nothing");
+  const outsider = await json("select chat_mark_delivered($1, array[$2]::uuid[], array[9]::bigint[]) j", [b, other]);
+  assert(outsider.length === 0, "a chat you're not in is never marked");
+  let info = await json("select chat_message_receipts($1) j", [m3.id]);
+  assert(info.length === 1 && info[0].user_id === b && info[0].delivered === true && !!info[0].delivered_at && info[0].read === false && info[0].read_at === null, "message info: delivered with a time, not read yet");
+  await one("select chat_mark_read($1,$2,3) s", [dm, b]);
+  info = await json("select chat_message_receipts($1) j", [m3.id]);
+  assert(info[0].read === true && !!info[0].read_at, "message info: read with a time");
+  const info4 = await json("select chat_message_receipts($1) j", [live.message.id]);
+  assert(info4[0].delivered === true && info4[0].read === false, "a later message: delivered, not read yet");
+  const sent = await json("select chat_send($1,$2,'Newest',null,$3,'{}','{}','{}') j", [dm, a, "00000000-0000-4000-8000-0000000000b6"]);
+  const info5 = await json("select chat_message_receipts($1) j", [sent.message.id]);
+  assert(info5[0].delivered === false && info5[0].read === false, "a message just sent is neither delivered nor read");
+  const dmark = await one("select last_delivered_seq d, last_read_seq r from chat_members where chat_id = $1 and user_id = $2", [dm, a]);
+  assert(Number(dmark.d) === Number(dmark.r) && Number(dmark.d) >= 4, "the sender's own messages count as received and read");
+  const p = await one("select has_function_privilege('anon','chat_mark_delivered(uuid, uuid[], bigint[])','execute') f");
+  assert(p.f === false, "chat_mark_delivered is closed to anon");
 }
 
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");

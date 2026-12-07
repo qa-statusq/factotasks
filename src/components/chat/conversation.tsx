@@ -9,11 +9,12 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
 import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconMore, IconSearch, IconX } from "@/components/ui/icons";
-import { CHAT_KEEP, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
-import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { CHAT_KEEP, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
 import { ChatAvatar, agoText, dayLabel, isRunTail, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
 import { MessageRow, PendingRow, typingText, type MessageActions, type Receipt, type SeenInfo } from "@/components/chat/message";
+import { MessageInfo } from "@/components/chat/message-info";
 import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
 
@@ -36,6 +37,7 @@ const NO_TYPING: Record<string, { until: number; parent: string | null }> = {};
 export function Conversation({
   chatId,
   jumpSeq,
+  onJumped,
   onBack,
   onDetails,
   onOpenThread,
@@ -43,6 +45,8 @@ export function Conversation({
   chatId: string;
   /** Open at this message (search result / pinned message). */
   jumpSeq: number | null;
+  /** The jump is done: the page drops ?m= from the address. */
+  onJumped?: () => void;
   onBack: () => void;
   onDetails: () => void;
   onOpenThread: (rootId: string) => void;
@@ -57,9 +61,18 @@ export function Conversation({
   const presence = useChatStore((s) => s.presence);
   const inFront = useInFront();
 
+  // ?m=<seq> opens the chat at that message once; then the address drops it (a reload, Back or coming back
+  // to this chat opens it normally, not at the old message again).
+  const jumped = useRef(false);
+  const onJumpedRef = useRef(onJumped);
   useEffect(() => {
-    if (jumpSeq) void jumpTo(chatId, jumpSeq);
-    else void loadChat(chatId);
+    onJumpedRef.current = onJumped;
+  });
+  useEffect(() => {
+    if (jumpSeq) {
+      jumped.current = true;
+      void jumpTo(chatId, jumpSeq).then(() => onJumpedRef.current?.());
+    } else if (!jumped.current) void loadChat(chatId);
   }, [chatId, jumpSeq]);
   useEffect(() => {
     void loadDetails(chatId);
@@ -129,6 +142,8 @@ export function Conversation({
   // A jump: the message in the middle of the screen, flashed for a moment.
   const focus = thread?.focus;
   const focusLoading = !!thread?.loading;
+  const flashTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   useLayoutEffect(() => {
     if (!focus || !scroller.current || focusLoading) return;
     const el = scroller.current.querySelector<HTMLElement>(`[data-seq="${focus.seq}"]`);
@@ -137,9 +152,11 @@ export function Conversation({
     stick.current = false;
     el.scrollIntoView({ block: "center" });
     setFlashSeq(focus.seq);
-    const t = window.setTimeout(() => setFlashSeq(null), 2200);
-    return () => window.clearTimeout(t);
-  }, [focus, focusLoading]);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashSeq(null), 2200);
+    // Shown once: coming back to this chat later opens it normally.
+    consumeFocus(chatId);
+  }, [focus, focusLoading, chatId]);
 
   // Images load after layout: stay at the bottom while they do.
   useEffect(() => {
@@ -249,10 +266,8 @@ export function Conversation({
     const readers = active.filter((m) => m.last_read_seq >= myLast.seq).sort((x, y) => Date.parse(y.last_read_at ?? "") - Date.parse(x.last_read_at ?? "") || 0);
     if (!readers.length) return null;
     const latest = readers.find((r) => r.last_read_at)?.last_read_at ?? null;
-    if (summary?.kind === "dm") {
-      const at = readers[0].last_read_at;
-      return { label: at ? `Seen ${agoText(at)}` : "Seen", title: `Seen by ${personName(readers[0])}${at ? ` · ${whenText(at)}` : ""}` };
-    }
+    // One-to-one: the blue ticks say it (times are in Message info), no extra line.
+    if (summary?.kind === "dm") return null;
     const firsts = readers.map((m) => m.first_name || personName(m));
     const label =
       readers.length === active.length && active.length > 1
@@ -274,7 +289,9 @@ export function Conversation({
     return (m: ChatMessage): Receipt => {
       if (!active.length) return "sent";
       if (active.every((o) => o.last_read_seq >= m.seq)) return "read";
-      const reached = (o: (typeof active)[number]) => o.last_read_seq >= m.seq || !!presence[o.id] || (!!o.last_seen_at && o.last_seen_at >= m.created_at);
+      // 054: their devices confirm what reached them. Before it: a fair guess (online now, or seen since).
+      const reached = (o: (typeof active)[number]) =>
+        o.last_read_seq >= m.seq || (o.last_delivered_seq !== undefined ? o.last_delivered_seq >= m.seq : !!presence[o.id] || (!!o.last_seen_at && o.last_seen_at >= m.created_at));
       return active.every(reached) ? "delivered" : "sent";
     };
   }, [others, presence]);
@@ -292,6 +309,9 @@ export function Conversation({
     openThreadRef.current = onOpenThread;
   });
   const makeTask = useMakeTask(chatId);
+  // Reply quoting a message (mine or theirs), and "Message info" for one of mine.
+  const [replyTo, setReplyTo] = useState<{ q: ChatQuote; at: number } | null>(null);
+  const [infoFor, setInfoFor] = useState<ChatMessage | null>(null);
   const actions = useMemo<MessageActions>(
     () => ({
       chatId,
@@ -301,8 +321,11 @@ export function Conversation({
       onEdit: (m) => setEditRequest({ m, at: Date.now() }),
       onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
       onMakeTask: makeTask,
+      onQuote: (m) => setReplyTo({ q: { id: m.id, seq: m.seq, sender_id: m.sender_id, body: m.body.slice(0, 160), deleted: !!m.deleted_at, files: m.attachments.length, mime: m.attachments[0]?.mime ?? null }, at: Date.now() }),
+      onInfo: (m) => setInfoFor(m),
+      onJumpTo: (seq) => void jumpTo(chatId, seq),
     }),
-    [chatId, meId, members, makeTask, setViewer, setEditRequest]
+    [chatId, meId, members, makeTask, setViewer, setEditRequest, setReplyTo, setInfoFor]
   );
 
   const [searching, setSearching] = useState(false);
@@ -348,7 +371,7 @@ export function Conversation({
         <button type="button" onClick={onBack} className="tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink lg:hidden" aria-label="Back to chats">
           <IconBack size={20} />
         </button>
-        {summary && <ChatAvatar chat={summary} size={36} online={otherLive === "online"} />}
+        {summary && <ChatAvatar chat={summary} size={36} online={otherLive} />}
         <button type="button" onClick={onDetails} className="min-w-0 flex-1 text-left" aria-label={`${title} — chat details`}>
           <span className="block truncate text-[15px] font-semibold text-ink">{title}</span>
           {subtitle && <span className={cn("block truncate text-[12px]", otherLive === "online" ? "font-medium text-emerald-700" : "text-ink-muted")}>{subtitle}</span>}
@@ -420,7 +443,7 @@ export function Conversation({
                     <Spinner />
                   </div>
                 )}
-                {!hasNewer && mainPending.map((p) => <PendingRow key={p.client_id} p={p} chatId={chatId} />)}
+                {!hasNewer && mainPending.map((p) => <PendingRow key={p.client_id} p={p} chatId={chatId} members={members} meId={meId} />)}
               </>
             )}
             <div ref={bottomSentinel} aria-hidden className="h-px" />
@@ -436,9 +459,10 @@ export function Conversation({
       {readOnly ? (
         <p className="shrink-0 border-t border-line bg-canvas px-4 py-3 text-center text-[13px] text-ink-muted">{readOnly}</p>
       ) : (
-        <Composer chatId={chatId} chatName={title} members={details?.members ?? []} meId={meId} canMentionAll={canMentionAll} editRequest={editRequest} lastOwn={myLast} typingLine={typingText(typingIds, members)} />
+        <Composer chatId={chatId} chatName={title} members={details?.members ?? []} meId={meId} canMentionAll={canMentionAll} editRequest={editRequest} lastOwn={myLast} typingLine={typingText(typingIds, members)} replyTo={replyTo} onClearReply={() => setReplyTo(null)} />
       )}
 
+      {infoFor && summary && <MessageInfo chatId={chatId} m={messages.find((x) => x.id === infoFor.id) ?? infoFor} members={members} kind={summary.kind} onClose={() => setInfoFor(null)} />}
       {viewer && <AttachmentViewer items={viewer.items} startId={viewer.start} base={`/api/chats/${chatId}/attachments`} onClose={() => setViewer(null)} />}
     </div>
   );

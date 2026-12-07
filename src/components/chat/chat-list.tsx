@@ -182,12 +182,15 @@ function ChatRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: bo
   const muted = chatIsMuted(chat);
   const bold = chat.unread > 0 && (!muted || chat.mentioned);
   const title = chatTitle(chat, meId ?? undefined);
+  // One-to-one chats: the person's dot (green online, amber away). Only this row redraws when it changes.
+  const otherId = chat.kind === "dm" && chat.other && chat.other.id !== meId && chat.other.is_active !== false ? chat.other.id : null;
+  const live = useChatStore((s) => (otherId ? s.presence[otherId] : undefined));
   return (
     <Link
       href={`/chat/${chat.id}`}
       scroll={false}
       aria-current={active ? "page" : undefined}
-      aria-label={`${title}${chat.unread ? `, ${chat.unread} unread` : ""}`}
+      aria-label={`${title}${live ? `, ${live}` : ""}${chat.unread ? `, ${chat.unread} unread` : ""}`}
       onMouseEnter={() => {
         hoverTimer = window.setTimeout(() => prefetchChat(chat.id), 120);
       }}
@@ -196,7 +199,7 @@ function ChatRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: bo
       onFocus={() => prefetchChat(chat.id)}
       className={cn("flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors", active ? "bg-surface shadow-[0_0_0_1px_var(--color-line)]" : "hover:bg-ink/[0.04] active:bg-ink/[0.07]")}
     >
-      <ChatAvatar chat={chat} size={40} />
+      <ChatAvatar chat={chat} size={40} online={live} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-[14px]", bold ? "font-semibold text-ink" : "font-medium text-ink")}>{title}</span>

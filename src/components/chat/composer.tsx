@@ -6,8 +6,9 @@ import { LIMITS } from "@/lib/domain";
 import { fmtBytes } from "@/lib/format";
 import { postWithProgress, uploadLarge, UploadCancelled } from "@/components/task-attachments";
 import { editMessage, sendMessage, sendTyping } from "@/lib/chat/client";
-import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
-import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconSend, IconTrash, IconX } from "@/components/ui/icons";
+import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
+import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconReply, IconSend, IconTrash, IconX } from "@/components/ui/icons";
+import { QuoteBlock } from "@/components/chat/message";
 import { canRecordVoice, useVoiceRecorder, VOICE_MAX_SECONDS, voiceTime } from "@/components/chat/voice-note";
 import { useToast } from "@/components/ui/toast";
 import { personName } from "@/components/chat/chat-ui";
@@ -49,6 +50,8 @@ export function Composer({
   lastOwn = null,
   typingLine = "",
   autoFocus = true,
+  replyTo = null,
+  onClearReply,
 }: {
   chatId: string;
   chatName: string;
@@ -65,6 +68,9 @@ export function Composer({
   lastOwn?: ChatMessage | null;
   typingLine?: string;
   autoFocus?: boolean;
+  /** Replying to (quoting) this message; `at` makes picking the same one again refocus. */
+  replyTo?: { q: ChatQuote; at: number } | null;
+  onClearReply?: () => void;
 }) {
   const draftId = parentId ? `${chatId}:${parentId}` : chatId;
   const { toast } = useToast();
@@ -79,6 +85,11 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement | null>(null);
+  // Picking Reply puts the cursor in the box, ready to type.
+  useEffect(() => {
+    if (replyTo) area.current?.focus();
+  }, [replyTo]);
+  const memberMap = useMemo(() => new Map(members.map((x) => [x.id, x])), [members]);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   // The draft stays per chat (until sent).
@@ -241,7 +252,8 @@ export function Composer({
       fd.append("file", file);
       const r = await postWithProgress(`/api/chats/${chatId}/attachments`, fd, () => {});
       if (!r.ok || !r.data?.attachment) throw new Error(r.data?.error || "Couldn't send the voice note");
-      sendMessage(chatId, { body: "", files: [r.data.attachment as ChatAttachment], mentions: [], parentId, also: allowAlso && also });
+      sendMessage(chatId, { body: "", files: [r.data.attachment as ChatAttachment], mentions: [], parentId, also: allowAlso && also, replyTo: replyTo?.q ?? null });
+      onClearReply?.();
       setAlso(false);
     } catch (e) {
       toast(e instanceof Error ? e.message : "Couldn't send the voice note", "error");
@@ -271,7 +283,8 @@ export function Composer({
       area.current?.focus();
       return;
     }
-    sendMessage(chatId, { body, files: ready, mentions, mentionAll: mentionAll && /(^|\s)@all\b/i.test(body), parentId, also: allowAlso && also });
+    sendMessage(chatId, { body, files: ready, mentions, mentionAll: mentionAll && /(^|\s)@all\b/i.test(body), parentId, also: allowAlso && also, replyTo: replyTo?.q ?? null });
+    onClearReply?.();
     setText("");
     setUploads((l) => l.filter((u) => !u.done));
     setMentionIds([]);
@@ -304,6 +317,12 @@ export function Composer({
         setPicker(null);
         return;
       }
+    }
+    if (e.key === "Escape" && replyTo && !editing) {
+      e.preventDefault();
+      e.stopPropagation();
+      onClearReply?.();
+      return;
     }
     if (e.key === "Escape" && editing) {
       e.preventDefault();
@@ -397,6 +416,17 @@ export function Composer({
         </p>
       )}
 
+      {replyTo && !editing && (
+        <div className="mb-1.5 flex items-start gap-2">
+          <IconReply size={15} className="mt-2 text-ink-muted" />
+          <div className="min-w-0 flex-1">
+            <QuoteBlock q={replyTo.q} a={{ members: memberMap, meId }} mine={false} />
+          </div>
+          <button type="button" onClick={onClearReply} className="tap mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Cancel the reply" title="Cancel (Esc)">
+            <IconX size={14} />
+          </button>
+        </div>
+      )}
       {editing && (
         <p className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink-muted">
           <IconEdit size={13} /> Editing your message

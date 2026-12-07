@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 
 /** chat_send_live missing (051 not run yet): use chat_send until this time, then look again. */
 let liveOffUntil = 0;
+/** Quoting needs 054 (p_reply); before it is run a quoted send goes without the quote. Rechecked every 60 s. */
+let replyOffUntil = 0;
 /** The database couldn't deliver a message live (051 present but realtime.send failed): logged at most every 10 min per instance. */
 let liveFailLoggedAt = 0;
 
@@ -109,6 +111,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     mentions = members.filter((m) => m !== u.uid);
   }
   const parentId = isUuid(b.parent_id) ? (b.parent_id as string) : null;
+  const replyTo = isUuid(b.reply_to) && Date.now() >= replyOffUntil ? (b.reply_to as string) : null;
 
   const args = {
     p_chat: id,
@@ -120,12 +123,25 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     p_tasks: taskNumbersIn(body),
     p_files: files,
     p_also: !!parentId && b.also === true,
+    ...(replyTo ? { p_reply: replyTo } : {}),
   };
   // 051: the database delivers the message itself (one trip sooner). Before 051 is run: chat_send + our broadcast.
-  let { data, error } = Date.now() >= liveOffUntil ? await sb.rpc("chat_send_live", args) : { data: null, error: { code: "PGRST202" } as { code?: string; message?: string } };
-  if (error && (error as { code?: string }).code === "PGRST202") {
-    liveOffUntil = Date.now() + 60_000;
-    ({ data, error } = await sb.rpc("chat_send", args));
+  const send = async (a: Record<string, unknown>) => {
+    let r = Date.now() >= liveOffUntil ? await sb.rpc("chat_send_live", a) : { data: null, error: { code: "PGRST202" } as { code?: string; message?: string } };
+    if (r.error && (r.error as { code?: string }).code === "PGRST202") {
+      const plain = await sb.rpc("chat_send", a);
+      // chat_send takes these arguments but chat_send_live doesn't: 051 is what's missing.
+      if (!plain.error || (plain.error as { code?: string }).code !== "PGRST202") liveOffUntil = Date.now() + 60_000;
+      r = plain;
+    }
+    return r;
+  };
+  let { data, error } = await send(args);
+  if (error && (error as { code?: string }).code === "PGRST202" && "p_reply" in args) {
+    // 054 not run yet: send without the quote rather than not at all.
+    replyOffUntil = Date.now() + 60_000;
+    const { p_reply: _drop, ...plain } = args;
+    ({ data, error } = await send(plain));
   }
   if (error) {
     const code = (error as { code?: string }).code;

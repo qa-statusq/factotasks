@@ -60,7 +60,7 @@ function ChatScreen() {
   const [switcher, setSwitcher] = useState(false);
 
   const openThread = useCallback((rootId: string) => chatId && router.replace(`/chat/${chatId}?thread=${rootId}`, { scroll: false }), [chatId, router]);
-  const closeThread = useCallback(() => chatId && router.replace(`/chat/${chatId}${jumpSeq ? `?m=${jumpSeq}` : ""}`, { scroll: false }), [chatId, jumpSeq, router]);
+  const closeThread = useCallback(() => chatId && router.replace(`/chat/${chatId}`, { scroll: false }), [chatId, router]);
 
   // iOS: with the keyboard up, Safari slides the page up (hiding the chat's header) — keep it pinned; the
   // chat is already shortened by the keyboard's height (--kb-h), so nothing is hidden.
@@ -110,7 +110,7 @@ function ChatScreen() {
       </aside>
       <section className={cn("min-h-0 min-w-0 flex-1", chatId ? "flex flex-col" : "hidden lg:flex lg:flex-col")}>
         {chatId ? (
-          <Conversation key={chatId} chatId={chatId} jumpSeq={jumpSeq} onBack={() => router.push("/chat")} onDetails={() => setDetailsOpen(true)} onOpenThread={openThread} />
+          <Conversation key={chatId} chatId={chatId} jumpSeq={jumpSeq} onJumped={() => router.replace(`/chat/${chatId}${threadId ? `?thread=${threadId}` : ""}`, { scroll: false })} onBack={() => router.push("/chat")} onDetails={() => setDetailsOpen(true)} onOpenThread={openThread} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 bg-surface px-6 text-center">
             <span className="grid h-14 w-14 place-items-center rounded-2xl bg-canvas text-ink-muted ring-1 ring-line">
