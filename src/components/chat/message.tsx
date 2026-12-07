@@ -168,10 +168,10 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const toolbar = !deleted && <Toolbar m={m} a={a} inThread={inThread} menu={menu} setMenu={setMenu} side={mine ? "right" : "left"} />;
 
   return (
-    <div data-seq={m.seq} className={cn("group/msg relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
+    <div data-seq={m.seq} className={cn("relative -mx-2 rounded-lg px-2 transition-colors duration-700 [@media(pointer:coarse)]:select-none [@media(pointer:coarse)]:[-webkit-touch-callout:none]", grouped ? "mt-0.5" : "mt-3", flash && "bg-amber-100/80", menu && menu !== "sheet" && "bg-ink/[0.04]")} {...touch}>
       {mine ? (
         <div className="flex justify-end">
-          <div className="relative flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
+          <div className="group/msg relative flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
             {toolbar}
             {extras}
             {emoji ? body : <div className={cn("max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[18px_18px_6px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : MINE_BUBBLE)}>{body}</div>}
@@ -195,7 +195,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
               </span>
             )}
           </span>
-          <div className="relative flex min-w-0 max-w-[85%] flex-col items-start sm:max-w-[75%]">
+          <div className="group/msg relative flex min-w-0 max-w-[85%] flex-col items-start sm:max-w-[75%]">
             {toolbar}
             {!grouped && (
               <p className="mb-0.5 text-[12.5px]">

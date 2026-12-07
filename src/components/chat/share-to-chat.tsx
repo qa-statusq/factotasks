@@ -20,7 +20,7 @@ import { ChatAvatar } from "@/components/chat/chat-ui";
 type Target = { key: string; label: string; hint: string; avatar: React.ReactNode; chatId?: string; userId?: string };
 
 /** "Share in chat" on a task: pick a chat (or a person), add a note, send — the message shows the task's live card. */
-export function ShareTaskButton({ number, title }: { number: number; title: string }) {
+export function ShareTaskButton({ taskId, number, title }: { taskId: string; number: number; title: string }) {
   const [open, setOpen] = useState(false);
   const { me } = useSession();
   if (me?.chat === false) return null;
@@ -29,17 +29,19 @@ export function ShareTaskButton({ number, title }: { number: number; title: stri
       <Button variant="secondary" size="sm" onClick={() => setOpen(true)} title="Send this task to a chat">
         <IconChat size={14} /> <span className="hidden sm:inline">Share in chat</span>
       </Button>
-      {open && <ShareDialog number={number} title={title} onClose={() => setOpen(false)} />}
+      {open && <ShareDialog taskId={taskId} number={number} title={title} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ShareDialog({ number, title, onClose }: { number: number; title: string; onClose: () => void }) {
+function ShareDialog({ taskId, number, title, onClose }: { taskId: string; number: number; title: string; onClose: () => void }) {
   const router = useRouter();
   const { me } = useSession();
   const { toast } = useToast();
   const list = useChatStore((s) => s.list);
   const { data } = useCachedFetch<{ users: UserBrief[] }>("/api/users");
+  // Only people who can open this task are offered (anyone else would just see "T-n" with no card).
+  const { data: access, error: accessError } = useCachedFetch<{ user_ids: string[]; app_ids: string[] }>(`/api/tasks/${taskId}/viewers`);
   const [q, setQ] = useState("");
   const [pick, setPick] = useState<Target | null>(null);
   const [note, setNote] = useState("");
@@ -51,16 +53,28 @@ function ShareDialog({ number, title, onClose }: { number: number; title: string
   }, [list]);
 
   const targets = useMemo<Target[]>(() => {
+    if (!access) return [];
     const needle = q.trim().toLowerCase();
-    const chats = (list ?? []).filter((c) => !c.archived_at).map((c) => ({ c, label: chatTitle(c, me?.id) }));
+    const viewers = new Set(access.user_ids);
+    const taskApps = new Set(access.app_ids);
+    const chats = (list ?? [])
+      .filter((c) => !c.archived_at)
+      .filter((c) => (c.kind === "dm" ? !!c.other && c.other.id !== me?.id && viewers.has(c.other.id) : c.kind === "app" ? !!c.app_id && taskApps.has(c.app_id) : true))
+      .map((c) => ({ c, label: chatTitle(c, me?.id) }))
+      // The task's own app group first (everyone there can open it), then the most recent chats.
+      .sort((a, b) => Number(b.c.kind === "app") - Number(a.c.kind === "app") || (b.c.last_message_at ?? "").localeCompare(a.c.last_message_at ?? ""));
     const dmWith = new Set(chats.filter((x) => x.c.kind === "dm" && x.c.other).map((x) => x.c.other!.id));
     const out: Target[] = chats
       .filter((x) => !needle || x.label.toLowerCase().includes(needle))
       .slice(0, needle ? 30 : 12)
       .map(({ c, label }) => ({ key: c.id, chatId: c.id, label, hint: c.kind === "dm" ? "Person" : c.kind === "app" ? "App group" : "Group", avatar: <ChatAvatar chat={c} size={32} /> }));
-    if (needle)
-      for (const u of data?.users ?? []) {
-        if (!u.is_active || u.id === me?.id || dmWith.has(u.id) || !u.name.toLowerCase().includes(needle)) continue;
+    // People who can open it but have no chat with me yet: all of them when searching, a few otherwise.
+    let extra = 0;
+    for (const u of data?.users ?? []) {
+      if (!u.is_active || u.id === me?.id || dmWith.has(u.id) || !viewers.has(u.id)) continue;
+      if (needle ? !u.name.toLowerCase().includes(needle) : extra >= 6) continue;
+      extra++;
+      {
         out.push({
           key: `u-${u.id}`,
           userId: u.id,
@@ -74,8 +88,9 @@ function ShareDialog({ number, title, onClose }: { number: number; title: string
         });
         if (out.length >= 40) break;
       }
+    }
     return out;
-  }, [q, list, data, me?.id]);
+  }, [q, list, data, me?.id, access]);
 
   const send = async () => {
     if (!pick || busy) return;
@@ -117,12 +132,14 @@ function ShareDialog({ number, title, onClose }: { number: number; title: string
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats or people…" aria-label="Search chats or people" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-subtle" />
         </label>
         <ul className="mt-2 min-h-[120px] flex-1 overflow-y-auto px-2 pb-2" role="listbox" aria-label="Chats">
-          {!list ? (
+          {accessError ? (
+            <li className="py-8 text-center text-[13px] text-ink-muted">Couldn&apos;t check who can see this task — close and try again.</li>
+          ) : !list || !access ? (
             <li className="flex justify-center py-8 text-ink-subtle">
               <Spinner />
             </li>
           ) : !targets.length ? (
-            <li className="py-8 text-center text-[13px] text-ink-muted">Nothing matches.</li>
+            <li className="py-8 text-center text-[13px] text-ink-muted">{q.trim() ? "No one who can see this task matches." : "No chats with people who can see this task yet — search for a person."}</li>
           ) : (
             targets.map((t) => (
               <li key={t.key} role="option" aria-selected={pick?.key === t.key}>
@@ -136,6 +153,7 @@ function ShareDialog({ number, title, onClose }: { number: number; title: string
             ))
           )}
         </ul>
+        <p className="px-4 pb-2 text-[11.5px] text-ink-subtle">Only people who can open T-{number} are listed.</p>
         <div className="flex flex-col gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="Add a note (optional)" aria-label="Add a note" className="w-full resize-none rounded-lg border border-line bg-canvas px-3 py-2 text-[14px] text-ink outline-none transition-[border-color,box-shadow] placeholder:text-ink-subtle focus:border-ink/25 focus:bg-surface focus:ring-[3px] focus:ring-ink/10" />
           <div className="flex items-center justify-end gap-2">

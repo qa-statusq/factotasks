@@ -111,6 +111,7 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
     const r = await (isGroup ? deleteJson(`/api/chats/${chatId}`) : postJson(`/api/chats/${chatId}`, { hidden: true }, "PATCH"));
     if (!r.ok) return toast(r.data?.error || "Couldn't do that — try again", "error");
     await refreshList();
+    closeForNavigation();
     onClose();
     router.push("/chat");
   };

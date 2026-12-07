@@ -131,22 +131,58 @@ async function subscribeAndRegister(reg: ServiceWorkerRegistration, uid?: string
     await bounded(sub.unsubscribe().catch(() => false), 5000);
     sub = null;
   }
-  try {
-    if (!sub) {
-      // Cast: lib.dom types ArrayBuffer-backed views, which Uint8Array satisfies at runtime.
-      // Bounded: on phones that can't reach the push service (no Google services, a
-      // blocking network) subscribe() never settles.
-      const made = await bounded(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) as unknown as ArrayBuffer }), 15000);
-      if (made === TIMED_OUT) return "This device couldn't reach its notification service — check the connection (or the browser's background data) and try again.";
-      sub = made;
+  if (!sub) {
+    // Chromium answers "Registration failed - push service error" (AbortError) when it can't register with
+    // its push service. Often passing — right after notifications are allowed, or after the computer wakes,
+    // the browser's push connection isn't up yet — so try again a few times, clearing any half-made
+    // subscription in between. What's left after that is the browser's set-up or the network: say which.
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 3 && !sub; attempt++) {
+      if (attempt) {
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+        const half = await bounded(reg.pushManager.getSubscription(), 4000).catch(() => null);
+        if (half && half !== TIMED_OUT) await bounded(half.unsubscribe().catch(() => false), 4000);
+      }
+      try {
+        // Cast: lib.dom types ArrayBuffer-backed views, which Uint8Array satisfies at runtime.
+        // Bounded: where the push service can't be reached at all, subscribe() never settles.
+        const made = await bounded(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) as unknown as ArrayBuffer }), 15000);
+        if (made === TIMED_OUT) return "This device couldn't reach its notification service — check the connection (or the browser's background data) and try again.";
+        sub = made;
+      } catch (e) {
+        lastErr = e;
+        // Refusals that won't change on a retry.
+        const name = (e as { name?: string })?.name;
+        if (name === "NotAllowedError" || name === "NotSupportedError" || name === "InvalidAccessError") break;
+      }
     }
-  } catch (e) {
-    return `This browser refused the subscription${e instanceof Error && e.message ? ` (${e.message})` : ""}.`;
+    if (!sub) return subscribeFailure(lastErr);
   }
   const json = sub.toJSON();
   const { ok, data } = await postJson("/api/push", { endpoint: json.endpoint, keys: json.keys });
   if (ok && uid) lsSet(OK_KEY(uid), `${sub.endpoint}|${Date.now()}`);
   return ok ? null : data?.error || "Couldn't save the subscription.";
+}
+
+/** Why subscribe() failed, in words the person can act on (and logged with the browser, to see patterns). */
+async function subscribeFailure(e: unknown): Promise<string> {
+  const name = (e as { name?: string })?.name ?? "";
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  const nav = navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } };
+  const brave = !!(await nav.brave?.isBrave?.().catch(() => false));
+  try {
+    const { reportClientError } = await import("@/components/error-reporter");
+    reportClientError(new Error(`Push subscribe failed: ${name} ${msg}${brave ? " (Brave)" : ""}`), "push.subscribe");
+  } catch {
+    /* logging is best effort */
+  }
+  if (name === "NotAllowedError") return "Notifications were blocked — allow them in the browser's site settings, then try again.";
+  if (brave) return "Brave blocks notifications from websites by default. Open brave://settings/privacy, turn on “Use Google services for push messaging”, restart Brave, then press Turn on again.";
+  if (/push service|registration failed|AbortError/i.test(`${name} ${msg}`)) {
+    const mac = /Macintosh|Mac OS X/.test(navigator.userAgent);
+    return `The browser couldn't register with its notification service. Quit the browser completely${mac ? " (⌘Q)" : ""} and reopen it, then press Turn on again. If it still fails, the network is blocking it (a VPN, firewall or office network — the browser needs to reach Google's push service on port 5228), or try Chrome or Safari.`;
+  }
+  return `This browser refused the subscription${msg ? ` (${msg})` : ""}.`;
 }
 
 /** Ask permission, subscribe this browser, and register it with the server.

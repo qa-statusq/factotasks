@@ -192,7 +192,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
           <span className="text-sm font-semibold tabular-nums whitespace-nowrap text-ink-subtle">{taskRef(task.number)}</span>
           <StatusMenu task={task} size="md" canChange={task.can.status} />
           <div className="ml-auto flex items-center gap-2">
-            <ShareTaskButton number={task.number} title={task.title} />
+            <ShareTaskButton taskId={task.id} number={task.number} title={task.title} />
             {task.can.edit && (
               <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
                 <IconEdit size={14} /> Edit

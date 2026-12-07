@@ -7,6 +7,7 @@ import { useCachedFetch } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { useSession } from "@/components/providers/session-provider";
 import { Sheet } from "@/components/ui/sheet";
+import { closeForNavigation } from "@/components/ui/use-modal-chrome";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { PeoplePicker } from "@/components/ui/people-picker";
@@ -46,7 +47,9 @@ export function NewChat({ onClose }: { onClose: () => void }) {
       setError(r.data?.error || "Couldn't start the chat — try again");
       return;
     }
-    await refreshList();
+    void refreshList();
+    // Closing the sheet steps back in history; mark the move first so it doesn't cancel opening the chat.
+    closeForNavigation();
     onClose();
     router.push(`/chat/${r.data.id}`);
   };

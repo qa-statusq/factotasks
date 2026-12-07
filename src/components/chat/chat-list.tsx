@@ -54,17 +54,22 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
     });
   }, [list, filter, q, me?.id]);
 
+  // Newest conversation first, whatever its kind (pinned ones above). Chats nobody has written in yet
+  // (most app groups at the start) wait underneath, so they never push real conversations down.
   const sections = useMemo(() => {
-    if (filter !== "all" || q.trim()) return [{ key: "all", label: "", items: shown }];
+    const talked = (c: ChatSummary) => c.last_seq > 0 && !!c.last_message_at;
+    const byLatest = (a: ChatSummary, b: ChatSummary) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? "");
+    const KIND = { dm: 0, group: 1, app: 2 } as const;
+    const quiet = (items: ChatSummary[]) => items.sort((a, b) => KIND[a.kind] - KIND[b.kind] || chatTitle(a, me?.id).localeCompare(chatTitle(b, me?.id)));
+    if (filter !== "all" || q.trim()) return [{ key: "all", label: "", items: [...shown.filter(talked).sort(byLatest), ...quiet(shown.filter((c) => !talked(c)))] }];
     const pinned = shown.filter((c) => c.pinned_at);
     const rest = shown.filter((c) => !c.pinned_at);
     return [
       { key: "pinned", label: "Pinned", items: pinned },
-      { key: "app", label: "App groups", items: rest.filter((c) => c.kind === "app") },
-      { key: "group", label: "Groups", items: rest.filter((c) => c.kind === "group") },
-      { key: "dm", label: "People", items: rest.filter((c) => c.kind === "dm") },
+      { key: "recent", label: pinned.length ? "Recent" : "", items: rest.filter(talked).sort(byLatest) },
+      { key: "quiet", label: "No messages yet", items: quiet(rest.filter((c) => !talked(c))) },
     ].filter((s) => s.items.length);
-  }, [shown, filter, q]);
+  }, [shown, filter, q, me?.id]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
