@@ -317,6 +317,13 @@ export async function convertToPdf(fileId: string, googleType: string, name: str
   }
 }
 
+/** A server-side copy of a stored file (no bytes pass through the panel); returns the copy's id. */
+export async function copyFile(fileId: string, name: string, parentId: string): Promise<string> {
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=id`, { method: "POST", headers: await authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ name, parents: [parentId] }) }, T_CONVERT);
+  if (!r.ok) throw await driveErr(r, "Copying the file");
+  return ((await r.json()) as { id: string }).id;
+}
+
 /** Give one e-mail address read access; Google e-mails the invitation (with the message). Returns the permission id. */
 export async function shareFile(fileId: string, email: string, message: string | null): Promise<string> {
   const q = new URLSearchParams({ supportsAllDrives: "true", sendNotificationEmail: "true", fields: "id" });

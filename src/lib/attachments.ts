@@ -36,6 +36,12 @@ const BY_EXT: Record<string, string> = {
   mp4: "video/mp4",
   mov: "video/quicktime",
   webm: "video/webm",
+  // Voice notes (chat): Chrome records WebM/Opus, Firefox Ogg/Opus, Safari MP4/AAC.
+  weba: "audio/webm",
+  ogg: "audio/ogg",
+  opus: "audio/ogg",
+  m4a: "audio/mp4",
+  mp3: "audio/mpeg",
   apk: "application/vnd.android.package-archive",
   aab: "application/octet-stream",
   ipa: "application/octet-stream",
@@ -68,6 +74,8 @@ function sniffMime(bytes: Uint8Array): string | null {
     return "video/mp4"; // mp4 / mov family
   }
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
+  if (b.length >= 4 && str(0, 4) === "OggS") return "audio/ogg";
+  if (b.length >= 3 && str(0, 3) === "ID3") return "audio/mpeg";
   return null;
 }
 
@@ -85,7 +93,9 @@ export function resolveMime(bytes: Uint8Array, fileName: string, declared: strin
   const byExt = BY_EXT[ext] || null;
   const sniffed = sniffMime(bytes);
   if (sniffed === "application/zip") return byExt && (byExt.startsWith("application/vnd.") || byExt === "application/msword" || byExt === "application/octet-stream") ? byExt : "application/zip";
-  if (sniffed === "video/mp4") return byExt === "video/quicktime" ? byExt : "video/mp4";
+  if (sniffed === "video/mp4") return byExt === "video/quicktime" || byExt === "audio/mp4" ? byExt : "video/mp4";
+  // The same container carries sound only: a voice note keeps its audio type (named .weba).
+  if (sniffed === "video/webm" && byExt === "audio/webm") return byExt;
   // Phone photo formats the browsers here can't show: ask for JPEG/PNG instead.
   if (sniffed === "image/heic" || sniffed === "image/avif") return null;
   if (sniffed) return sniffed;

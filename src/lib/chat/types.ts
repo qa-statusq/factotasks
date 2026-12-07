@@ -1,5 +1,7 @@
 /** Chat shapes shared by the server and the browser (049). */
 
+import type { Priority, TaskStatus } from "@/lib/domain";
+
 export type ChatKind = "dm" | "group" | "app";
 export type ChatRole = "owner" | "admin" | "member";
 export type ChatNotify = "all" | "mentions" | "none";
@@ -120,6 +122,25 @@ export function chatTitle(c: Pick<ChatSummary, "kind" | "title" | "other">, meId
   if (!o) return "Chat";
   const name = [o.first_name, o.last_name].filter(Boolean).join(" ") || "Someone";
   return meId && o.id === meId ? `${name} (you)` : name;
+}
+
+/** A task named in a message (T-123), as the chat shows it — only to people who may see that task. */
+export interface ChatTaskCard {
+  id: string;
+  number: number;
+  title: string;
+  status: TaskStatus;
+  requested_status: TaskStatus | null;
+  priority: Priority;
+  due_date: string | null;
+  app: { name: string; color: string; icon_url: string | null } | null;
+  assignees: { id: string; name: string; first_name: string | null; last_name: string | null; color: string }[];
+}
+
+/** What a chat is about, beyond its members: the app (and its next versions) or the meeting. */
+export interface ChatExtras {
+  app?: { id: string; name: string; next: { platform: "android" | "ios"; version_name: string; planned_date: string | null; status: string }[] } | null;
+  meeting?: { id: string; title: string; held_at: string } | null;
 }
 
 /** T-123 references in a message (at most 20, each once). */

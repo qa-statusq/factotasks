@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, useRef, useEffect } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useLeave } from "@/lib/nav-history";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +41,7 @@ import { istDate } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import { LIMITS, taskRef } from "@/lib/domain";
 import { useOnChange } from "@/lib/use-on-change";
-import { IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink, IconPlay } from "@/components/ui/icons";
+import { IconChat, IconMaximize, IconPrint, IconCheck, IconTrash, IconEdit, IconPresentation, IconChevronDown, IconPlus, IconX, IconLink, IconPlay } from "@/components/ui/icons";
 import { istDayKey } from "@/lib/ist";
 import type { AppOverview, DeckPack, Meeting, MeetingNote, MeetingPack, MeetingSeries, Recording, TaskCard } from "@/lib/types";
 import { useTaskComposer } from "@/components/task-composer";
@@ -188,6 +188,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           <Link href={`/meetings/${m.id}/print`} target="_blank" rel="noopener" className={buttonClass("secondary", "sm")} title="Minutes as an A4 document — print or save as PDF" aria-label="Print minutes">
             <IconPrint size={14} /> <span className="hidden sm:inline">Print</span>
           </Link>
+          <DiscussInChat meetingId={m.id} />
           {canRecordMeeting(m) && <RecordButton meetingId={m.id} title={m.title} />}
           {recCount > 0 && (
             <Button
@@ -695,5 +696,30 @@ function GeneralMinutes({ pack, cacheKey, canEdit }: { pack: MeetingPack; cacheK
         <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">{pack.meeting.notes}</p>
       )}
     </section>
+  );
+}
+
+/** "Discuss in chat": the meeting's own group (made the first time, the same one afterwards). */
+function DiscussInChat({ meetingId }: { meetingId: string }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled={busy}
+      title="A group chat with this meeting's people"
+      onClick={async () => {
+        setBusy(true);
+        const r = await postJson<{ id?: string; error?: string }>(`/api/meetings/${meetingId}/chat`, {});
+        setBusy(false);
+        if (!r.ok || !r.data?.id) return toast(r.data?.error || "Couldn't open the chat — try again", "error");
+        router.push(`/chat/${r.data.id}`);
+      }}
+    >
+      {busy ? <Spinner className="h-3.5 w-3.5" /> : <IconChat size={14} />} <span className="hidden sm:inline">Discuss in chat</span>
+      <span className="sm:hidden">Chat</span>
+    </Button>
   );
 }

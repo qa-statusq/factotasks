@@ -4,7 +4,42 @@ import { getSupabase } from "@/lib/supabase";
 import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { broadcast, canManage, chatForUser, memberIds, forgetChat } from "@/lib/chat/server";
-import { CHAT_LIMITS, type ChatMember, type ChatSummary } from "@/lib/chat/types";
+import { CHAT_LIMITS, type ChatExtras, type ChatMember, type ChatSummary } from "@/lib/chat/types";
+import { canAccessMeeting } from "@/lib/series-access";
+import type { SessionUser } from "@/lib/auth";
+
+/** Not yet released: the version being worked on now. */
+const OPEN_RELEASE = ["planned", "in_progress", "testing", "submitted"];
+
+/**
+ * What the chat is about (header strip): an app group's app and its next version per platform; a
+ * meeting group's meeting (only if the caller may open it). Never fails the chat: a missing piece
+ * (e.g. before migration 052) is just left out.
+ */
+async function chatExtras(u: SessionUser, chatId: string, kind: string): Promise<ChatExtras> {
+  if (kind === "dm") return {};
+  const sb = getSupabase();
+  const out: ChatExtras = {};
+  if (kind === "app") {
+    const { data: c } = await sb.from("chats").select("app:apps(id, name)").eq("id", chatId).maybeSingle();
+    const app = (Array.isArray(c?.app) ? c?.app[0] : c?.app) as { id: string; name: string } | undefined;
+    if (app) {
+      const { data: rel } = await sb.from("releases").select("platform, version_name, planned_date, status, created_at").eq("app_id", app.id).in("status", OPEN_RELEASE).order("planned_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(20);
+      const next: NonNullable<ChatExtras["app"]>["next"] = [];
+      for (const r of rel ?? []) {
+        if (next.some((x) => x.platform === r.platform)) continue;
+        next.push({ platform: r.platform as "android" | "ios", version_name: r.version_name as string, planned_date: (r.planned_date as string | null) ?? null, status: r.status as string });
+      }
+      next.sort((a, b) => (a.platform === "android" ? -1 : 1) - (b.platform === "android" ? -1 : 1));
+      out.app = { id: app.id, name: app.name, next };
+    }
+  } else {
+    const { data: c, error } = await sb.from("chats").select("meeting:meetings(id, title, held_at, series_id)").eq("id", chatId).maybeSingle();
+    const m = error ? null : ((Array.isArray(c?.meeting) ? c?.meeting[0] : c?.meeting) as { id: string; title: string; held_at: string; series_id: string | null } | undefined);
+    if (m && (await canAccessMeeting(u, m))) out.meeting = { id: m.id, title: m.title, held_at: m.held_at };
+  }
+  return out;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +58,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const r = await load(params);
   if ("res" in r) return r.res;
   const sb = getSupabase();
-  const [list, members] = await Promise.all([
+  const [list, members, extras] = await Promise.all([
     sb.rpc("chat_list", { p_user: r.u.uid }),
     sb.from("chat_members").select("role, last_read_seq, joined_at, user:users(id, first_name, last_name, color, is_active, title, last_seen_at)").eq("chat_id", r.id).order("joined_at"),
+    chatExtras(r.u, r.id, r.access.kind).catch(() => ({}) as ChatExtras),
   ]);
   if (list.error) return serverError(list.error);
   if (members.error) return serverError(members.error);
@@ -41,7 +77,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     const p = (Array.isArray(m.user) ? m.user[0] : m.user) as Omit<ChatMember, "role" | "last_read_seq">;
     return { ...p, role: m.role as ChatMember["role"], last_read_seq: Number(m.last_read_seq) };
   });
-  return NextResponse.json({ chat, members: people });
+  return NextResponse.json({ chat, members: people, extras });
 }
 
 /**

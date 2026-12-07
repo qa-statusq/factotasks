@@ -38,6 +38,7 @@ import { cn } from "@/lib/cn";
 import { STATUS_META, RELEASE_STATUS_META, formatWorkDuration, taskRef, LIMITS, NOTE_KIND_META } from "@/lib/domain";
 import { IconEdit, IconTrash, IconCheck, IconX, IconPresentation, IconSend } from "@/components/ui/icons";
 import type { TaskDetail, TaskComment } from "@/lib/types";
+import { ShareTaskButton } from "@/components/chat/share-to-chat";
 import { StickyAside } from "@/components/ui/sticky-aside";
 
 export default function TaskPage() {
@@ -191,6 +192,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
           <span className="text-sm font-semibold tabular-nums whitespace-nowrap text-ink-subtle">{taskRef(task.number)}</span>
           <StatusMenu task={task} size="md" canChange={task.can.status} />
           <div className="ml-auto flex items-center gap-2">
+            <ShareTaskButton number={task.number} title={task.title} />
             {task.can.edit && (
               <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
                 <IconEdit size={14} /> Edit

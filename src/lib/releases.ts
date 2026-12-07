@@ -5,6 +5,7 @@ import { cleanLine, cleanText, isUuid, oneOf, parseDate, parseUuidList } from ".
 import { LIMITS, PLATFORM_META, RELEASE_STATUSES, taskRef } from "./domain";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "./users";
 import { notifyUsers } from "./notify";
+import { announceInAppChat } from "./chat/announce";
 import { displayName } from "./name";
 import type { Release, ReleaseTaskLite } from "./types";
 
@@ -277,6 +278,8 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
   const open = await openReleaseTasks(rel.id);
   await sb.from("task_targets").update({ released_at }).eq("release_id", rel.id).is("released_at", null);
   const { closed, partial } = await settleShippedTasks(open, actor, label, { note: opts.note, completedAt: opts.completedAt ?? released_at });
+  // Its app's group hears about it (after the response; best effort).
+  after(() => announceInAppChat(rel.app_id, `🚀 ${rel.app_name} ${rel.version_name} is live on ${PLATFORM_META[rel.platform].label}`));
   return { released_at, closed, partial };
 }
 

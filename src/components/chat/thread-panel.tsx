@@ -10,6 +10,7 @@ import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatMessage } from "@
 import type { TaskAttachment } from "@/lib/types";
 import { sameAuthorRun } from "@/components/chat/chat-ui";
 import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
+import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
 
 const EMPTY_PENDING: PendingMessage[] = [];
@@ -53,12 +54,14 @@ export function ThreadPanel({ chatId, rootId, onClose }: { chatId: string; rootI
 
   const [editRequest, setEditRequest] = useState<{ m: ChatMessage; at: number } | null>(null);
   const [viewer, setViewer] = useState<{ items: TaskAttachment[]; start: string } | null>(null);
+  const makeTask = useMakeTask(chatId);
   const actions: MessageActions = {
     chatId,
     meId,
     members,
     onEdit: (m) => setEditRequest({ m, at: Date.now() }),
     onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
+    onMakeTask: makeTask,
   };
 
   const title = summary ? chatTitle(summary, meId ?? undefined) : "the chat";

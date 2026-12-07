@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
@@ -14,21 +15,32 @@ import { Input } from "@/components/ui/field";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/misc";
-import { chatIsMuted, mutedNow, loadDetails, refreshList, useChatStore } from "@/lib/chat/client";
+import { Switch } from "@/components/ui/switch";
+import { closeForNavigation } from "@/components/ui/use-modal-chrome";
+import { chatIsMuted, mutedNow, loadDetails, refreshList, updateChatSettings, useChatStore } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatMember, type ChatMessage, type ChatNotify } from "@/lib/chat/types";
 import { fmtBytes } from "@/lib/format";
-import { IconFile, IconPin } from "@/components/ui/icons";
+import { IconApps, IconBell, IconBellOff, IconCalendar, IconEdit, IconFile, IconLogout, IconPin, IconUsers } from "@/components/ui/icons";
 import type { UserBrief } from "@/lib/types";
 import { ChatAvatar, lastSeenText, listTime, personName, whenText } from "@/components/chat/chat-ui";
 
-const MUTES: { label: string; ms: number | null }[] = [
-  { label: "1 hour", ms: 3_600_000 },
-  { label: "8 hours", ms: 8 * 3_600_000 },
-  { label: "1 week", ms: 7 * 86_400_000 },
-  { label: "Until I turn it back on", ms: null },
+const MUTES: { label: string; short: string; ms: number | null }[] = [
+  { label: "1 hour", short: "1 h", ms: 3_600_000 },
+  { label: "8 hours", short: "8 h", ms: 8 * 3_600_000 },
+  { label: "1 week", short: "1 week", ms: 7 * 86_400_000 },
+  { label: "Until I turn it back on", short: "Always", ms: null },
 ];
 
-/** Members and settings of one chat. */
+const card = "overflow-hidden rounded-2xl border border-line bg-surface";
+const row = "flex items-center gap-3 px-3.5 py-3";
+const rowIcon = "grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-canvas text-ink-muted";
+
+function mutedLabel(until: string): string {
+  if (new Date(until).getFullYear() > 2100) return "Muted until you turn it back on";
+  return `Muted until ${new Date(until).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}`;
+}
+
+/** Members and settings of one chat. Settings change at once (saved behind it). */
 export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClose: () => void; onJump: (seq: number) => void }) {
   const router = useRouter();
   const { me } = useSession();
@@ -49,20 +61,28 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
   const manage = isGroup && (myRole === "owner" || myRole === "admin");
   const memberIds = useMemo(() => new Set(members.map((m) => m.id)), [members]);
   const addable = useMemo(() => (usersData?.users ?? []).filter((u) => u.is_active && !memberIds.has(u.id)), [usersData, memberIds]);
+  const extras = details?.extras;
 
+  // Members and the name: these need the server's answer (who really got added), so they wait for it.
   const run = async (key: string, fn: () => Promise<{ ok: boolean; data: { error?: string } | null }>, done?: string) => {
     setBusy(key);
     const r = await fn();
-    setBusy(null);
     if (!r.ok) {
+      setBusy(null);
       toast(r.data?.error || "Couldn't save — try again", "error");
       return false;
     }
     if (done) toast(done, "success");
-    await Promise.all([refreshList(), loadDetails(chatId)]);
+    await loadDetails(chatId);
+    setBusy(null);
+    void refreshList();
     return true;
   };
-  const patch = (key: string, body: Record<string, unknown>, done?: string) => run(key, () => postJson(`/api/chats/${chatId}`, body, "PATCH"), done);
+  // My own settings: instant.
+  const setting = (p: Parameters<typeof updateChatSettings>[1]) =>
+    void updateChatSettings(chatId, p).then((r) => {
+      if (!r.ok) toast(r.error, "error");
+    });
 
   if (!chat) {
     return (
@@ -76,6 +96,7 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
 
   const title = chatTitle(chat, me?.id);
   const muted = chatIsMuted(chat);
+  const mutedTimed = !!chat.muted_until && mutedNow(chat);
 
   const leave = async () => {
     const ok = await confirm({
@@ -92,96 +113,124 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
     router.push("/chat");
   };
 
+  const subtitle = chat.kind === "dm" ? chat.other?.title || "Direct message" : chat.kind === "app" ? "App group · kept in step with the app's members" : `Group · ${members.length || chat.member_count} members`;
+
   return (
     <Sheet title="Chat details" onClose={onClose}>
-      <div className="flex flex-col gap-6">
-        <div className="flex items-center gap-3">
-          <ChatAvatar chat={chat} size={52} />
-          <div className="min-w-0 flex-1">
-            {renaming !== null ? (
-              <form
-                className="flex items-center gap-2"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const t = renaming.trim();
-                  if (!t || t === chat.title) return setRenaming(null);
-                  if (await patch("title", { title: t })) setRenaming(null);
-                }}
-              >
-                <Input autoFocus value={renaming} maxLength={CHAT_LIMITS.title} onChange={(e) => setRenaming(e.target.value)} aria-label="Group name" />
-                <Button size="sm" type="submit" disabled={busy === "title"}>
-                  Save
-                </Button>
-              </form>
-            ) : (
-              <>
-                <p className="truncate text-[17px] font-semibold text-ink">{title}</p>
-                <p className="text-[12.5px] text-ink-muted">
-                  {chat.kind === "dm" ? chat.other?.title || "Direct message" : chat.kind === "app" ? "App group — the app's members, kept in step with the app" : `Group · ${members.length || chat.member_count} members`}
-                </p>
-                {manage && (
-                  <button type="button" onClick={() => setRenaming(chat.title ?? "")} className="mt-1 text-[12.5px] font-semibold text-ink underline underline-offset-2">
-                    Rename
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col items-center gap-2 pt-1 text-center">
+          <ChatAvatar chat={chat} size={64} />
+          {renaming !== null ? (
+            <form
+              className="flex w-full max-w-sm items-center gap-2"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const t = renaming.trim();
+                if (!t || t === chat.title) return setRenaming(null);
+                if (await run("title", () => postJson(`/api/chats/${chatId}`, { title: t }, "PATCH"))) setRenaming(null);
+              }}
+            >
+              <Input autoFocus value={renaming} maxLength={CHAT_LIMITS.title} onChange={(e) => setRenaming(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setRenaming(null))} aria-label="Group name" />
+              <Button size="sm" type="submit" disabled={busy === "title"}>
+                Save
+              </Button>
+            </form>
+          ) : (
+            <div className="flex max-w-full items-center gap-1.5">
+              <p className="truncate text-[18px] font-semibold text-ink">{title}</p>
+              {manage && (
+                <button type="button" onClick={() => setRenaming(chat.title ?? "")} className="tap grid h-7 w-7 shrink-0 place-items-center rounded-md text-ink-subtle hover:bg-canvas hover:text-ink" aria-label="Rename the group" title="Rename">
+                  <IconEdit size={14} />
+                </button>
+              )}
+            </div>
+          )}
+          <p className="-mt-1 text-[12.5px] text-ink-muted">{subtitle}</p>
+          {(extras?.app || extras?.meeting) && (
+            <div className="mt-1 flex flex-wrap justify-center gap-2">
+              {extras.app && (
+                <Link href={`/apps/${extras.app.id}`} onClick={() => closeForNavigation()} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas">
+                  <IconApps size={14} /> Open {extras.app.name}
+                </Link>
+              )}
+              {extras.meeting && (
+                <Link href={`/meetings/${extras.meeting.id}`} onClick={() => closeForNavigation()} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas">
+                  <IconCalendar size={14} /> Open the meeting
+                </Link>
+              )}
+            </div>
+          )}
         </div>
 
-        <section className="flex flex-col gap-2.5">
-          <h3 className="text-[12.5px] font-semibold text-ink-muted">Notifications</h3>
-          <Segmented
-            value={chat.notify}
-            onChange={(v: ChatNotify) => void patch("notify", { notify: v })}
-            options={[
-              { value: "all", label: "All messages" },
-              { value: "mentions", label: "Mentions" },
-              { value: "none", label: "Off" },
-            ]}
-            size="sm"
-            aria-label="Notify me about"
-          />
-          <div className="flex flex-wrap items-center gap-1.5">
-            {chat.muted_until && mutedNow(chat) ? (
+        <section className={card} aria-label="Notifications">
+          <div className={cn(row, "flex-wrap")}>
+            <span className={rowIcon}>
+              <IconBell size={16} />
+            </span>
+            <span className="min-w-0 flex-1 text-[13.5px] font-medium text-ink">Notify me about</span>
+            <Segmented
+              value={chat.notify}
+              onChange={(v: ChatNotify) => setting({ notify: v })}
+              options={[
+                { value: "all", label: "All" },
+                { value: "mentions", label: "Mentions" },
+                { value: "none", label: "Off" },
+              ]}
+              size="sm"
+              aria-label="Notify me about"
+            />
+          </div>
+          <div className={cn(row, "flex-wrap border-t border-line")}>
+            <span className={rowIcon}>
+              <IconBellOff size={16} />
+            </span>
+            {mutedTimed ? (
               <>
-                <span className="text-[12.5px] text-ink-muted">Muted until {new Date(chat.muted_until).getFullYear() > 2100 ? "you turn it back on" : new Date(chat.muted_until).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}</span>
-                <Button size="sm" variant="secondary" onClick={() => void patch("mute", { muted_until: null })} disabled={busy === "mute"}>
+                <span className="min-w-0 flex-1 text-[13.5px] font-medium text-ink">{mutedLabel(chat.muted_until!)}</span>
+                <Button size="sm" variant="secondary" onClick={() => setting({ muted_until: null })}>
                   Unmute
                 </Button>
               </>
             ) : (
               <>
-                <span className="text-[12.5px] text-ink-muted">Mute for</span>
-                {MUTES.map((m) => (
-                  <button
-                    key={m.label}
-                    type="button"
-                    disabled={busy === "mute"}
-                    onClick={() => void patch("mute", { muted_until: new Date(m.ms === null ? Date.UTC(2999, 0, 1) : Date.now() + m.ms).toISOString() })}
-                    className="h-7 rounded-full px-2.5 text-[12px] font-medium text-ink-muted ring-1 ring-inset ring-line hover:text-ink"
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                <span className="min-w-0 flex-1 text-[13.5px] font-medium text-ink">Mute</span>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Mute for">
+                  {MUTES.map((m) => (
+                    <button
+                      key={m.label}
+                      type="button"
+                      title={m.label}
+                      onClick={() => setting({ muted_until: new Date(m.ms === null ? Date.UTC(2999, 0, 1) : Date.now() + m.ms).toISOString() })}
+                      className="h-7 rounded-full bg-canvas px-2.5 text-[12px] font-medium text-ink-muted ring-1 ring-inset ring-line transition-colors hover:bg-surface hover:text-ink active:scale-[0.97]"
+                    >
+                      {m.short}
+                    </button>
+                  ))}
+                </div>
               </>
             )}
           </div>
-          {muted && <p className="text-[12px] text-ink-subtle">Muted chats don&apos;t count in the badge — unless someone mentions you.</p>}
-        </section>
-
-        <section className="flex items-center justify-between gap-3">
-          <span className="text-[13.5px] text-ink">Pin to the top of the list</span>
-          <Button size="sm" variant="secondary" onClick={() => void patch("pin", { pinned: !chat.pinned_at })} disabled={busy === "pin"}>
-            {chat.pinned_at ? "Unpin" : "Pin"}
-          </Button>
+          <div className={cn(row, "border-t border-line")}>
+            <span className={rowIcon}>
+              <IconPin size={16} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-medium text-ink">Pin to the top</span>
+              <span className="block text-[12px] text-ink-muted">Always first in your chat list</span>
+            </span>
+            <Switch checked={!!chat.pinned_at} onChange={(v) => setting({ pinned: v })} label="Pin to the top" hideLabel />
+          </div>
+          {muted && <p className="border-t border-line bg-canvas/60 px-3.5 py-2 text-[12px] text-ink-muted">Muted chats don&apos;t count in the badge — unless someone mentions you.</p>}
         </section>
 
         {chat.kind !== "dm" && (
-          <section className="flex flex-col gap-2">
-            <h3 className="text-[12.5px] font-semibold text-ink-muted">Members{members.length ? ` · ${members.length}` : ""}</h3>
+          <section className={card} aria-label="Members">
+            <div className="flex items-center gap-2 px-3.5 pb-1 pt-3">
+              <IconUsers size={15} className="text-ink-muted" />
+              <h3 className="text-[13px] font-semibold text-ink">Members{members.length ? <span className="font-normal text-ink-muted"> · {members.length}</span> : null}</h3>
+            </div>
             {manage && (
-              <div className="flex items-start gap-2">
+              <div className="flex items-start gap-2 px-3.5 py-2">
                 <PeoplePicker users={addable} value={adding} onChange={setAdding} placeholder="Add people…" max={Math.max(1, CHAT_LIMITS.groupMembers - members.length)} className="min-w-0 flex-1" />
                 <Button
                   size="sm"
@@ -196,17 +245,17 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
               </div>
             )}
             {!details ? (
-              <div className="flex justify-center py-4 text-ink-subtle">
+              <div className="flex justify-center py-5 text-ink-subtle">
                 <Spinner />
               </div>
             ) : (
-              <ul className="-mx-2 flex flex-col">
+              <ul className="flex max-h-[360px] flex-col overflow-y-auto px-1.5 pb-1.5">
                 {members.map((m) => {
                   const canRemove = manage && m.id !== me?.id && m.role !== "owner" && (m.role !== "admin" || myRole === "owner");
                   const canRole = isGroup && myRole === "owner" && m.id !== me?.id;
                   return (
-                    <li key={m.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-canvas">
-                      <span className={cn("relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold uppercase text-white", !m.is_active && "opacity-45 grayscale")} style={{ backgroundColor: m.color }}>
+                    <li key={m.id} className="group/m flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-canvas">
+                      <span className={cn("relative grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold uppercase text-white", !m.is_active && "opacity-45 grayscale")} style={{ backgroundColor: m.color }}>
                         {(m.first_name?.[0] ?? "") + (m.last_name?.[0] ?? "")}
                         {presence[m.id] && m.id !== me?.id && <span className={cn("absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-surface", presence[m.id] === "online" ? "bg-emerald-500" : "bg-amber-400")} title={presence[m.id] === "online" ? "Online" : "Away"} />}
                       </span>
@@ -225,7 +274,7 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
                           type="button"
                           disabled={busy !== null}
                           onClick={() => void run(`role-${m.id}`, () => postJson(`/api/chats/${chatId}/members`, { user_id: m.id, role: m.role === "admin" ? "member" : "admin" }, "PATCH"))}
-                          className="text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink"
+                          className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-ink-muted hover:bg-surface hover:text-ink"
                         >
                           {m.role === "admin" ? "Remove admin" : "Make admin"}
                         </button>
@@ -238,7 +287,7 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
                             if (!(await confirm({ title: `Remove ${personName(m)}?`, message: "They'll stop getting this group's messages.", confirmLabel: "Remove", tone: "danger" }))) return;
                             void run(`rm-${m.id}`, () => deleteJson(`/api/chats/${chatId}/members?user=${m.id}`));
                           }}
-                          className="text-[12px] font-semibold text-red-600 underline underline-offset-2"
+                          className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-red-600 hover:bg-red-50"
                         >
                           Remove
                         </button>
@@ -251,20 +300,25 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
           </section>
         )}
 
-        <Shared chatId={chatId} members={members} meId={me?.id ?? null} onJump={(seq) => {
+        <Shared
+          chatId={chatId}
+          members={members}
+          meId={me?.id ?? null}
+          onJump={(seq) => {
             onClose();
             onJump(seq);
-          }} />
+          }}
+        />
 
-        <section className="border-t border-line pt-4">
+        <section className="flex flex-col items-start gap-2">
           {chat.kind === "app" ? (
             <p className="text-[12.5px] text-ink-muted">People join and leave this group when they&apos;re added to or removed from the app.</p>
           ) : (
-            <Button variant="danger" onClick={() => void leave()}>
-              {isGroup ? "Leave group" : "Hide chat"}
-            </Button>
+            <button type="button" onClick={() => void leave()} className="inline-flex h-9 items-center gap-2 rounded-lg px-2 text-[13.5px] font-semibold text-red-600 hover:bg-red-50">
+              <IconLogout size={16} /> {isGroup ? "Leave group" : "Hide chat"}
+            </button>
           )}
-          <p className="mt-3 text-[12px] text-ink-subtle">Messages and files are kept for 3 months, then removed.</p>
+          <p className="text-[12px] text-ink-subtle">Messages and files are kept for 3 months, then removed.</p>
         </section>
       </div>
     </Sheet>
@@ -274,47 +328,84 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
 type SharedFile = { id: string; file_name: string; mime: string; size_bytes: number; created_at: string; uploaded_by: string | null; seq: number | null };
 type SharedLink = { url: string; seq: number; sender_id: string | null; created_at: string };
 
+type SharedKind = "pinned" | "files" | "links";
+type SharedData = { pinned?: ChatMessage[]; files?: SharedFile[]; links?: SharedLink[] };
+/** What each tab last showed, per chat: switching tabs (or reopening the panel) shows it at once, refreshed behind. */
+const sharedCache = new Map<string, SharedData>();
+
 /** Pinned messages, files and links shared in the chat; a pick jumps to the message. */
 function Shared({ chatId, members, meId, onJump }: { chatId: string; members: ChatMember[]; meId: string | null; onJump: (seq: number) => void }) {
-  const [tab, setTab] = useState<"pinned" | "files" | "links">("pinned");
-  const [data, setData] = useState<{ tab: string; pinned?: ChatMessage[]; files?: SharedFile[]; links?: SharedLink[]; error?: boolean } | null>(null);
-  const pinnedCount = useChatStore((s) => (s.threads[chatId]?.messages ?? []).filter((m) => m.pinned_at).length);
+  const [tab, setTab] = useState<SharedKind>("pinned");
+  const [, bump] = useState(0);
+  const [failed, setFailed] = useState<Partial<Record<SharedKind, boolean>>>({});
+  const pinnedKey = useChatStore((s) => (s.threads[chatId]?.messages ?? []).filter((m) => m.pinned_at).map((m) => m.id).join(","));
+  // All three load together when the panel opens (so a tab switch never waits), pinned again when pins change.
   useEffect(() => {
     let live = true;
-    void (async () => {
+    const load = async (kind: SharedKind) => {
       try {
-        const res = await fetch(`/api/chats/${chatId}/shared?kind=${tab}`, { cache: "no-store" });
-        const body = (await res.json()) as { pinned?: ChatMessage[]; files?: SharedFile[]; links?: SharedLink[] };
-        if (live) setData(res.ok ? { tab, ...body } : { tab, error: true });
+        const res = await fetch(`/api/chats/${chatId}/shared?kind=${kind}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as SharedData;
+        sharedCache.set(`${chatId}:${kind}`, body);
+        if (live) {
+          setFailed((f) => ({ ...f, [kind]: false }));
+          bump((n) => n + 1);
+        }
       } catch {
-        if (live) setData({ tab, error: true });
+        if (live && !sharedCache.has(`${chatId}:${kind}`)) setFailed((f) => ({ ...f, [kind]: true }));
       }
-    })();
+    };
+    void Promise.all((["pinned", "files", "links"] as const).map(load));
     return () => {
       live = false;
     };
-  }, [chatId, tab, pinnedCount]);
+  }, [chatId]);
+  const firstPins = useRef(pinnedKey);
+  useEffect(() => {
+    if (pinnedKey === firstPins.current) return; // the first load above has it
+    firstPins.current = pinnedKey;
+    let live = true;
+    void fetch(`/api/chats/${chatId}/shared?kind=pinned`, { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<SharedData>) : null))
+      .then((body) => {
+        if (body) sharedCache.set(`${chatId}:pinned`, body);
+        if (live && body) bump((n) => n + 1);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [chatId, pinnedKey]);
+  const get = (k: SharedKind) => sharedCache.get(`${chatId}:${k}`);
+  const count = (k: SharedKind) => {
+    const d = get(k);
+    const n = k === "pinned" ? d?.pinned?.length : k === "files" ? d?.files?.length : d?.links?.length;
+    return n ? ` ${n}` : "";
+  };
+  const data = get(tab);
+  const ready = data ? { tab, ...data } : failed[tab] ? { tab, error: true as const } : null;
   const name = (id: string | null) => (id === meId ? "You" : members.find((m) => m.id === id) ? personName(members.find((m) => m.id === id)) : "Former member");
-  const ready = data && data.tab === tab ? data : null;
   const empty = <p className="py-4 text-center text-[12.5px] text-ink-muted">{tab === "pinned" ? "No pinned messages. Pin one from its menu." : tab === "files" ? "No files shared yet." : "No links shared yet."}</p>;
   return (
-    <section className="flex flex-col gap-2.5">
+    <section className={cn(card, "flex flex-col gap-2 p-3")} aria-label="Shared in this chat">
       <Segmented
         value={tab}
-        onChange={(v: "pinned" | "files" | "links") => setTab(v)}
+        onChange={(v: SharedKind) => setTab(v)}
         options={[
-          { value: "pinned", label: "Pinned" },
-          { value: "files", label: "Files" },
-          { value: "links", label: "Links" },
+          { value: "pinned", label: `Pinned${count("pinned")}` },
+          { value: "files", label: `Files${count("files")}` },
+          { value: "links", label: `Links${count("links")}` },
         ]}
         size="sm"
+        className="w-full [&>button]:flex-1"
         aria-label="Shared in this chat"
       />
       {!ready ? (
         <div className="flex justify-center py-4 text-ink-subtle">
           <Spinner />
         </div>
-      ) : ready.error ? (
+      ) : "error" in ready ? (
         <p className="py-4 text-center text-[12.5px] text-ink-muted">Couldn&apos;t load — try again.</p>
       ) : tab === "pinned" ? (
         !ready.pinned?.length ? (

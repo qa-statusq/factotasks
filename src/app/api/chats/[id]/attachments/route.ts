@@ -46,7 +46,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const bytes = new Uint8Array(await file.arrayBuffer());
   const name = cleanFileName((file as File).name || "file");
   const mime = resolveMime(bytes, name, file.type || null);
-  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, APK/AAB)");
+  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, audio, APK/AAB)");
   const dims = isImageMime(mime) ? imageSize(bytes, mime) : null;
 
   let driveId: string;

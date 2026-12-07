@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
 import { useSession } from "@/components/providers/session-provider";
-import { chatIsMuted, refreshList, searchMessages, useChatStore } from "@/lib/chat/client";
+import { chatIsMuted, prefetchChat, refreshList, searchMessages, useChatStore } from "@/lib/chat/client";
 import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
 import { Snippet } from "@/components/chat/conversation";
 import type { UserBrief } from "@/lib/types";
@@ -171,6 +171,8 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
   );
 }
 
+let hoverTimer = 0;
+
 function ChatRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: boolean; meId: string | null; nameOf: (id: string | null) => string }) {
   const muted = chatIsMuted(chat);
   const bold = chat.unread > 0 && (!muted || chat.mentioned);
@@ -181,6 +183,12 @@ function ChatRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: bo
       scroll={false}
       aria-current={active ? "page" : undefined}
       aria-label={`${title}${chat.unread ? `, ${chat.unread} unread` : ""}`}
+      onMouseEnter={() => {
+        hoverTimer = window.setTimeout(() => prefetchChat(chat.id), 120);
+      }}
+      onMouseLeave={() => window.clearTimeout(hoverTimer)}
+      onTouchStart={() => prefetchChat(chat.id)}
+      onFocus={() => prefetchChat(chat.id)}
       className={cn("flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors", active ? "bg-surface shadow-[0_0_0_1px_var(--color-line)]" : "hover:bg-ink/[0.04] active:bg-ink/[0.07]")}
     >
       <ChatAvatar chat={chat} size={40} />

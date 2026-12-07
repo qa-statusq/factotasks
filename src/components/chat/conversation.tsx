@@ -1,16 +1,20 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { cn } from "@/lib/cn";
+import { PlatformGlyph } from "@/components/ui/task-chips";
+import { fmtYmd } from "@/lib/time";
 import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
-import { IconBack, IconChevronDown, IconMore, IconSearch, IconX } from "@/components/ui/icons";
+import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconMore, IconSearch, IconX } from "@/components/ui/icons";
 import { jumpTo, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
-import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
 import { ChatAvatar, dayLabel, istDay, lastSeenText, personName, sameAuthorRun, whenText } from "@/components/chat/chat-ui";
 import { MessageRow, PendingRow, typingText, type MessageActions } from "@/components/chat/message";
+import { useMakeTask } from "@/components/chat/make-task";
 import { Composer } from "@/components/chat/composer";
 
 const subscribeVisibility = (cb: () => void) => {
@@ -221,6 +225,7 @@ export function Conversation({
   const [viewer, setViewer] = useState<{ items: TaskAttachment[]; start: string } | null>(null);
   const openFile = (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id });
 
+  const makeTask = useMakeTask(chatId);
   const actions: MessageActions = {
     chatId,
     meId,
@@ -228,6 +233,7 @@ export function Conversation({
     onReply: (m) => onOpenThread(m.parent_id ?? m.id),
     onEdit: (m) => setEditRequest({ m, at: Date.now() }),
     onOpenFile: openFile,
+    onMakeTask: makeTask,
   };
 
   const [searching, setSearching] = useState(false);
@@ -284,6 +290,8 @@ export function Conversation({
           <IconMore size={18} />
         </button>
       </header>
+
+      <ContextStrip extras={details?.extras} />
 
       {searching && <ChatSearch chatId={chatId} members={members} meId={meId} onClose={() => setSearching(false)} onPick={(m) => (m.parent_id && !m.also_in_chat ? onOpenThread(m.parent_id) : void jumpTo(chatId, m.seq))} />}
 
@@ -454,4 +462,41 @@ export function Snippet({ text, term }: { text: string; term: string }) {
       )}
     </span>
   );
+}
+
+/** Under an app group's header: its next version per platform and a way to the app; under a meeting's group: the meeting. */
+function ContextStrip({ extras }: { extras?: ChatExtras }) {
+  if (extras?.app) {
+    const a = extras.app;
+    return (
+      <div className="flex h-9 shrink-0 items-center gap-3 overflow-x-auto border-b border-line bg-surface px-3 text-[12.5px] [scrollbar-width:none] sm:px-4">
+        <span className="shrink-0 font-medium text-ink-muted">{a.next.length ? "Next" : "No version planned"}</span>
+        {a.next.map((r) => (
+          <span key={r.platform} className="inline-flex shrink-0 items-center gap-1.5 text-ink">
+            <PlatformGlyph platform={r.platform} size={12} className="text-ink-muted" />
+            <span className="font-semibold tabular-nums">{r.version_name}</span>
+            {r.planned_date && <span className="text-ink-subtle">· {fmtYmd(r.planned_date)}</span>}
+          </span>
+        ))}
+        <Link href={`/apps/${a.id}`} className="ml-auto inline-flex shrink-0 items-center gap-0.5 font-semibold text-ink-muted hover:text-ink">
+          Open app <IconChevronRight size={13} />
+        </Link>
+      </div>
+    );
+  }
+  if (extras?.meeting) {
+    const m = extras.meeting;
+    return (
+      <Link href={`/meetings/${m.id}`} className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 text-[12.5px] text-ink-muted hover:text-ink sm:px-4">
+        <IconCalendar size={14} />
+        <span className="min-w-0 flex-1 truncate">
+          Chat for the meeting <span className="font-semibold text-ink">{m.title}</span> · {whenText(m.held_at)}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold">
+          Open meeting <IconChevronRight size={13} />
+        </span>
+      </Link>
+    );
+  }
+  return null;
 }

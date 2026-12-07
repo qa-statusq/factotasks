@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
 import { LIMITS } from "@/lib/domain";
 import { fmtBytes } from "@/lib/format";
 import { postWithProgress, uploadLarge, UploadCancelled } from "@/components/task-attachments";
 import { editMessage, sendMessage, sendTyping } from "@/lib/chat/client";
 import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
-import { IconEdit, IconFile, IconImage, IconPaperclip, IconSend, IconX } from "@/components/ui/icons";
+import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconSend, IconTrash, IconX } from "@/components/ui/icons";
+import { canRecordVoice, useVoiceRecorder, VOICE_MAX_SECONDS, voiceTime } from "@/components/chat/voice-note";
 import { useToast } from "@/components/ui/toast";
 import { personName } from "@/components/chat/chat-ui";
 
@@ -20,6 +21,7 @@ interface Upload {
   abort: AbortController;
 }
 
+const noSubscribe = () => () => {};
 let uploadSeq = 0;
 const nextUploadKey = () => `up-${++uploadSeq}`;
 
@@ -221,6 +223,37 @@ export function Composer({
   const body = text.trim();
   const canSend = editing ? !saving && body.length <= CHAT_LIMITS.body && (body.length > 0 || editing.attachments.length > 0) : !uploading && (body.length > 0 || ready.length > 0) && body.length <= CHAT_LIMITS.body;
 
+  /* ---------- voice note ---------- */
+  const voiceOk = useSyncExternalStore(noSubscribe, canRecordVoice, () => false);
+  const [voiceSending, setVoiceSending] = useState(false);
+  const finishVoice = useRef<() => void>(() => {});
+  const voice = useVoiceRecorder(() => finishVoice.current());
+  const startVoice = async () => {
+    const err = await voice.start();
+    if (err) toast(err, "error");
+  };
+  const sendVoice = async () => {
+    const file = await voice.stop();
+    if (!file) return setNote("Hold on a little longer — that recording was too short.");
+    setVoiceSending(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await postWithProgress(`/api/chats/${chatId}/attachments`, fd, () => {});
+      if (!r.ok || !r.data?.attachment) throw new Error(r.data?.error || "Couldn't send the voice note");
+      sendMessage(chatId, { body: "", files: [r.data.attachment as ChatAttachment], mentions: [], parentId, also: allowAlso && also });
+      setAlso(false);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Couldn't send the voice note", "error");
+    } finally {
+      setVoiceSending(false);
+    }
+  };
+  useEffect(() => {
+    finishVoice.current = () => void sendVoice();
+  });
+  const showMic = voiceOk && !editing && !text.trim() && !uploads.length;
+
   const send = async () => {
     if (!canSend) return;
     // Only mentions whose name is still in the text count.
@@ -373,6 +406,28 @@ export function Composer({
           </button>
         </p>
       )}
+      {voice.state !== "idle" || voiceSending ? (
+        <div className="flex items-center gap-2 rounded-[22px] border border-red-200 bg-red-50/60 px-1.5 py-1 dark:border-red-900/60 dark:bg-red-950/30" role="status" aria-live="polite">
+          <button type="button" onClick={voice.cancel} disabled={voiceSending} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-100 disabled:opacity-40 dark:hover:bg-red-900/40" aria-label="Discard the recording" title="Discard">
+            <IconTrash size={17} />
+          </button>
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            {!voiceSending && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-60" />}
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
+          </span>
+          <span className="shrink-0 text-[13.5px] font-semibold tabular-nums text-ink">
+            {voiceSending ? "Sending…" : voice.state === "starting" ? "Starting…" : `${voiceTime(voice.seconds)} / ${voiceTime(VOICE_MAX_SECONDS)}`}
+          </span>
+          <span className="flex h-6 min-w-0 flex-1 items-center gap-[3px] overflow-hidden" aria-hidden>
+            {Array.from({ length: 28 }, (_, i) => (
+              <span key={i} className="w-[3px] shrink-0 rounded-full bg-red-400/80 transition-[height] duration-100" style={{ height: `${Math.max(3, Math.round(voice.level * 22 * (0.45 + 0.55 * Math.abs(Math.sin(i * 1.7 + voice.seconds)))))}px` }} />
+            ))}
+          </span>
+          <button type="button" onClick={() => void sendVoice()} disabled={voice.state !== "recording" || voiceSending} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-on-ink transition-transform active:scale-95 disabled:opacity-40" aria-label="Send the voice note" title="Send">
+            <IconSend size={16} />
+          </button>
+        </div>
+      ) : (
       <div className={cn("flex items-end gap-1 rounded-[22px] border px-1.5 py-1 transition-[border-color,box-shadow,background-color] duration-150 focus-within:bg-surface", editing ? "border-amber-400 bg-surface ring-[3px] ring-amber-400/20" : "border-line bg-canvas focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10")}>
         <button type="button" disabled={!!editing} onClick={() => fileInput.current?.click()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30" aria-label="Attach files" title="Attach files">
           <IconPaperclip size={18} />
@@ -411,6 +466,11 @@ export function Composer({
           aria-label={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
           className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:text-ink-subtle"
         />
+        {showMic ? (
+          <button type="button" onClick={() => void startVoice()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink" aria-label="Record a voice note" title="Record a voice note (up to 2 minutes)">
+            <IconMic size={18} />
+          </button>
+        ) : (
         <button
           type="button"
           onClick={() => void send()}
@@ -421,7 +481,9 @@ export function Composer({
         >
           <IconSend size={16} />
         </button>
+        )}
       </div>
+      )}
       {allowAlso && !editing && (
         <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink-muted">
           <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--color-ink)]" />

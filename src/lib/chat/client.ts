@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
 import { postJson, deleteJson } from "@/lib/http";
-import type { ChatAttachment, ChatEvent, ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
+import type { ChatAttachment, ChatEvent, ChatExtras, ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
 
 /**
  * Chat in the browser: one store per tab. The server is the source of truth; the live channel only makes
@@ -63,7 +63,7 @@ interface State {
   /** Thread replies by root message id. */
   replies: Record<string, ReplyThreadState>;
   pending: Record<string, PendingMessage[]>;
-  details: Record<string, { chat: ChatSummary; members: ChatMember[] }>;
+  details: Record<string, { chat: ChatSummary; members: ChatMember[]; extras?: ChatExtras }>;
   /** Who is typing where: chat → person → { until, thread root }. */
   typing: Record<string, Record<string, { until: number; parent: string | null }>>;
   /** People with the panel open (online) or in a background tab (away). */
@@ -117,7 +117,8 @@ export function refreshList(): Promise<void> {
       if (res.status === 401) return;
       if (!res.ok) throw new Error(String(res.status));
       const data = (await res.json()) as { chats: ChatSummary[] };
-      set({ list: sortList(data.chats), listError: false });
+      // A setting still being saved wins over a list fetched before the save landed (no flicker back).
+      set({ list: sortList(data.chats.map((c) => (overrides[c.id] ? { ...c, ...overrides[c.id] } : c))), listError: false });
     } catch {
       set((s) => ({ listError: !s.list }));
     } finally {
@@ -175,6 +176,12 @@ export async function loadChat(chatId: string, fresh = false): Promise<void> {
 }
 
 /** Open a chat at one message (search result, pinned message), flashing it. */
+/** Pointer resting on a chat in the list: fetch it now, so opening it shows the messages at once. */
+export function prefetchChat(chatId: string): void {
+  if (!state.threads[chatId]) void loadChat(chatId);
+  if (!state.details[chatId]) void loadDetails(chatId);
+}
+
 export async function jumpTo(chatId: string, seq: number): Promise<void> {
   const t = state.threads[chatId];
   if (t && !t.loading && t.messages.some((m) => m.seq === seq)) {
@@ -267,6 +274,78 @@ export function markRead(chatId: string, seq: number) {
   readTimers.set(chatId, window.setTimeout(() => void postJson(`/api/chats/${chatId}/read`, { seq }), 400));
 }
 
+/* ---------------- my settings for a chat (instant) ---------------- */
+
+type ChatSettings = Partial<Pick<ChatSummary, "notify" | "muted_until" | "pinned_at">>;
+type SettingsPatch = { notify?: ChatSummary["notify"]; muted_until?: string | null; pinned?: boolean };
+/** Settings shown before the server has them: kept until every save for that chat has landed. */
+const overrides: Record<string, ChatSettings> = {};
+/** One save at a time per chat; taps made meanwhile are merged and sent next (the last choice wins, in order). */
+const saving: Record<string, { queued: SettingsPatch | null; waiters: ((d: Done) => void)[] } | undefined> = {};
+
+function applySettings(chatId: string, p: ChatSettings) {
+  set((s) => ({
+    list: s.list ? sortList(s.list.map((c) => (c.id === chatId ? { ...c, ...p } : c))) : s.list,
+    details: s.details[chatId] ? { ...s.details, [chatId]: { ...s.details[chatId], chat: { ...s.details[chatId].chat, ...p } } } : s.details,
+  }));
+}
+
+async function saveSettings(chatId: string, p: SettingsPatch): Promise<Done> {
+  try {
+    const res = await fetch(`/api/chats/${chatId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(p) });
+    if (res.ok) return { ok: true };
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    return { ok: false, error: body?.error || "Couldn't save — try again" };
+  } catch {
+    return { ok: false, error: "No connection — the setting wasn't saved" };
+  }
+}
+
+/**
+ * Notifications / mute / pin: shown at once, saved behind it. Quick taps in a row are saved one after
+ * another (merged), so the server ends on the last choice; if a save fails the chat goes back to what
+ * the server has and the caller hears why.
+ */
+export function updateChatSettings(chatId: string, p: SettingsPatch): Promise<Done> {
+  const local: ChatSettings = {};
+  if (p.notify !== undefined) local.notify = p.notify;
+  if (p.muted_until !== undefined) local.muted_until = p.muted_until;
+  if (p.pinned !== undefined) local.pinned_at = p.pinned ? new Date().toISOString() : null;
+  overrides[chatId] = { ...overrides[chatId], ...local };
+  applySettings(chatId, local);
+  return new Promise<Done>((resolve) => {
+    const q = saving[chatId];
+    if (q) {
+      q.queued = { ...q.queued, ...p };
+      q.waiters.push(resolve);
+      return;
+    }
+    const slot = { queued: null as SettingsPatch | null, waiters: [resolve] };
+    saving[chatId] = slot;
+    void (async () => {
+      let next: SettingsPatch | null = p;
+      let done: Done = { ok: true };
+      while (next) {
+        const waiters = slot.waiters.splice(0);
+        done = await saveSettings(chatId, next);
+        waiters.forEach((w) => w(done));
+        if (!done.ok) {
+          slot.waiters.splice(0).forEach((w) => w(done));
+          break;
+        }
+        next = slot.queued;
+        slot.queued = null;
+      }
+      saving[chatId] = undefined;
+      delete overrides[chatId];
+      if (!done.ok) {
+        void refreshList();
+        void loadDetails(chatId);
+      }
+    })();
+  });
+}
+
 /* ---------------- details (members) ---------------- */
 
 export async function loadDetails(chatId: string): Promise<void> {
@@ -274,7 +353,8 @@ export async function loadDetails(chatId: string): Promise<void> {
     const res = await fetch(`/api/chats/${chatId}`, { cache: "no-store" });
     if (res.status === 404) return patchThread(chatId, () => ({ removed: true }));
     if (!res.ok) return;
-    const d = (await res.json()) as { chat: ChatSummary; members: ChatMember[] };
+    const d = (await res.json()) as { chat: ChatSummary; members: ChatMember[]; extras?: ChatExtras };
+    if (overrides[chatId]) d.chat = { ...d.chat, ...overrides[chatId] };
     set((s) => ({ details: { ...s.details, [chatId]: d }, list: s.list && !s.list.some((c) => c.id === chatId) ? sortList([...s.list, d.chat]) : s.list }));
   } catch {
     /* the open chat keeps what it has */

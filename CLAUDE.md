@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-051
+supabase/migrations/     numbered incremental migrations 001-052
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -120,6 +120,16 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   send/typing/reaction limits are in memory (`rateLimitedLocal`). 051 `chat_send_live` broadcasts from inside the database
   (`realtime.send`, returns `live`); the route falls back to chat_send + REST broadcast if 051 is missing (rechecked every 60 s).
   After the live channel was down, the open chat's newest 50 messages are fetched again (missed edits/reactions).
+- Chat phase 3 (052): T-numbers in a message show live task cards (`/api/chat/task-cards`, only tasks the viewer may see;
+  batched + 60 s cache in `components/chat/task-cards`); "Make a task" in the message menu (task form titled with the message,
+  app group's app; after creation the files are COPIED onto the task by `/api/tasks/[id]/attachments/from-chat` (Drive copy)
+  and a comment links back to `/chat/<id>?m=<seq>`); "Share in chat" on a task page posts "note
+T-n"; app groups show the next
+  version per platform under the header and get "🚀 App 1.2 is live on Android" (`announceInAppChat` from `applyReleased`);
+  "Discuss in chat" on a meeting = one group per meeting (`chats.meeting_id`, `chat_meeting_group`, caller owns it, meeting's
+  people added; later callers join); voice notes (mic in the composer, up to 2 min, `.weba`/`.m4a`/`.ogg` stored as audio/*).
+  Chat details: my settings (notify / mute / pin) apply at once via `updateChatSettings` (saved one at a time per chat, last
+  choice wins, rolled back on failure); Pinned / Files / Links load together and stay cached per chat.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

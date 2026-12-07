@@ -780,5 +780,34 @@ console.log("\n— chat live send (051) —");
   assert(lp.f === false, "chat_send_live is closed to anon");
 }
 
+console.log("\n— chat meeting groups (052) —");
+{
+  const a = (await one("insert into users (email, password_hash, first_name) values ('mtg-a@x.com','h','Mia') returning id")).id;
+  const b = (await one("insert into users (email, password_hash, first_name) values ('mtg-b@x.com','h','Max') returning id")).id;
+  const c = (await one("insert into users (email, password_hash, first_name) values ('mtg-c@x.com','h','Moe') returning id")).id;
+  const mt = (await one("insert into meetings (title, held_at, created_by) values ('Sprint review', now(), $1) returning id", [a])).id;
+  const g1 = await json("select chat_meeting_group($1,$2,'Sprint review',array[$3]::uuid[],null) j", [mt, a, b]);
+  assert(g1.created === true && !!g1.id, "the first Discuss in chat makes the meeting's group");
+  const owner = await one("select role from chat_members where chat_id = $1 and user_id = $2", [g1.id, a]);
+  assert(owner.role === "owner", "the person who opened it owns the group");
+  const g2 = await json("select chat_meeting_group($1,$2,'Sprint review',array[$3]::uuid[],null) j", [mt, b, a]);
+  assert(g2.id === g1.id && g2.created === false, "a second Discuss in chat opens the same group");
+  const g3 = await json("select chat_meeting_group($1,$2,'Sprint review','{}'::uuid[],null) j", [mt, c]);
+  assert(g3.id === g1.id, "someone not yet in it gets the same group");
+  const joined = await one("select count(*)::int n from chat_members where chat_id = $1 and user_id = $2", [g1.id, c]);
+  assert(joined.n === 1, "and is added to it");
+  const sys = await one("select count(*)::int n from chat_messages where chat_id = $1 and kind = 'system' and body like '%joined'", [g1.id]);
+  assert(sys.n === 1, "their joining is shown in the chat");
+  const shape = await one("select kind, meeting_id from chats where id = $1", [g1.id]);
+  assert(shape.kind === "group" && shape.meeting_id === mt, "it is a group tied to the meeting");
+  try { await db.query("insert into chats (kind, title, meeting_id) values ('group','Dup',$1)", [mt]); fail("a second group for one meeting must be refused"); }
+  catch (e) { assert(/chats_meeting_uidx|duplicate|unique/.test(String(e.message)), "one group per meeting (unique)"); }
+  await db.query("delete from meetings where id = $1", [mt]);
+  const kept = await one("select meeting_id from chats where id = $1", [g1.id]);
+  assert(kept.meeting_id === null, "deleting the meeting keeps the chat, unlinked");
+  const p = await one("select has_function_privilege('anon','chat_meeting_group(uuid, uuid, text, uuid[], text)','execute') f");
+  assert(p.f === false, "chat_meeting_group is closed to anon");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

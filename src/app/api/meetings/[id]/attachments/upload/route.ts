@@ -44,7 +44,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!Number.isInteger(size) || size <= 0) return fail("That file is empty");
   if (size > LIMITS.attachmentBytes) return fail(`Files must be under ${Math.round(LIMITS.attachmentBytes / MB)} MB`, 413);
   const mime = mimeByName(name);
-  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, APK/AAB)");
+  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, audio, APK/AAB)");
   if (!driveConfigured()) return fail("File storage isn't set up on this server yet", 400);
   const origin = sameOrigin(req);
   if (!origin) return fail("Upload from the panel itself", 403);
@@ -96,7 +96,7 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
     return storageFail(e, "Couldn't check the upload");
   }
   const mime = resolveMime(head, ticket.f, null);
-  if (!mime) return reject("That file type isn't allowed (images, PDF, text, office documents, zip, video, APK/AAB)");
+  if (!mime) return reject("That file type isn't allowed (images, PDF, text, office documents, zip, video, audio, APK/AAB)");
   const dims = isImageMime(mime) ? imageSize(head, mime) : null;
   const { data, error } = await sb
     .from("meeting_attachments")

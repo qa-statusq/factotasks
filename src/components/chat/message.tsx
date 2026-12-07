@@ -6,12 +6,14 @@ import { cn } from "@/lib/cn";
 import { RichText } from "@/components/ui/rich-text";
 import { useDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
-import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconPin, IconPlay, IconRefresh, IconTrash, IconX, IconMore } from "@/components/ui/icons";
+import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconPin, IconPlay, IconRefresh, IconTasks, IconTrash, IconX, IconMore } from "@/components/ui/icons";
 import { fmtBytes } from "@/lib/format";
 import { istTime } from "@/lib/time";
 import { deleteMessage, discardMessage, pinMessage, retryMessage, toggleReaction, type PendingMessage } from "@/lib/chat/client";
-import { canEdit, QUICK_REACTIONS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
+import { canEdit, taskNumbersIn, QUICK_REACTIONS, type ChatAttachment, type ChatMember, type ChatMessage } from "@/lib/chat/types";
 import { clock, isOnlyEmoji, personName } from "@/components/chat/chat-ui";
+import { TaskCards } from "@/components/chat/task-cards";
+import { VoiceNote, isVoiceNote } from "@/components/chat/voice-note";
 
 /** Bubbles: mine a calm blue-grey with dark text, theirs a raised white card — both stand clear of the chat backdrop. */
 const MINE_BUBBLE = "border border-chat-mine-line bg-chat-mine text-ink";
@@ -31,6 +33,8 @@ export interface MessageActions {
   onReply?: (m: ChatMessage) => void;
   onEdit: (m: ChatMessage) => void;
   onOpenFile: (m: ChatMessage, a: ChatAttachment) => void;
+  /** "Make a task" from this message (task form filled from it). */
+  onMakeTask?: (m: ChatMessage) => void;
 }
 
 const nameOf = (members: Map<string, ChatMember>, id: string | null, meId: string | null) => (id === meId ? "You" : id && members.get(id) ? personName(members.get(id)) : "Former member");
@@ -110,6 +114,7 @@ export function MessageRow({ m, grouped, flash, seen, inThread, a }: { m: ChatMe
 
   const after = (
     <>
+      {!deleted && m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={mine} />}
       {m.reactions.length > 0 && <Reactions m={m} a={a} mine={mine} />}
       {!inThread && m.reply_count > 0 && a.onReply && (
         <button type="button" onClick={() => a.onReply?.(m)} className={cn("mt-1 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] font-semibold text-brand-700 hover:bg-surface", mine && "self-end")}>
@@ -233,6 +238,8 @@ function useActions(m: ChatMessage, a: MessageActions, close: () => void) {
       else toast(m.pinned_at ? "Unpinned" : "Pinned — find it in the chat's details", "success");
     },
   });
+  if (a.onMakeTask && m.kind === "text" && (m.body.trim() || m.attachments.length))
+    items.push({ key: "task", label: "Make a task", icon: <IconTasks size={15} />, run: () => (close(), a.onMakeTask?.(m)) });
   if (m.body)
     items.push({
       key: "copy",
@@ -393,8 +400,9 @@ function ActionSheet({ m, a, inThread, react, items, onClose }: { m: ChatMessage
 function Files({ chatId, m, onOpen, mine }: { chatId: string; m: ChatMessage; onOpen: (m: ChatMessage, a: ChatAttachment) => void; mine: boolean }) {
   const base = `/api/chats/${chatId}/attachments`;
   const images = m.attachments.filter((x) => /^image\/(png|jpeg|webp|gif)$/.test(x.mime));
-  const videos = m.attachments.filter((x) => x.mime.startsWith("video/"));
-  const others = m.attachments.filter((x) => !images.includes(x) && !videos.includes(x));
+  const voices = m.attachments.filter(isVoiceNote);
+  const videos = m.attachments.filter((x) => x.mime.startsWith("video/") && !voices.includes(x));
+  const others = m.attachments.filter((x) => !images.includes(x) && !videos.includes(x) && !voices.includes(x));
   return (
     <div className={cn("flex flex-col gap-1.5", m.body && "mt-2")}>
       {images.length > 0 && (
@@ -413,6 +421,9 @@ function Files({ chatId, m, onOpen, mine }: { chatId: string; m: ChatMessage; on
           ))}
         </div>
       )}
+      {voices.map((x) => (
+        <VoiceNote key={x.id} src={`${base}/${x.id}`} name={x.file_name} mine={mine} />
+      ))}
       {videos.map((x) => (
         <div key={x.id} className="overflow-hidden rounded-lg bg-black">
           <video src={`${base}/${x.id}`} controls preload="metadata" playsInline className="max-h-80 w-full" aria-label={x.file_name} />
@@ -455,6 +466,7 @@ export function PendingRow({ p, chatId }: { p: PendingMessage; chatId: string })
         ) : (
           <span className="mt-0.5 text-[11px] text-ink-subtle">Sending…</span>
         )}
+        {!failed && p.body && <TaskCards numbers={taskNumbersIn(p.body)} mine />}
       </div>
     </div>
   );

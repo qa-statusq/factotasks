@@ -9,6 +9,7 @@ export function Switch({
   description,
   disabled,
   disabledTitle,
+  hideLabel,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
@@ -19,10 +20,12 @@ export function Switch({
    * server's 400. */
   disabled?: boolean;
   disabledTitle?: string;
+  /** The label names the switch for screen readers only (the row around it shows the text). */
+  hideLabel?: boolean;
 }) {
   return (
     <div className="flex items-start justify-between gap-4">
-      {(label || description) && (
+      {!hideLabel && (label || description) && (
         <div className="flex flex-col gap-0.5">
           {label && <div className="text-sm font-medium text-ink">{label}</div>}
           {description && <div className="text-xs text-ink-subtle">{description}</div>}

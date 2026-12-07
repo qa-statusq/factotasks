@@ -93,7 +93,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const bytes = new Uint8Array(await file.arrayBuffer());
   const originalName = cleanFileName((file as File).name || "file");
   const mime = resolveMime(bytes, originalName, file.type || null);
-  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, APK/AAB)");
+  if (!mime) return fail("That file type isn't allowed (images, PDF, text, office documents, zip, video, audio, APK/AAB)");
   const dims = isImageMime(mime) ? imageSize(bytes, mime) : null;
 
   // Where it goes: the team's Google Shared Drive ("Task attachments" folder) once the panel is set up for it;
