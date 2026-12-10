@@ -282,7 +282,14 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
   // Its app's group hears about it, with the version's "What's new" notes when written (after the response; best effort).
   after(async () => {
     const notes = await readStoreNotes(rel.id).catch(() => null);
-    await announceInAppChat(rel.app_id, liveAnnouncement(rel.app_name, rel.version_name, rel.platform, notes?.notes), { max: 1500 });
+    // A message holds 4000 characters: long notes (iOS allows 4000 alone) lose whole bullets from the end, never half of one.
+    const lines = (notes?.notes ?? "").split("\n");
+    let body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, notes?.notes);
+    while (body.length > 4000 && lines.length > 1) {
+      lines.pop();
+      body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, [...lines, "…"].join("\n"));
+    }
+    await announceInAppChat(rel.app_id, body, { max: 4000 });
   });
   return { released_at, closed, partial };
 }

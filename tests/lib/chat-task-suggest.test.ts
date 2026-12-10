@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressedTo, cleanTitle, fallbackSuggestion, looksLikeTask, parseDue } from "@/lib/chat/task-suggest";
+import { addressedTo, cleanTitle, fallbackSuggestion, hasDue, looksLikeTask, parseDue } from "@/lib/chat/task-suggest";
 import { cleanQuickReplies, DEFAULT_QUICK_REPLIES, QUICK_REPLY_LIMITS } from "@/lib/chat/quick-replies";
 
 const people = [
@@ -62,6 +62,17 @@ describe("parseDue", () => {
     expect(parseDue("31/2", TODAY)).toBe(null);
     expect(parseDue("fix the crash", TODAY)).toBe(null);
   });
+  it("a version number is not a date", () => {
+    expect(parseDue("Riya please check the 3.4.1 build", TODAY)).toBe(null);
+    expect(parseDue("upload 3.4 to the store", TODAY)).toBe(null);
+    expect(parseDue("ship v1.20/12", TODAY)).toBe(null);
+    expect(parseDue("see 20/12/5/6", TODAY)).toBe(null);
+    expect(parseDue("before 20-12-2026", TODAY)).toBe("2026-12-20");
+    expect(parseDue("by 20/12.", TODAY)).toBe("2026-12-20");
+    expect(hasDue("Riya please check the 3.4.1 build")).toBe(false);
+    expect(hasDue("check build 2.10")).toBe(false);
+    expect(hasDue("before 20/12")).toBe(true);
+  });
 });
 
 describe("fallback suggestion", () => {
@@ -70,6 +81,11 @@ describe("fallback suggestion", () => {
     expect(cleanTitle("@Kunal can you update the store screenshots tomorrow?", people)).toBe("Update the store screenshots");
     const s = fallbackSuggestion({ body: "@Kunal can you update the store screenshots tomorrow", mentions: ["kunal"], sender_id: "riya" }, people, TODAY, "app1");
     expect(s).toMatchObject({ title: "Update the store screenshots", assignee_ids: ["kunal"], due_date: "2026-12-11", app_id: "app1", ai: false });
+  });
+  it("keeps a version number in the title and gives no due date for it", () => {
+    expect(cleanTitle("Riya please check the build 3.4.1", people)).toBe("Check the build 3.4.1");
+    const s = fallbackSuggestion({ body: "Riya please check the 3.4.1 build", mentions: [], sender_id: "kunal" }, people, TODAY, null);
+    expect(s.due_date).toBe(null);
   });
 });
 

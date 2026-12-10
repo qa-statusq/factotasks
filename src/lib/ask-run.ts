@@ -25,7 +25,7 @@ let vocabCache: { at: number; words: string[] } | null = null;
 const VOCAB_SKIP = new Set("the and for with from into that this will should have add make create new all are our use not app apps fix issue update task tasks screen check data user users list page option based when show change remove after before".split(" "));
 async function teamVocab(): Promise<string[]> {
   if (vocabCache && Date.now() - vocabCache.at < 30 * 60_000) return vocabCache.words;
-  const { data } = await getSupabase().from("tasks").select("title").order("updated_at", { ascending: false }).limit(1500);
+  const { data } = await getSupabase().from("tasks").select("title").order("updated_at", { ascending: false }).limit(1000);
   const count = new Map<string, number>();
   for (const r of (data ?? []) as { title: string }[]) {
     for (const w of new Set(r.title.split(/[^\p{L}\p{N}]+/u).filter((x) => x.length >= 3))) {
@@ -101,8 +101,9 @@ export function memberTaskFilter(uid: string, apps: string[]): string {
   return apps.length ? `app_ids.ov.{${apps.join(",")}},${general}` : general;
 }
 
-/** How many tasks a topic search scores (the newest first). */
-const TOPIC_POOL = 2000;
+/** How many tasks a topic search scores (the newest first), read PAGE at a time. */
+const TOPIC_POOL = 3000;
+const PAGE = 1000;
 
 /** "Best match: T-4 … — done on 28 Oct 2026." on top of the count line. */
 function topicAnswer(p: AskPlan, n: number, top: TaskCard | undefined, today: string): string {
@@ -122,16 +123,19 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
   const p: AskPlan = relaxed ? { ...p0, statuses: [], openOnly: false, overdue: false, doneFrom: null, doneTo: null, dueFrom: null, dueTo: null, type: null } : p0;
   const needTargets = !!p.platform;
   const select: string = ["task_card", p.personIds.length ? "task_assignees!inner(user_id)" : "", needTargets ? "task_targets!inner(app_id, platform)" : ""].filter(Boolean).join(", ");
-  let q = sb.from("tasks").select(select, { count: "exact" });
+  const memberApps = u.role !== "admin" ? ((await visibleAppIds(u)) ?? []) : null;
+  const statuses = effectiveStatuses(p);
+  const num = p.text ? /^#?T?-?(\d{1,9})$/i.exec(p.text) : null;
+  // The same filters for every page / attempt (a query builder can only be run once).
+  const build = (count: boolean) => {
+  let q = sb.from("tasks").select(select, count ? { count: "exact" } : undefined);
 
-  if (u.role !== "admin") {
-    const apps = (await visibleAppIds(u)) ?? [];
-    q = q.or(memberTaskFilter(u.uid, apps));
+  if (memberApps) {
+    q = q.or(memberTaskFilter(u.uid, memberApps));
     // An app the member isn't on never reaches here (their list holds only their apps) — but be sure.
-    if (p.appIds.some((id) => !apps.includes(id))) q = q.in("id", [NONE_ID]);
+    if (p.appIds.some((id) => !memberApps.includes(id))) q = q.in("id", [NONE_ID]);
   }
 
-  const statuses = effectiveStatuses(p);
   if (statuses) q = q.in("status", statuses);
   if (p.personIds.length) q = q.in("task_assignees.user_id", p.personIds);
   if (p.appIds.length) q = needTargets ? q.in("task_targets.app_id", p.appIds) : q.overlaps("app_ids", p.appIds);
@@ -142,15 +146,23 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
   if (p.dueFrom) q = q.gte("due_date", p.dueFrom);
   if (p.dueTo) q = q.lte("due_date", p.dueTo);
   if (p.overdue) q = q.lt("due_date", today);
+  if (num) q = q.eq("number", Number(num[1]));
+  return q;
+  };
   // A topic: matched loosely in JS over every task the other filters leave (typos, other word forms,
   // synonyms) — a team tracker holds hundreds, not millions. A T-number is an exact lookup.
-  const num = p.text ? /^#?T?-?(\d{1,9})$/i.exec(p.text) : null;
-  if (num) q = q.eq("number", Number(num[1]));
   const terms = p.text && !num ? topicTerms(p.text, p.keywords) : null;
   if (terms && terms.main.length + terms.extra.length) {
-    const { data, error } = await q.order("updated_at", { ascending: false }).limit(TOPIC_POOL);
-    if (error) throw error;
-    const ranked = rankByTopic(((data ?? []) as unknown as { task_card: TaskCard }[]).map((r) => r.task_card), terms);
+    // In pages: the database hands out at most 1000 rows per request.
+    const pool: TaskCard[] = [];
+    for (let from = 0; from < TOPIC_POOL; from += PAGE) {
+      const { data, error } = await build(false).order("updated_at", { ascending: false }).order("id").range(from, from + PAGE - 1);
+      if (error) throw error;
+      const rows = (data ?? []) as unknown as { task_card: TaskCard }[];
+      pool.push(...rows.map((r) => r.task_card));
+      if (rows.length < PAGE) break;
+    }
+    const ranked = rankByTopic(pool, terms);
     const narrowed = p.statuses.length || p.openOnly || p.overdue || p.doneFrom || p.doneTo || p.dueFrom || p.dueTo || p.type;
     if (!ranked.length && narrowed && !relaxed) {
       const wide = await runTasks(sb, u, p0, today, true);
@@ -162,6 +174,7 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
   }
 
   const finished = p.doneFrom || p.doneTo || (statuses?.length === 1 && statuses[0] === "done");
+  let q = build(true);
   if (p.sort === "due" || p.overdue || p.dueFrom || p.dueTo) q = q.order("due_date", { ascending: true, nullsFirst: false }).order("number", { ascending: false });
   else if (finished) q = q.order("completed_at", { ascending: p.sort === "oldest", nullsFirst: false });
   else q = q.order("updated_at", { ascending: p.sort === "oldest" });
@@ -289,33 +302,62 @@ export async function runDiscussions(sb: Sb, u: SessionUser, p: AskPlan, today: 
   });
   if (!recs.length) return { target: "discussions", answer: answerLine(p, 0, today), moments: [] };
   const byId = new Map(recs.map((r) => [r.id, r]));
-  const { data, error } = await sb.from("recording_transcripts").select("recording_id, pieces").in("recording_id", [...byId.keys()].slice(0, 300));
-  if (error) throw error;
-  const all: AskMoment[] = [];
-  for (const row of (data ?? []) as { recording_id: string; pieces: { topics?: RecordingTopic[] }[] | null }[]) {
-    const r = byId.get(row.recording_id);
-    if (!r) continue;
-    const m = meetingOf(r);
-    for (const t of (row.pieces ?? []).flatMap((x) => x.topics ?? [])) {
-      all.push({ recording_id: r.id, recording_name: r.name, meeting_id: m?.id ?? r.meeting_id, meeting_title: m?.title ?? null, held_at: m?.held_at ?? null, at: t.at, topic: t.topic, said: t.said, who: t.who ?? null });
+  const ids = [...byId.keys()].slice(0, 300);
+  // Finished recordings only (one still being worked on is the admins' business, as on its screen).
+  // (061) Just the topic list; before 061, read from the parts.
+  const lists = new Map<string, RecordingTopic[]>();
+  const light = await sb.from("recording_transcripts").select("recording_id, topics").in("recording_id", ids).eq("status", "done");
+  if (!light.error) {
+    for (const row of (light.data ?? []) as { recording_id: string; topics: RecordingTopic[] | null }[]) if (Array.isArray(row.topics)) lists.set(row.recording_id, row.topics);
+  }
+  const missing = light.error ? ids : ids.filter((id) => !lists.has(id));
+  if (missing.length) {
+    // Not in the column yet (before 061, or a recording being indexed part by part): what its parts have so far.
+    const { data, error } = await sb.from("recording_transcripts").select("recording_id, pieces").in("recording_id", missing).eq("status", "done");
+    if (error) throw error;
+    for (const row of (data ?? []) as { recording_id: string; pieces: { topics?: RecordingTopic[] }[] | null }[]) {
+      const ts = (row.pieces ?? []).flatMap((x) => x.topics ?? []);
+      if (ts.length) lists.set(row.recording_id, ts);
     }
   }
-  const indexed = new Set(all.map((x) => x.recording_id)).size;
+  const all: AskMoment[] = [];
+  for (const [id, ts] of lists) {
+    const r = byId.get(id)!;
+    const m = meetingOf(r);
+    for (const t of ts) all.push({ recording_id: r.id, recording_name: r.name, meeting_id: m?.id ?? r.meeting_id, meeting_title: m?.title ?? null, held_at: m?.held_at ?? null, at: t.at, topic: t.topic, said: t.said, who: t.who ?? null });
+  }
+  const indexed = lists.size;
+  // Who said it: only moments whose noted speaker fits (when any does) — "sir", "Kishanbhai", a first name.
+  const bySpeaker = p.speakers.length ? all.filter((x) => speakerFits(x.who, p.speakers)) : all;
+  const pool = bySpeaker.length ? bySpeaker : all;
+  const speakerMissed = p.speakers.length > 0 && !bySpeaker.length;
+  const newestFirst = (a: AskMoment, b: AskMoment) => (b.held_at ?? "").localeCompare(a.held_at ?? "") || a.at - b.at;
   const terms = p.text ? topicTerms(p.text, p.keywords) : null;
   let moments: AskMoment[];
   if (terms && terms.main.length + terms.extra.length) {
     // Title = the topic's name, description = what was said + who said it.
-    const rows = all.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}`, updated_at: x.held_at ?? "" }));
+    const rows = pool.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}`, updated_at: x.held_at ?? "" }));
     moments = rankByTopic(rows, terms).map((r) => r.x).slice(0, Math.min(p.limit, 20));
+  } else if (p.speakers.length && bySpeaker.length) {
+    // Only who: what that person said, newest meeting first.
+    moments = [...bySpeaker].sort(newestFirst).slice(0, Math.min(p.limit, 30));
   } else {
-    const newest = [...recs].sort((a, b) => (meetingOf(b)?.held_at ?? b.created_at).localeCompare(meetingOf(a)?.held_at ?? a.created_at)).find((r) => all.some((x) => x.recording_id === r.id));
+    const newest = [...recs].sort((a, b) => (meetingOf(b)?.held_at ?? b.created_at).localeCompare(meetingOf(a)?.held_at ?? a.created_at)).find((r) => lists.has(r.id));
     moments = newest ? all.filter((x) => x.recording_id === newest.id).sort((a, b) => a.at - b.at).slice(0, 50) : [];
   }
   const top = moments[0];
+  const who = p.speakers.length ? p.speakers.join(", ") : "";
   let answer: string;
   if (!indexed) answer = "These recordings aren't indexed by time yet — older ones are filled in automatically within a day or so.";
-  else if (!top) answer = `Nothing about “${p.text}” was found in the recordings${indexed < recs.length ? " indexed so far" : ""}.`;
-  else if (terms) answer = `At ${clockLabel(top.at)} in “${top.meeting_title ?? top.recording_name}”${top.who ? ` — ${top.who}` : ""}: ${top.said}${moments.length > 1 ? ` (+${moments.length - 1} more)` : ""}`;
+  else if (!top) answer = `Nothing about “${p.text || who}” was found in the recordings${indexed < recs.length ? " indexed so far" : ""}.`;
+  else if (terms || p.speakers.length) answer = `${speakerMissed ? `No moment is marked as said by ${who}; closest: ` : ""}At ${clockLabel(top.at)} in “${top.meeting_title ?? top.recording_name}”${top.who ? ` — ${top.who}` : ""}: ${top.said}${moments.length > 1 ? ` (+${moments.length - 1} more)` : ""}`;
   else answer = `${moments.length} topics discussed in “${top.meeting_title ?? top.recording_name}”.`;
   return { target: "discussions", answer, moments };
+}
+
+/** Does the time index's speaker fit who was asked about? Loose: "sir" ~ "Sir", "kishan" ~ "Kishanbhai". */
+export function speakerFits(who: string | null, asked: string[]): boolean {
+  if (!who) return false;
+  const w = who.toLowerCase().replace(/[^\p{L}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return asked.some((a) => a.split(" ").some((q) => q.length >= 2 && w.some((x) => x === q || (q.length >= 3 && (x.startsWith(q) || q.startsWith(x))))));
 }

@@ -153,7 +153,9 @@ function clean(
   const picked = Array.isArray(raw.assignees) ? [...new Set(raw.assignees.map(byName).filter((x): x is string => !!x))].slice(0, 5) : [];
   const appName = oneLine(raw.app, 120).toLowerCase();
   const app = (appName && ctx.apps.find((a) => a.name.toLowerCase() === appName)?.id) || ctx.chatApp;
-  const due = typeof raw.due === "string" && isYmd(raw.due) && raw.due >= ctx.today ? raw.due : ctx.fallback.due_date;
+  // The AI answered: its "no deadline" stands (the word rules misread things like "3.4.1 build" as dates);
+  // the rules' date is used only when the AI call failed (the catch above returns the whole fallback).
+  const due = typeof raw.due === "string" && isYmd(raw.due) && raw.due >= ctx.today ? raw.due : null;
   const type = typeof raw.type === "string" && (TASK_TYPES as readonly string[]).includes(raw.type) ? (raw.type as TaskType) : null;
   return {
     title,

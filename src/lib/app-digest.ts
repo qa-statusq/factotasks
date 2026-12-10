@@ -1,4 +1,4 @@
-import { getSupabase } from "./supabase";
+import { getSupabase, selectPaged } from "./supabase";
 import { getSettings } from "./settings";
 import { announceInAppChat } from "./chat/announce";
 import { generate, geminiConfigured } from "./gemini";
@@ -140,11 +140,13 @@ export async function collectWeeks(win: DigestWindow): Promise<Map<string, AppWe
   }
   const ids = [...out.keys()];
   if (!ids.length) return out;
+  // Task lists are read page by page: PostgREST cuts any answer at 1000 rows without saying so, which would
+  // quietly drop the latest-due open tasks (and done / created ones) on a busy week.
   const [done, rels, open, created] = await Promise.all([
-    sb.from("tasks").select("number, title, app_ids, completed_at").eq("status", "done").gte("completed_at", win.weekStart).overlaps("app_ids", ids).order("completed_at", { ascending: false }).limit(2000),
+    selectPaged((from, to) => sb.from("tasks").select("number, title, app_ids, completed_at").eq("status", "done").gte("completed_at", win.weekStart).overlaps("app_ids", ids).order("completed_at", { ascending: false }).order("number").range(from, to), 3000),
     sb.from("releases").select("app_id, platform, version_name, released_at").eq("status", "released").in("app_id", ids).or(`released_at.gte.${win.weekStart},marked_released_at.gte.${win.weekStart}`).order("released_at", { ascending: true }).limit(500),
-    sb.from("tasks").select("number, title, status, due_date, priority, app_ids").in("status", [...OPEN_STATUSES]).overlaps("app_ids", ids).or(`due_date.lte.${win.nextTo},status.eq.on_hold`).order("due_date", { ascending: true, nullsFirst: false }).limit(3000),
-    sb.from("tasks").select("app_ids").gte("created_at", win.weekStart).overlaps("app_ids", ids).limit(3000),
+    selectPaged((from, to) => sb.from("tasks").select("number, title, status, due_date, priority, app_ids").in("status", [...OPEN_STATUSES]).overlaps("app_ids", ids).or(`due_date.lte.${win.nextTo},status.eq.on_hold`).order("due_date", { ascending: true, nullsFirst: false }).order("number").range(from, to), 5000),
+    selectPaged((from, to) => sb.from("tasks").select("app_ids").gte("created_at", win.weekStart).overlaps("app_ids", ids).order("number").range(from, to), 5000),
   ]);
   for (const r of [done, rels, open, created]) if (r.error) throw r.error;
   const each = (ids: unknown, fn: (w: AppWeek) => void) => {
@@ -173,6 +175,12 @@ export async function collectWeeks(win: DigestWindow): Promise<Map<string, AppWe
   }
   for (const t of created.data || []) each(t.app_ids, (w) => (w.created += 1));
   return out;
+}
+
+/** The week already claimed (null: none or unreadable — the claim itself still decides). */
+async function claimedWeek(): Promise<string | null> {
+  const { data } = await getSupabase().from("app_settings").select("value").eq("key", "app_digest_week").maybeSingle();
+  return typeof data?.value === "string" ? data.value : null;
 }
 
 /** Claim this week's digest. true = this run posts it. Without 058: never (no double posts). */
@@ -204,9 +212,12 @@ export async function runWeeklyDigest(opts: { dryRun?: boolean; force?: boolean;
   const res: DigestResult = { week: win.week, ran: false, posted: [], skipped: [] };
   if (!win.due && !(opts.dryRun && opts.force)) return { ...res, reason: "not Friday evening" };
   if ((await getSettings(true)).chat_access === "off") return { ...res, reason: "chat is off" };
+  // Collect first, claim after: a failed read (it throws) leaves the week unclaimed, so the next cron run
+  // tries again instead of the week passing with no digest. A plain look first spares the reads once posted.
+  if (!opts.dryRun && (await claimedWeek()) === win.week) return { ...res, reason: "already posted this week" };
+  const weeks = await collectWeeks(win);
   if (!opts.dryRun && !(await claimWeek(win.week))) return { ...res, reason: "already posted this week" };
   res.ran = true;
-  const weeks = await collectWeeks(win);
   const active = [...weeks.entries()].filter(([, w]) => {
     if (hasActivity(w)) return true;
     res.skipped.push(w.app);

@@ -35,7 +35,11 @@ export async function notifyUsers(input: {
       });
     }
     if (!rows.length) return;
-    await getSupabase().from("notifications").insert(rows);
+    // (060) The Inbox row leads where the push does (rows without a task: "My day" and the like).
+    const url = input.url?.slice(0, 500);
+    const { error } = await getSupabase().from("notifications").insert(rows.map((r) => (url ? { ...r, url } : r)));
+    // Before 060 there is no url column: the row still goes in, without it.
+    if (error && url && /url/i.test(error.message ?? "")) await getSupabase().from("notifications").insert(rows);
     const cat = categoryOf(input.kind);
     await pushToUsers(
       [...seen],

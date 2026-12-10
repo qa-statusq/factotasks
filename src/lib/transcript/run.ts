@@ -47,6 +47,8 @@ interface Piece {
   gist?: string;
   /** What was discussed when (seconds from the RECORDING's start). Missing on parts made before topics. */
   topics?: RecordingTopic[];
+  /** Topic-only listens that failed (older recordings): after TOPIC_TRIES the part is given up (topics: []). */
+  tt?: number;
   /** Format: 2 = owners and apps checked against the meeting. Older parts are done again. */
   v?: number;
   /** Rows made before action-items-only carried a transcript text: they are started over. */
@@ -107,6 +109,23 @@ function pausedUntil(error: string | null): number | null {
 }
 const istClock = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" });
 
+/** Every part's topics in time order; null while any part still lacks them (not indexed yet). */
+function allTopics(pieces: Piece[], count: number): RecordingTopic[] | null {
+  if (pieces.filter((p) => Array.isArray(p.topics)).length < count) return null;
+  return pieces.flatMap((p) => p.topics ?? []).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * (061) The whole recording's topics in their own column, so a search reads a few KB instead of every
+ * part's points. Written once every part has its topics; null = not indexed yet. Quietly skipped
+ * before 061 (the search then reads the parts).
+ */
+async function syncTopicsColumn(id: string, pieces: Piece[], count: number): Promise<void> {
+  const topics = allTopics(pieces, count);
+  const { error } = await getSupabase().from("recording_transcripts").update({ topics }).eq("recording_id", id);
+  if (error && !/topics/.test(error.message)) console.error("[transcript] saving the topic list failed:", error.message);
+}
+
 /** Points so far (while running: the pieces' points in order; once done: the merged list). */
 export function shapeTranscript(r: Row): RecordingTranscript {
   const t = r.status === "running" ? tryInfo(r.error) : null;
@@ -121,7 +140,7 @@ export function shapeTranscript(r: Row): RecordingTranscript {
     total: r.piece_count + merge,
     done: Math.min(r.piece_count, pieces.filter(current).length) + (r.status === "done" ? merge : 0),
     action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? []),
-    topics: pieces.flatMap((p) => p.topics ?? []).sort((a, b) => a.at - b.at),
+    topics: allTopics(pieces, r.piece_count),
     error: r.status === "running" ? null : r.error,
     note:
       pause && pause > Date.now()
@@ -146,6 +165,7 @@ export async function startTranscript(rec: TranscribableRecording, uid: string):
   const row = { recording_id: rec.id, status: "running", piece_sec: PIECE_SEC, piece_count, pieces: [], summary: null, action_items: [], error: null, model: geminiModel(), created_by: uid };
   const { data, error } = await getSupabase().from("recording_transcripts").upsert(row, { onConflict: "recording_id" }).select(COLS).single();
   if (error || !data) throw new TranscriptError("Couldn't start", 500);
+  await syncTopicsColumn(rec.id, [], piece_count);
   return data as Row;
 }
 
@@ -252,15 +272,15 @@ async function meetingInfo(meetingId: string | null): Promise<MeetingInfo> {
 
 
 const RULES = [
-  "Write each point in SIMPLE, everyday English, the way a team member writes a task for the team — plain words, no formal or fancy vocabulary. Translate the MEANING of what was said, not word by word, and keep the team's own English terms exactly as spoken (screen names, report names, feature names, product words).",
-  "Keep the context that makes the point useful: WHAT exactly, WHERE (which screen, report, module or app) and any condition or reason that was said. A point must make sense to someone who was not in the meeting.",
-  'One point = one thing to do or one decision. Short and specific: start a task with a verb ("Add store listing translations for Indian languages"); state a decision plainly ("Rotational shift will not be added for now").',
+  "Write each point in clear, professional, plain English — complete sentences, neutral tone, everyday words the whole team understands (no fancy or formal vocabulary, no slang). Translate the MEANING of what was said, not word by word, and keep the team's own English terms exactly as spoken (screen names, report names, feature names, product words).",
+  "Give each point enough context to be understood in ONE read by someone who was not in the meeting: WHAT exactly, WHERE (which screen, report, module or app), and the condition, reason or expected result when it was said. Slightly detailed, never padded.",
+  'One point = one thing to do or one decision. Specific and complete: start a task with a verb ("Add Gujarati and Hindi translations to the Play Store listing of InOut"); state a decision plainly with its reason when one was given ("Rotational shift will not be added for now, as no client has asked for it").',
   'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name or a person\'s name.',
   "owner: ONLY when the meeting clearly says who will do it — the person is named or directly addressed for that task — AND that person is in the meeting's people list below; write the name exactly as in the list. If it isn't clear, or the person isn't in the list, null. Never guess an owner.",
   "app: ONLY when the point is clearly about one specific app that was named for it, and that app is in the meeting's app list below; write it exactly as in the list. A point about several apps, the team, marketing in general, or anything unclear: null. Never put an app on every point.",
   'due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
-  'A task also gets: title = the task\'s title, one short line (at most ~12 words) starting with a verb, no full stop, not starting with a person or app name; description = 1-3 short sentences with the details said that the title doesn\'t carry (what exactly, which screen, conditions, expected result, who provides what), "" when the title says it all — never add what wasn\'t said; type = feature (new screen/option/function), bug (something broken), improvement (change something that works), design, qa (testing), release (build, store upload), research (compare, explore, decide), marketing, or other; scope = "app" only when the work changes that app itself so it ships in its next release, else "general" (research, testing, design, documents, server or panel work, follow-ups). A decision: title and description "", type "other", scope "general".',
+  'A task also gets: title = the task\'s title: one clear line of about 8-14 words, starting with a verb and naming what AND where (the screen, report, module or feature), so it is understood without the description; no full stop, not starting with a person or app name; description = 2-4 short, professional sentences a teammate who missed the meeting understands in one read: what exactly has to be done or changed, where, the reason or condition, and the expected result or who provides what — only details that were said, nothing padded or guessed; "" only when nothing more was said; type = feature (new screen/option/function), bug (something broken), improvement (change something that works), design, qa (testing), release (build, store upload), research (compare, explore, decide), marketing, or other; scope = "app" only when the work changes that app itself so it ships in its next release, else "general" (research, testing, design, documents, server or panel work, follow-ups). A decision: title and description "", type "other", scope "general".',
 ];
 
 /** The time index: written first, so the points are picked from an understood meeting. */
@@ -499,10 +519,23 @@ async function savePiece(id: string, piece: Piece): Promise<Row> {
 }
 
 async function finish(id: string, items: Item[]): Promise<Row> {
-  const { data, error } = await getSupabase().from("recording_transcripts").update({ status: "done", summary: null, action_items: items.map(safeItem), error: null }).eq("recording_id", id).select(COLS).maybeSingle();
-  if (error) console.error("[transcript] saving the list failed:", error.message);
-  if (error || !data) throw new SaveError("Couldn't save the list — it will try again");
-  return data as Row;
+  // Restarted or cancelled while the final list was being made: that run is gone — never write its
+  // list over the new one (a restart empties the parts; compare-and-set catches anything in between).
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const cur = await loadTranscript(id);
+    if (!cur) throw new TranscriptError("It was removed", 409);
+    if (cur.status !== "running" || cur.pieces.length < cur.piece_count) return cur;
+    const { data, error } = await getSupabase().from("recording_transcripts").update({ status: "done", summary: null, action_items: items.map(safeItem), error: null }).eq("recording_id", id).eq("updated_at", cur.updated_at).select(COLS).maybeSingle();
+    if (error) {
+      console.error("[transcript] saving the list failed:", error.message);
+      throw new SaveError("Couldn't save the list — it will try again");
+    }
+    if (data) {
+      await syncTopicsColumn(id, (data as Row).pieces, (data as Row).piece_count);
+      return data as Row;
+    }
+  }
+  throw new SaveError("Couldn't save the list — it will try again");
 }
 
 /** One piece: its audio → the AI → its points, saved (a part with no sound is saved with none). */
@@ -608,14 +641,14 @@ async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise
  * limit, a busy model) and storage hiccups are thrown for the caller to retry later; anything else
  * marks it failed.
  */
-export async function step(rec: TranscribableRecording): Promise<StepResult> {
+export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGET_MS): Promise<StepResult> {
   const sb = getSupabase();
   let row = await loadTranscript(rec.id);
   if (!row) throw new TranscriptError("Nothing has been started", 404);
   if (row.status !== "running") return { row };
   if (working.has(rec.id)) return { row, busy: true };
   working.add(rec.id);
-  const deadline = Date.now() + REQUEST_BUDGET_MS;
+  const deadline = Date.now() + Math.min(budgetMs, REQUEST_BUDGET_MS);
   let unit = -2; // the first part being worked on (-1 = the final list), for the try count
   try {
     // Pieces from before action-items-only carried a transcript text: start those over.
@@ -677,52 +710,75 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   }
 }
 
+/** A part whose topic-only listen failed this many times is given up (saved with no topics). */
+const TOPIC_TRIES = 3;
+
 /**
  * Recordings made before the time index: each part is listened to ONCE more for its topics only (the
- * action items people already used stay exactly as they are). The cron's spare time, a few parts per
- * run; a used-up day's allowance stops it until the next run.
+ * action items people already used stay exactly as they are). The cron's spare time: a few parts per
+ * run, oldest first; any free-allowance limit stops it until the next run, and a part that keeps
+ * failing is given up after TOPIC_TRIES — so it can never eat the allowance real meetings need.
  */
 export async function indexOldTopics(maxParts = 4, deadlineMs = 150_000): Promise<number> {
   const until = Date.now() + deadlineMs;
-  const { data } = await getSupabase().from("recording_transcripts").select("recording_id, piece_count, pieces").eq("status", "done").order("updated_at", { ascending: false }).limit(200);
+  const sb = getSupabase();
+  // (061) Only rows still missing their topic list; before 061, the done rows (light enough at this team's size).
+  let res = await sb.from("recording_transcripts").select("recording_id, piece_count, pieces").eq("status", "done").is("topics", null).order("updated_at", { ascending: true }).limit(20);
+  if (res.error) res = await sb.from("recording_transcripts").select("recording_id, piece_count, pieces").eq("status", "done").order("updated_at", { ascending: true }).limit(200);
+  if (res.error) throw res.error;
   const jobs: { id: string; i: number }[] = [];
-  for (const r of (data ?? []) as { recording_id: string; piece_count: number; pieces: Piece[] }[]) {
-    for (let i = 0; i < r.piece_count; i++) {
-      const p = (r.pieces ?? []).find((x) => x.i === i);
-      if (!p || !Array.isArray(p.topics)) jobs.push({ id: r.recording_id, i });
-    }
+  for (const r of (res.data ?? []) as { recording_id: string; piece_count: number; pieces: Piece[] }[]) {
+    const missing = Array.from({ length: r.piece_count }, (_, i) => i).filter((i) => !Array.isArray((r.pieces ?? []).find((x) => x.i === i)?.topics));
+    // Indexed before 061 (or the column write was missed): just fill the column in.
+    if (!missing.length) await syncTopicsColumn(r.recording_id, r.pieces ?? [], r.piece_count);
+    for (const i of missing) jobs.push({ id: r.recording_id, i });
   }
   let done = 0;
-  for (let k = 0; k < jobs.length && done < maxParts && Date.now() < until - 60_000; ) {
+  for (let k = 0; k < jobs.length && done < maxParts && Date.now() < until - 90_000; ) {
     const batch = jobs.slice(k, k + Math.min(PARALLEL, maxParts - done));
     k += batch.length;
     const results = await Promise.allSettled(batch.map((j, slot) => topicsFor(j.id, j.i, until, slot)));
-    done += results.filter((x) => x.status === "fulfilled" && x.value).length;
-    const daily = results.some((x) => x.status === "rejected" && x.reason instanceof GeminiError && x.reason.status === 429 && x.reason.daily);
-    if (daily) break;
+    done += batch.length;
     for (const x of results) if (x.status === "rejected" && !(x.reason instanceof GeminiError) && !(x.reason instanceof DriveError)) console.error("[transcript] topics:", x.reason);
+    // Google says slow down (minute or day): stop here, the next run goes on.
+    if (results.some((x) => x.status === "rejected" && x.reason instanceof GeminiError && x.reason.status === 429)) break;
   }
   return done;
 }
 
-/** One old part → its topics, saved into that part (true when saved). */
+/** One old part → its topics, saved into that part (a failure is counted on the part, then rethrown). */
 async function topicsFor(id: string, i: number, deadline: number, slot: number): Promise<boolean> {
   if (working.has(id)) return false;
   const rec = await transcribableById(id);
   if (!rec) return false;
   const row = await loadTranscript(id);
   if (!row || row.status !== "done") return false;
-  const topics = await listenForTopics(rec, i, row.piece_count, row.piece_sec, deadline, slot);
+  let topics: RecordingTopic[] | null = null;
+  let failure: unknown = null;
+  try {
+    topics = await listenForTopics(rec, i, row.piece_count, row.piece_sec, deadline, slot);
+  } catch (e) {
+    failure = e;
+  }
+  // A day's limit is no fault of the part: nothing is counted.
+  if (failure instanceof GeminiError && failure.status === 429 && failure.daily) throw failure;
   // Into that part only, and only if nobody changed the row meanwhile (a redo or another runner).
   for (let attempt = 0; attempt < 5; attempt++) {
     const cur = await loadTranscript(id);
     if (!cur || cur.status !== "done") return false;
     const has = cur.pieces.find((p) => p.i === i);
     if (has && Array.isArray(has.topics)) return false;
-    const pieces = has ? cur.pieces.map((p) => (p.i === i ? { ...p, topics } : p)) : [...cur.pieces, { i, items: [], topics, v: PIECE_FORMAT }];
+    const tries = (has?.tt ?? 0) + (failure ? 1 : 0);
+    const patch: Partial<Piece> = failure ? (tries >= TOPIC_TRIES ? { topics: [], tt: tries } : { tt: tries }) : { topics: topics ?? [] };
+    const pieces = has ? cur.pieces.map((p) => (p.i === i ? { ...p, ...patch } : p)) : [...cur.pieces, { i, items: [], v: PIECE_FORMAT, ...patch }];
     const { data } = await getSupabase().from("recording_transcripts").update({ pieces }).eq("recording_id", id).eq("updated_at", cur.updated_at).select("recording_id").maybeSingle();
-    if (data) return true;
+    if (data) {
+      await syncTopicsColumn(id, pieces, cur.piece_count);
+      if (failure) throw failure;
+      return true;
+    }
   }
+  if (failure) throw failure;
   return false;
 }
 
@@ -781,8 +837,9 @@ export async function advanceIdle(maxJobs = 2, idleMs = 8 * 60_000, deadlineMs =
     const rec = await transcribableById(r.recording_id as string);
     if (!rec) continue;
     try {
-      while (Date.now() < until) {
-        const out = await step(rec);
+      // A unit gets only the time that is left, and none starts with too little to listen to a part.
+      while (until - Date.now() > 90_000) {
+        const out = await step(rec, until - Date.now());
         moved++;
         if (out.busy || out.row.status !== "running") break;
       }

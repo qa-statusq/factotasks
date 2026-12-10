@@ -136,17 +136,25 @@ function GivenTasksCard({
   // Before the list is checked: a MOM written from the recording's action items alone.
   async function momFromActions() {
     if (momBusy) return;
-    if (
-      momDraft &&
-      !(await confirm({
+    const askReplace = () =>
+      confirm({
         title: "Replace the MOM draft?",
         message: "The draft is written again from the action items only; edits you made to its lines are replaced.",
         confirmLabel: "Write it again",
-      }))
-    )
-      return;
+      });
+    if (momDraft && !(await askReplace())) return;
+    type Res = { mom?: { draft?: { warning?: string | null } | null }; error?: string; code?: string };
+    // The MOM's own options (complete-by date, switches) are kept; a draft made meanwhile in another tab is asked about first.
+    const send = (replace: boolean) => postJson<Res>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only", keep_settings: true, if_no_draft: !replace }, "POST", 125_000);
     setMomBusy(true);
-    const r = await postJson<{ mom?: { draft?: { warning?: string | null } | null }; error?: string }>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only" }, "POST", 125_000);
+    let r = await send(momDraft);
+    if (r.status === 409 && r.data?.code === "draft_exists") {
+      setMomBusy(false);
+      onMom?.();
+      if (!(await askReplace())) return;
+      setMomBusy(true);
+      r = await send(true);
+    }
     setMomBusy(false);
     if (!r.ok || !r.data?.mom) return toast(r.data?.error || "Couldn't make the MOM", "error");
     onMom?.();

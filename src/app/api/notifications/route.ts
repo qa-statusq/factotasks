@@ -19,19 +19,24 @@ async function handleGET(req: NextRequest) {
   const before = sp.get("before");
   const sb = getSupabase();
 
-  let list = sb
-    .from("notifications")
-    .select(`id, kind, task_id, message, read_at, created_at, actor:users!notifications_actor_id_fkey(${USER_BRIEF_COLS}), task:tasks(id, number, title, status)`)
-    .eq("user_id", u.uid)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
-  const beforeId = sp.get("before_id");
-  if (before && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(before)) {
-    // Keyset on (created_at, id): rows sharing the boundary instant still page.
-    if (beforeId && /^[0-9a-f-]{36}$/i.test(beforeId)) list = list.or(`created_at.lt."${before}",and(created_at.eq."${before}",id.lt."${beforeId}")`);
-    else list = list.lt("created_at", before);
-  }
+  // (060) `url`: where a row without a task leads. Before 060 the column is missing: asked again without it.
+  const page = (withUrl: boolean) => {
+    let list = sb
+      .from("notifications")
+      .select(`id, kind, task_id, message, read_at, created_at,${withUrl ? " url," : ""} actor:users!notifications_actor_id_fkey(${USER_BRIEF_COLS}), task:tasks(id, number, title, status)`)
+      .eq("user_id", u.uid)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1);
+    const beforeId = sp.get("before_id");
+    if (before && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(before)) {
+      // Keyset on (created_at, id): rows sharing the boundary instant still page.
+      if (beforeId && /^[0-9a-f-]{36}$/i.test(beforeId)) list = list.or(`created_at.lt."${before}",and(created_at.eq."${before}",id.lt."${beforeId}")`);
+      else list = list.lt("created_at", before);
+    }
+    return list;
+  };
+  const list = page(true).then(async (r) => (r.error && /url/i.test(r.error.message ?? "") ? await page(false) : r));
 
   const [unreadRes, approvalsRes, releaseReqRes, listRes] = await Promise.all([
     sb.from("notifications").select("id", { count: "exact", head: true }).eq("user_id", u.uid).is("read_at", null),
@@ -47,6 +52,7 @@ async function handleGET(req: NextRequest) {
     kind: r.kind,
     task_id: r.task_id ?? null,
     message: r.message,
+    url: typeof r.url === "string" && r.url.startsWith("/") && !r.url.startsWith("//") ? r.url : null,
     read_at: r.read_at ?? null,
     created_at: r.created_at,
     actor: embeddedUser(r.actor),

@@ -1,4 +1,4 @@
-import { getSupabase } from "./supabase";
+import { getSupabase, selectPaged } from "./supabase";
 import { notifyUsers } from "./notify";
 import { taskRef } from "./domain";
 import { workSeconds, WORK_DAY_SECONDS } from "./work-time";
@@ -54,11 +54,17 @@ const chunks = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.leng
  */
 export async function loadStaleTasks(days: number, now = Date.now()): Promise<{ stale: StaleTask[]; nudges: boolean }> {
   const sb = getSupabase();
-  const { data, error } = await sb
-    .from("tasks")
-    .select("id, number, title, assignee_ids, updated_at, status_since, requested_status, app:apps(status)")
-    .eq("status", "in_progress")
-    .limit(3000);
+  // Page by page: PostgREST cuts an answer at 1000 rows without an error.
+  const { data, error } = await selectPaged(
+    (from, to) =>
+      sb
+        .from("tasks")
+        .select("id, number, title, assignee_ids, updated_at, status_since, requested_status, app:apps(status)")
+        .eq("status", "in_progress")
+        .order("number")
+        .range(from, to),
+    5000
+  );
   if (error) throw error;
   // First cut on the task's own times: anything changed recently is not stale whatever its comments say.
   const cand = (data || [])
@@ -86,7 +92,8 @@ export async function loadStaleTasks(days: number, now = Date.now()): Promise<{ 
     chunks(ids, 120).map(async (part) => {
       const since = new Date(Math.min(...part.map((id) => byId.get(id)!.last))).toISOString();
       const [c, n] = await Promise.all([
-        sb.from("task_comments").select("task_id, created_at").in("task_id", part).gt("created_at", since).limit(5000),
+        // All pages (a busy task's comments could fill the first 1000 and hide another task's newest one).
+        selectPaged((from, to) => sb.from("task_comments").select("task_id, created_at").in("task_id", part).gt("created_at", since).order("created_at", { ascending: false }).order("id").range(from, to), 10_000),
         sb.from("task_nudges").select("task_id, nudged_at, touched_at").in("task_id", part),
       ]);
       if (c.error) throw c.error;

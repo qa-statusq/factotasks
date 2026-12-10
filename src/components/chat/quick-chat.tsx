@@ -8,7 +8,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { IconApps, IconBellOff, IconChat, IconChevronDown, IconCircleDot, IconExternal, IconPin, IconPlus, IconSearch, IconUser, IconUsers, IconX } from "@/components/ui/icons";
 import { chatIsMuted, prefetchChat, refreshList, unreadTotal, useChatStore } from "@/lib/chat/client";
-import { clearDockJump, closeDockChat, openInDock, pruneDock, setDockMin, setDockPanel, useDock } from "@/lib/chat/dock";
+import { clearDockJump, closeDockChat, consumeDockFocus, openInDock, pruneDock, setDockMin, setDockPanel, useDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatSummary } from "@/lib/chat/types";
 import type { UserBrief } from "@/lib/types";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
@@ -205,12 +205,16 @@ function DockWindowFrame({ id, chat, folded, focusAt, jumpSeq, onOpenFull }: { i
   // Opened (or picked again from the list): its message box takes the focus, and an already open one glows once.
   useEffect(() => {
     if (!focusAt || folded) return;
-    const t = window.setTimeout(() => box.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true }), 60);
+    const t = window.setTimeout(() => {
+      box.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true });
+      // Used once: a later remount (another page) leaves the focus where the person put it.
+      consumeDockFocus(id);
+    }, 60);
     // A short glow (Web Animations: no re-render, transform-free, ends by itself).
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       box.current?.animate([{ outline: "3px solid color-mix(in srgb, var(--color-ink) 22%, transparent)" }, { outline: "3px solid transparent" }], { duration: 700, easing: "ease-out" });
     return () => window.clearTimeout(t);
-  }, [focusAt, folded]);
+  }, [focusAt, folded, id]);
   const title = chat ? chatTitle(chat, me?.id) : "Chat";
 
   if (folded) {

@@ -212,14 +212,18 @@ function MediaPlayer({ r, start = 0, seek }: { r: Recording; start?: number; see
       setPreparing(false);
       if (!built) return;
       const el = ref.current;
-      resume.current = el ? { t: el.currentTime, playing: !el.paused } : null;
+      // Made seekable before the first load finished: the asked-for moment still wins (and it plays).
+      if (!started.current && start > 0) {
+        started.current = true;
+        resume.current = { t: start, playing: true };
+      } else resume.current = el ? { t: el.currentTime, playing: !el.paused } : null;
       setRev((x) => x + 1);
     });
     return () => {
       alive = false;
       window.clearTimeout(slow);
     };
-  }, [r.id]);
+  }, [r.id, start]);
   const src = `/api/recordings/${r.id}/stream${rev ? `?v=${rev}` : ""}`;
   const onLoaded = () => {
     const el = ref.current;
@@ -303,7 +307,8 @@ function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => v
 function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) => void }) {
   const ready = r.transcript_status === "done";
   const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(ready ? `/api/recordings/${r.id}/transcript` : null);
-  const topics = data?.transcript?.topics ?? [];
+  const indexed = data?.transcript?.topics ?? null;
+  const topics = indexed ?? [];
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState<{ q: string; loading: boolean; answer?: string; hits?: RecordingTopic[] } | null>(null);
   const [at, setAt] = useState<number | null>(null);
@@ -321,9 +326,8 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
   }
 
   if (!ready || !data) return null;
-  if (!topics.length) {
-    return <p className="mt-3 text-[12px] text-ink-subtle">The list of what was discussed when is being prepared for this recording — check back later.</p>;
-  }
+  if (!indexed) return <p className="mt-3 text-[12px] text-ink-subtle">The list of what was discussed when is being prepared for this recording — check back later.</p>;
+  if (!topics.length) return <p className="mt-3 text-[12px] text-ink-subtle">No topics could be picked out of this recording.</p>;
   return (
     <section className="mt-4 flex flex-col gap-2" aria-label="What was discussed when">
       <div className="flex items-center justify-between gap-2">

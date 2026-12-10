@@ -72,6 +72,8 @@ export interface AskPlan {
   limit: number;
   /** Names the question used that match nobody here: nothing is searched then (never "everyone"). */
   unknown: string[];
+  /** Discussions: who said it, as asked ("sir", "Kishanbhai") — matched against the time index's speaker. */
+  speakers: string[];
   /** Discussions: only this recording. */
   recordingId?: string | null;
 }
@@ -239,7 +241,14 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
   if (ctx.recordingId) target = "discussions";
   // Discussions: a speaker is a word to look for (the time index notes who spoke when it was clear), never a filter.
   const speakers = target === "discussions" ? strList(o.people) : [];
-  if (target === "discussions") o.people = [];
+  // Discussions: an app is a word in what was said, never a filter (the recording is visible either way).
+  const appWords = target === "discussions" ? strList(o.apps) : [];
+  if (target === "discussions") {
+    o.people = [];
+    o.apps = [];
+    // From one recording's player the recording is the scope: a date the AI guessed must not hide it.
+    if (ctx.recordingId) o.date_from = o.date_to = "";
+  }
   const unknown: string[] = [];
 
   const personIds: string[] = [];
@@ -295,7 +304,8 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
     type,
     platform,
     text: str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim(),
-    keywords: [...strList(o.keywords, 15), ...speakers].map((k) => norm(k)).filter(Boolean),
+    keywords: [...strList(o.keywords, 15), ...appWords].map((k) => norm(k)).filter(Boolean),
+    speakers: speakers.map((k) => norm(k)).filter(Boolean),
     about: o.about === "decisions" ? "decisions" : "list",
     sort: o.sort === "due" || o.sort === "oldest" ? o.sort : "recent",
     limit: Math.min(50, Math.max(1, lim)),

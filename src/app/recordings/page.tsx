@@ -46,14 +46,17 @@ function RecordingsView() {
   const playId = sp.get("play");
   const playAt = Math.max(0, Number(sp.get("t")) || 0);
   const closeOpenAt = () => router.replace("/recordings", { scroll: false });
-  const openRec = playId && data ? (data.recordings ?? []).find((r) => r.id === playId) ?? null : null;
+  const inList = playId && data ? (data.recordings ?? []).find((r) => r.id === playId) ?? null : null;
+  // Not in the list (an older one, or a list shown from cache before it refreshed): ask for that one recording.
+  const single = useCachedFetch<{ recording: Recording }>(playId && data && !inList && !loading ? `/api/recordings/${playId}` : null);
+  const openRec = inList ?? single.data?.recording ?? null;
   const warned = useRef<string | null>(null);
   useEffect(() => {
-    if (!playId || !data || openRec || warned.current === playId) return;
+    if (!playId || openRec || !single.error || warned.current === playId) return;
     warned.current = playId;
     toast("That recording isn't available to you", "error");
     router.replace("/recordings", { scroll: false });
-  }, [playId, data, openRec, toast, router]);
+  }, [playId, openRec, single.error, toast, router]);
 
   const all = useMemo(() => data?.recordings ?? [], [data]);
   const seriesOptions = useMemo(() => {

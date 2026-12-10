@@ -123,7 +123,7 @@ export interface MomView {
   making: { by: string; at: string } | null;
 }
 
-type Fail = { error: string; status: number };
+type Fail = { error: string; status: number; code?: string };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -209,30 +209,30 @@ const generalLabel = (tpl: MomTemplate) => (tpl === "points" ? "General Action P
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 const hashOf = (t: TaskCard, tpl: MomTemplate) => createHash("sha1").update(`${STYLE_VERSION}|${tpl}|${t.title}\n${t.description ?? ""}`).digest("hex").slice(0, 16);
 /** Bumped when the wording rules change, so cached lines are written again. */
-const STYLE_VERSION = 2;
+const STYLE_VERSION = 3;
 
 /** Shared by both formats: stay with what the task's creator wrote, in plain words. */
 const PLAIN = `- Stay close to the creator's OWN words: keep their terms, screen / report / feature / module names, app names, people, numbers, prices, versions, dates and platforms exactly as written. Do NOT swap their words for fancier or more formal ones, and do NOT make the line more general or abstract than the task.
-- Use the description only to add a detail the title needs to be understood (which screen, which report, who provides what, a condition). Never drop a concrete detail of the title.
-- Fix spelling and grammar, write out obvious short forms, make it a complete sentence. A title that is already clear stays almost as it is.
+- The reader was not in the meeting and reads each line once: use the description to add the one or two details that make the line clear on its own — what exactly, where (screen, report, module), the condition or reason, the expected result, who provides what. Never drop a concrete detail of the title, and never pad.
+- Professional, neutral tone; fix spelling and grammar, write out obvious short forms, write complete sentences.
 - Plain, common words the whole team understands ("add", "show", "fix", "check", "remove", "change", "discuss", "finalise", "decide") — never "facilitate", "leverage", "streamline", "robust", "seamless", "ensure", "comprehensive", "utilise".
 - No emojis, no markdown, no status words ("pending", "in progress"). Never invent anything that is not in the title or description.`;
 
 const STYLE = `Turn each task of a meeting into ONE line for the Minutes of Meeting mail. The line says what the task's creator meant, in simple English.
 Rules:
 ${PLAIN}
-- Start with a verb (or a noun phrase for a feature) and end with a period; at most about 25 words.
+- Start with a verb (or a noun phrase for a feature) and end with a period; usually 15-35 words — one sentence, or two when the detail needs it.
 Examples (task → line):
-  "liveness check approach finalisation" → "Finalise the approach for the liveness check."
-  "overtime col in monthly report" → "Add the overtime column in the Monthly Report."
-  "bday app icon - another variant + ab test" → "Update the app icon with another variant for the Birthday App and start A/B testing."
-  "Black video after upload in statusq template" → "Fix the issue where videos appear black after uploading to the StatusQ template."
+  "liveness check approach finalisation" + description "compare MiniFASNet and server side check, decide by Friday" → "Finalise the approach for the real-time liveness check by comparing MiniFASNet with the server-side check, and decide by Friday."
+  "overtime col in monthly report" + description "show OT hours per employee after total hours" → "Add an overtime column to the Monthly Report that shows each employee's overtime hours after the total hours."
+  "bday app icon - another variant + ab test" → "Design another variant of the Birthday App icon and start an A/B test against the current icon."
+  "Black video after upload in statusq template" → "Fix the issue where videos appear black after they are uploaded to a StatusQ template."
 Return JSON {"lines":[{"i":<the number given>,"t":"<line>"}]} with one entry per task.`;
 
 const POINTS_STYLE = `Turn each task of a meeting into ONE point of the Minutes of Meeting mail, as a short topic and a plain sentence — the way a team member writes the minutes.
 Rules:
 - k (topic): 2–5 words in Title Case from the task's own words — the feature, screen, report or subject (e.g. "Support Ticket – First Login", "Overtime Configuration", "Real-Time Liveness Check"). No period.
-- t (text): one or two simple sentences: what was decided or what will be done — who (if the task says), what, where, any condition or reason given. Plain present or future tense ("Employees will not be able to …", "The QA team will check …", "The plan and timeline will be shared in the next meeting."). End with a period. Do not start by repeating the topic.
+- t (text): one or two clear sentences (usually 15-40 words): what was decided or what will be done — who (if the task says), what exactly, where, and the condition, reason or expected result when given. Plain present or future tense ("Employees will not be able to …", "The QA team will check …", "The plan and timeline will be shared in the next meeting."). End with a period. Do not start by repeating the topic.
 ${PLAIN}
 Examples (task → point):
   "liveness check approach finalisation" → {"k":"Liveness Check Approach","t":"The approach for the real-time liveness check will be finalised."}
@@ -243,15 +243,19 @@ Return JSON {"lines":[{"i":<the number given>,"k":"<topic>","t":"<text>"}]} with
 async function wordLines(tasks: TaskCard[], tpl: MomTemplate): Promise<Map<string, { t: string; k?: string }>> {
   const out = new Map<string, { t: string; k?: string }>();
   const item = tpl === "points" ? { type: "object", properties: { i: { type: "integer" }, k: { type: "string" }, t: { type: "string" } }, required: ["i", "k", "t"] } : { type: "object", properties: { i: { type: "integer" }, t: { type: "string" } }, required: ["i", "t"] };
-  for (let s = 0; s < tasks.length; s += 60) {
-    const batch = tasks.slice(s, s + 60);
+  // Batches side by side under ONE deadline: the request (120 s) never dies mid-way with nothing saved —
+  // a batch that misses it just leaves its titles as written.
+  const deadline = Date.now() + 90_000;
+  const batches: TaskCard[][] = [];
+  for (let s = 0; s < tasks.length; s += 40) batches.push(tasks.slice(s, s + 40));
+  const results = await Promise.allSettled(batches.map(async (batch) => {
     const input = batch.map((t, i) => `${i + 1}. Title: ${t.title}${t.description ? `\n   Description: ${t.description.replace(/\s+/g, " ").slice(0, 600)}` : ""}`).join("\n");
     const r = await generateJson<{ lines?: { i: number; t: string; k?: string }[] }>([{ text: input }], {
       system: tpl === "points" ? POINTS_STYLE : STYLE,
       temperature: 0.2,
       maxOutputTokens: 8192,
-      attemptMs: 60_000,
-      deadline: Date.now() + 150_000,
+      attemptMs: 45_000,
+      deadline,
       schema: { type: "object", properties: { lines: { type: "array", items: item } }, required: ["lines"] },
     });
     for (const l of r.lines ?? []) {
@@ -260,7 +264,9 @@ async function wordLines(tasks: TaskCard[], tpl: MomTemplate): Promise<Map<strin
       const topic = safeText(l.k ?? "").replace(/\s+/g, " ").replace(/[.:]+$/, "").trim();
       if (t && text) out.set(t.id, { t: text.slice(0, 500), ...(tpl === "points" && topic ? { k: topic.slice(0, 80) } : {}) });
     }
-  }
+  }));
+  const failed = results.filter((x): x is PromiseRejectedResult => x.status === "rejected");
+  if (failed.length === results.length && failed.length) throw failed[0].reason;
   return out;
 }
 
@@ -318,7 +324,7 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; signer: string; countFor?: string; makeLimit?: number }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
@@ -326,6 +332,14 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   if (state.status === "final") return { error: "The MOM is finalized — unfinalize it first to make it again", status: 409 };
   const busy = busyFail(state);
   if (busy) return busy;
+  // Asked from a screen that may not show the latest MOM: a draft made meanwhile is never replaced unasked.
+  if (opts.onlyIfNoDraft && state.draft) return { error: "A MOM draft already exists", status: 409, code: "draft_exists" };
+  // Made from somewhere without the MOM's own options (the action-items card): keep the ones chosen before.
+  if (opts.keepSettings) {
+    if (opts.deadline == null && state.deadline) opts = { ...opts, deadline: state.deadline };
+    if (opts.includeDone == null) opts = { ...opts, includeDone: !!state.include_done };
+    if (opts.includeOpen == null) opts = { ...opts, includeOpen: !!state.include_open };
+  }
   if (opts.countFor && (state.makes?.[opts.countFor] ?? 0) >= (opts.makeLimit ?? Infinity))
     return { error: `You can make this meeting's MOM ${opts.makeLimit} times — edit the lines instead, or ask an admin`, status: 429 };
   // Claim it: the mark goes in only if nobody changed the MOM since it was read, so of two

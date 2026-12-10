@@ -389,6 +389,8 @@ export interface Notification {
   kind: string;
   task_id: string | null;
   message: string;
+  /** (060) Where a row without a task leads (a path in the panel), else null. */
+  url?: string | null;
   read_at: string | null;
   created_at: string;
   actor: UserBrief | null;
@@ -456,8 +458,8 @@ export interface RecordingTranscript {
   done: number;
   /** Points found so far (while running) or the final merged list (once done). */
   action_items: TranscriptActionItem[];
-  /** What was discussed when, in order (from the same listening; older recordings get it filled in later). */
-  topics: RecordingTopic[];
+  /** What was discussed when, in order (from the same listening). null = not indexed yet (older recordings are filled in later). */
+  topics: RecordingTopic[] | null;
   /** While running: a retry note ("Google was busy — trying part 2 again (try 3 of 5)"). */
   note?: string | null;
   error: string | null;

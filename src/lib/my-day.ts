@@ -1,4 +1,4 @@
-import { getSupabase } from "./supabase";
+import { getSupabase, selectPaged } from "./supabase";
 import { notifyUsers } from "./notify";
 import { notifyPrefKey } from "./notify-kinds";
 import { istDayStartUtc, shiftYmd } from "./ist";
@@ -105,13 +105,19 @@ export async function buildMyDay(today: string, staleTeam: { count: number; days
   const anyAdmin = users.some((u) => u.role === "admin");
 
   const [tasksRes, holdRes, taskReqRes, relReqRes, meetingsRes, settings] = await Promise.all([
-    sb
-      .from("tasks")
-      .select("due_date, assignee_ids, app:apps(status)")
-      .in("status", OPEN_STATUSES as string[])
-      .not("due_date", "is", null)
-      .lte("due_date", today)
-      .limit(5000),
+    // Page by page: PostgREST cuts an answer at 1000 rows without an error (overdue counts would come up short).
+    selectPaged(
+      (from, to) =>
+        sb
+          .from("tasks")
+          .select("due_date, assignee_ids, app:apps(status)")
+          .in("status", OPEN_STATUSES as string[])
+          .not("due_date", "is", null)
+          .lte("due_date", today)
+          .order("number")
+          .range(from, to),
+      10_000
+    ),
     anyAdmin ? sb.from("tasks").select("id", { count: "exact", head: true }).eq("status", "on_hold") : Promise.resolve({ count: 0 }),
     anyAdmin ? sb.from("tasks").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0 }),
     anyAdmin ? sb.from("releases").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0 }),
@@ -182,16 +188,28 @@ async function mentionChats(ids: Set<string>, access: string | null): Promise<Ma
   if (!access) return out;
   try {
     const sb = getSupabase();
-    const { data: msgs, error } = await sb
-      .from("chat_messages")
-      .select("chat_id, seq, sender_id, mentions")
-      .gte("created_at", new Date(Date.now() - 7 * 86_400_000).toISOString())
-      .neq("mentions", "{}")
-      .is("deleted_at", null)
-      .limit(3000);
+    // Page by page (PostgREST stops at 1000 rows silently); the newest first, so a cap drops the oldest.
+    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const { data: msgs, error } = await selectPaged(
+      (from, to) =>
+        sb
+          .from("chat_messages")
+          .select("chat_id, seq, sender_id, mentions")
+          .gte("created_at", since)
+          .neq("mentions", "{}")
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .order("id")
+          .range(from, to),
+      3000
+    );
     if (error || !msgs?.length) return out;
     const chatIds = [...new Set(msgs.map((m) => m.chat_id as string))].slice(0, 300);
-    const { data: members, error: mErr } = await sb.from("chat_members").select("chat_id, user_id, last_read_seq").in("chat_id", chatIds);
+    // Up to 300 chats' members: past 1000 rows too, so paged as well.
+    const { data: members, error: mErr } = await selectPaged(
+      (from, to) => sb.from("chat_members").select("chat_id, user_id, last_read_seq").in("chat_id", chatIds).order("chat_id").order("user_id").range(from, to),
+      20_000
+    );
     if (mErr) return out;
     const readMark = new Map((members || []).map((r) => [`${r.chat_id}:${r.user_id}`, Number(r.last_read_seq) || 0]));
     const hit = new Set<string>();

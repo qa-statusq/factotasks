@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-059 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-061 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -171,12 +171,17 @@ T-n"; app groups show the next
   items: "Make MOM from action items" inside the action-items card, before the list is checked). Item lines use ids `ai-<hash>`,
   number 0, app = the item's app (else General), section from the spoken due date.
 - Recording time index ("What was discussed when"): the SAME listening that finds action items writes `topics` per part
-  ({at, topic, said, who}, at = seconds from the recording's start) into `recording_transcripts.pieces[].topics` — no migration, no
-  extra audio. Older recordings: `indexOldTopics` (store-check cron, only when no action items are moving) listens once more for
-  topics only and never touches their action items. Player: topic list under the video, typing filters locally (no AI), Enter asks
+  ({at, topic, said, who}, at = seconds from the recording's start) into `recording_transcripts.pieces[].topics` and, once complete, the whole list into the `topics` column (061; null = not
+  indexed yet, [] = nothing found; the code falls back to the parts without 061) — no extra audio. Older recordings: `indexOldTopics` (store-check cron, only when no action items are moving) listens once more for
+  topics only and never touches their action items; a part failing 3 times is given up (`tt` tries); any 429 stops the run; it
+  only starts with > 120 s of the cron's budget left (advanceIdle steps get only the time left, so the digest always runs). Player: topic list under the video, typing filters locally (no AI), Enter asks
   the AI about that recording (`/api/ask` with `recording_id`). Ask target "discussions" (`runDiscussions`): recordings the asker
   may open, ranked with `rankByTopic`; results open `/recordings?play=<id>&t=<sec>`. Ask understands Gujarati / Hindi (script or
   English letters; `looksLikeQuestion` knows su / kyare / kidhu …) and gets the team's frequent task-title words (`teamVocab`).
+- 060: `notifications.url` (Inbox rows open the push's link, e.g. My day); taking someone off a series removes them from its
+  chat group (admins stay; deleting the series keeps the group). A task made from a chat message writes its number into that
+  message's `task_numbers` (from-chat route, creator only) so "Create task?" disappears for everyone. Long reads page past
+  PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per

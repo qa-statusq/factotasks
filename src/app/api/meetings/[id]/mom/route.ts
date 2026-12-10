@@ -76,7 +76,19 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     if (limited) return limited;
     const deadline = b.deadline == null || b.deadline === "" ? null : parseDate(b.deadline);
     if (b.deadline && !deadline) return fail("Pick a valid date");
-    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, actions: b.actions === "extra" || b.actions === "only" ? b.actions : "none", signer: me, countFor: u.role === "admin" ? undefined : u.uid, makeLimit: EDITOR_MAKES });
+    // keep_settings: options left out keep the MOM's saved ones; if_no_draft: refuse (409 draft_exists) when a draft exists.
+    const keep = b.keep_settings === true;
+    r = await buildMom(m.id, {
+      deadline,
+      includeOpen: keep && typeof b.include_open !== "boolean" ? undefined : b.include_open === true,
+      includeDone: keep && typeof b.include_done !== "boolean" ? undefined : b.include_done === true,
+      actions: b.actions === "extra" || b.actions === "only" ? b.actions : "none",
+      signer: me,
+      countFor: u.role === "admin" ? undefined : u.uid,
+      makeLimit: EDITOR_MAKES,
+      keepSettings: keep,
+      onlyIfNoDraft: b.if_no_draft === true,
+    });
   } else if (b.action === "save") r = await saveDraft(m.id, b.draft, base);
   else if (b.action === "finalize" || b.action === "unfinalize") {
     r = await setFinal(m.id, b.action === "finalize", me, base);
@@ -85,7 +97,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     r = await discardDraft(m.id, base);
     if (!("error" in r)) after(() => logActivity({ action: "meeting.mom.discard", entityType: "meeting", entityId: m.id, summary: `Discarded the MOM draft of “${m.title}”` }));
   } else return fail("Unknown action");
-  if ("error" in r) return fail(r.error, r.status);
+  if ("error" in r) return "code" in r && r.code ? NextResponse.json({ error: r.error, code: r.code }, { status: r.status }) : fail(r.error, r.status);
   if (u.role !== "admin" && r.draft) r = { ...r, draft: { ...r.draft, recipients: [], warning: null } };
   return send(u, r, canEdit);
 }

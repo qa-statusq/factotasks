@@ -46,3 +46,26 @@ export function getSupabase(): SupabaseClient {
   });
   return cached;
 }
+
+/** PostgREST's row ceiling per call (max_rows): a longer answer is cut there without any error. */
+export const PAGE_ROWS = 1000;
+
+/**
+ * Reads a query past PostgREST's 1000-row ceiling, page by page, up to `cap` rows. `page(from, to)` must
+ * build the query afresh each time with `.range(from, to)` and an order that ends on a unique column, so
+ * pages neither overlap nor skip. Stops at the first error (returned with the rows read so far).
+ */
+export async function selectPaged<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  cap = 10_000
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const out: T[] = [];
+  for (let from = 0; from < cap; from += PAGE_ROWS) {
+    const size = Math.min(PAGE_ROWS, cap - from);
+    const { data, error } = await page(from, from + size - 1);
+    if (error) return { data: out, error };
+    out.push(...(data ?? []));
+    if (!data || data.length < size) break;
+  }
+  return { data: out, error: null };
+}

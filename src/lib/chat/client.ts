@@ -1028,6 +1028,9 @@ type QuickState = { list: string[]; loaded: boolean; local: boolean };
 const QUICK_KEY = () => `ft-chat-quick-replies:${state.me ?? ""}`;
 let quick: QuickState = { list: [...DEFAULT_QUICK_REPLIES], loaded: false, local: false };
 let quickLoad: Promise<void> | null = null;
+// Counts saves: a load that started before a save mustn't put the older server list back, and a failed save
+// rolls back only when no newer save has started since (that one's result decides).
+let quickSaveSeq = 0;
 const quickListeners = new Set<() => void>();
 function setQuick(next: QuickState) {
   quick = next;
@@ -1051,9 +1054,15 @@ function writeLocalQuick(list: string[]) {
 export function loadQuickReplies(): Promise<void> {
   if (quick.loaded) return Promise.resolve();
   if (quickLoad) return quickLoad;
+  const seq = quickSaveSeq;
   quickLoad = (async () => {
     const r = await getJson<{ replies?: string[]; off?: boolean }>("/api/chat/quick-replies");
     const local = readLocalQuick();
+    if (seq !== quickSaveSeq) {
+      // Saved while this was loading: the saved list is newer than what the server just sent.
+      if (r.ok) setQuick({ ...quick, loaded: true, local: quick.local || !!r.data.off });
+      return;
+    }
     if (r.ok && !r.data.off) {
       const list = cleanQuickReplies(r.data.replies) ?? [...DEFAULT_QUICK_REPLIES];
       setQuick({ list, loaded: true, local: false });
@@ -1068,6 +1077,7 @@ export function loadQuickReplies(): Promise<void> {
 export async function saveQuickReplies(list: string[]): Promise<Done> {
   const clean = cleanQuickReplies(list) ?? [];
   const before = quick;
+  const seq = ++quickSaveSeq;
   setQuick({ ...quick, list: clean });
   writeLocalQuick(clean);
   if (quick.local) return { ok: true };
@@ -1076,8 +1086,10 @@ export async function saveQuickReplies(list: string[]): Promise<Done> {
     if (r.data?.off) setQuick({ ...quick, local: true });
     return { ok: true };
   }
-  setQuick(before);
-  writeLocalQuick(before.list);
+  if (seq === quickSaveSeq) {
+    setQuick({ ...quick, list: before.list });
+    writeLocalQuick(before.list);
+  }
   return { ok: false, error: r.data?.error || "Couldn't save your quick replies — try again" };
 }
 const subscribeQuick = (l: () => void) => {

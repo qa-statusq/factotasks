@@ -283,7 +283,33 @@ describe("recording discussions", () => {
     expect(p.target).toBe("discussions");
     expect(p.unknown).toEqual([]);
     expect(p.personIds).toEqual([]);
-    expect(p.keywords).toContain("sir");
+    expect(p.speakers).toEqual(["sir"]);
+  });
+
+  it("an app name is a word to look for, and a guessed date never hides the player's recording", () => {
+    const p = cleanPlan({ target: "discussions", apps: ["Nowhere App"], text: "rating", date_from: TODAY, date_to: TODAY }, { ...ctx, recordingId: "r1" });
+    expect(p.unknown).toEqual([]);
+    expect(p.appIds).toEqual([]);
+    expect(p.keywords).toContain("nowhere app");
+    expect(p.dateFrom).toBeNull();
+  });
+
+  it("who said it: only that speaker's moments; a speaker alone lists what they said", async () => {
+    withDb((c) => (c.table === "meeting_recordings" ? { data: [rec] } : c.table === "recording_transcripts" ? { data: [{ recording_id: "r1", pieces: [{ i: 0, topics }] }] } : undefined));
+    const one = await runPlan(admin, cleanPlan({ target: "discussions", people: ["sir"] }, ctx), TODAY);
+    expect(one.moments?.map((m) => m.at)).toEqual([1472]);
+    const none = await runPlan(admin, cleanPlan({ target: "discussions", people: ["Kishanbhai"], text: "promo code" }, ctx), TODAY);
+    expect(none.moments?.[0].at).toBe(2160);
+    expect(none.answer).toContain("No moment is marked as said by kishanbhai");
+  });
+
+  it("reads the topic list column when it is there (no parts)", async () => {
+    const sb = withDb((c) => (c.table === "meeting_recordings" ? { data: [rec] } : c.table === "recording_transcripts" ? { data: [{ recording_id: "r1", topics }] } : undefined));
+    const out = await runPlan(admin, cleanPlan({ target: "discussions", text: "promo code" }, ctx), TODAY);
+    expect(out.moments?.[0].at).toBe(2160);
+    const reads = sb.calls.filter((c) => c.table === "recording_transcripts");
+    expect(reads).toHaveLength(1);
+    expect(has(reads[0], "eq", "status", "done")).toBe(true);
   });
 
   it("asked from a recording's player, the question is about that recording", () => {

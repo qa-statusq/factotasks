@@ -658,6 +658,10 @@ create table if not exists recording_transcripts (
   updated_at   timestamptz not null default now()
 );
 create index if not exists recording_transcripts_running_idx on recording_transcripts (updated_at) where status = 'running'; -- (043) idle runner sweep
+-- (061) The whole recording's time index ("what was discussed when"), copied from the parts once all have it:
+-- null = not indexed yet (the store-check cron fills older recordings in), [] = nothing could be picked out.
+alter table recording_transcripts add column if not exists topics jsonb;
+create index if not exists recording_transcripts_untopiced_idx on recording_transcripts (updated_at) where status = 'done' and topics is null;
 drop trigger if exists recording_transcripts_touch on recording_transcripts;
 create trigger recording_transcripts_touch before update on recording_transcripts for each row execute function touch_updated_at();
 drop trigger if exists recording_transcripts_rev on recording_transcripts;
@@ -685,8 +689,11 @@ create table if not exists notifications (
   actor_id   uuid references users(id) on delete set null,
   message    text not null,
   read_at    timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  url        text                     -- (060) where a row without a task leads (e.g. "My day"); null = default
 );
+-- (060) for databases made before the column.
+alter table notifications add column if not exists url text;
 -- (043) Inbox keyset (user_id, created_at desc, id desc) — replaces notifications_user_idx (its prefix).
 create index if not exists notifications_user_created_idx on notifications (user_id, created_at desc, id desc);
 drop index if exists notifications_user_idx;
@@ -2777,6 +2784,27 @@ end $$;
 
 revoke all on function chat_series_group(uuid, uuid, text, uuid[], text) from public, anon, authenticated;
 grant execute on function chat_series_group(uuid, uuid, text, uuid[], text) to service_role;
+
+-- 060: the series' group drops a person when they are taken off the series (like app groups follow
+-- app_members). Admins stay (they see every meeting anyway). Leaving goes through chat_remove_member (the
+-- last owner hands the group on, "X left" shows). Deleting the whole series leaves its group alone.
+create or replace function chat_series_member_left() returns trigger language plpgsql as $$
+declare v_chat uuid;
+begin
+  -- The series itself is going (cascade): keep its group as it is.
+  if not exists (select 1 from meeting_series where id = old.series_id) then return old; end if;
+  if exists (select 1 from users where id = old.user_id and role = 'admin') then return old; end if;
+  select id into v_chat from chats where series_id = old.series_id and kind = 'group';
+  if v_chat is not null then perform chat_remove_member(v_chat, old.user_id, old.user_id); end if;
+  return old;
+end $$;
+
+drop trigger if exists meeting_series_members_chat_sync on meeting_series_members;
+create trigger meeting_series_members_chat_sync after delete on meeting_series_members
+  for each row execute function chat_series_member_left();
+
+revoke all on function chat_series_member_left() from public, anon, authenticated;
+grant execute on function chat_series_member_left() to service_role;
 
 -- =====================================================================
 -- CHAT READ TIME (053) — "Seen 5 min ago", "Seen by … · when"

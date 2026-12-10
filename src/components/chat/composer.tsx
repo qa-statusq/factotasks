@@ -339,8 +339,11 @@ export function Composer({
     area.current?.focus();
   };
 
+  // The "/" menu is on screen (it can be armed with nothing to show): only then does it take the keys, so Esc
+  // still closes the reply / edit / dock window behind a hidden one.
+  const quickShown = !!quick && !editing && (quick.via === "button" || quickItems.length > 0);
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (quick) {
+    if (quick && quickShown) {
       if (quickItems.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
         e.preventDefault();
         const d = e.key === "ArrowDown" ? 1 : -1;
@@ -420,7 +423,7 @@ export function Composer({
       }}
     >
       {typingLine && <p className="pointer-events-none absolute -top-6 left-4 right-4 truncate text-[12px] italic text-ink-muted sm:left-6" aria-live="polite">{typingLine}</p>}
-      {quick && !editing && (quick.via === "button" || quickItems.length > 0) && (
+      {quick && quickShown && (
         <QuickReplyMenu items={quickItems} index={Math.min(quick.index, Math.max(0, quickItems.length - 1))} query={quickQuery.trim()} onPick={pickQuick} onHover={(i) => setQuick({ ...quick, index: i })} onClose={closeQuick} ignore={quickBtn} />
       )}
       {picker && candidates.length > 0 && (

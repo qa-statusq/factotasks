@@ -76,7 +76,8 @@ export default function InboxPage() {
   }, [items]);
   // Rows without a task that still lead somewhere.
   const hrefFor = (n: Notification): string | null =>
-    n.task_id ? `/tasks/${n.task_id}` : n.kind === "my.day" ? (me?.meetings_only ? "/meetings" : "/tasks?scope=mine") : null;
+    // A task first; then where the server said the row leads ("My day": a meeting, approvals or my tasks).
+    n.task_id ? `/tasks/${n.task_id}` : n.url ? n.url : n.kind === "my.day" ? (me?.meetings_only ? "/meetings" : "/tasks?scope=mine") : null;
   // What was unread when the inbox opened stays highlighted until you leave,
   // even though it is marked read in the background a moment later.
   const [openedUnread, setOpenedUnread] = useState<Set<string> | null>(null);

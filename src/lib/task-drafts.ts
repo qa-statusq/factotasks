@@ -49,9 +49,9 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const WORDING = [
   "Keep the MEANING exactly. Translate what was meant, not word by word. Never add a detail, reason, step, person, app or date that was not said, and never drop a concrete detail that was said.",
   "Keep the team's own terms exactly: screen, report, module, feature and app names, product words (KBY, MiniFASNet, punch, liveness…), numbers, versions and prices.",
-  "Simple, everyday English that the whole team understands — the way a team member writes a task. Correct grammar and spelling. No filler words, no formal or fancy words (never \"facilitate\", \"leverage\", \"streamline\", \"ensure\", \"robust\", \"seamless\", \"utilise\", \"comprehensive\").",
-  "title: one short line, at most about 12 words, starting with a verb (\"Add\", \"Fix\", \"Show\", \"Check\", \"Remove\", \"Change\", \"Finalise\", \"Discuss\"), no full stop at the end. Do NOT start it with a person's name or an app name.",
-  "description: only the details that were said and that the title doesn't already carry (which screen, what exactly, a condition, who provides what) — one to three short sentences, each ending with a full stop. Empty when the title says it all. No greetings, no \"as discussed\".",
+  "Clear, professional, plain English that the whole team understands in ONE read — complete sentences, neutral tone, correct grammar and spelling. No filler words, no formal or fancy words (never \"facilitate\", \"leverage\", \"streamline\", \"ensure\", \"robust\", \"seamless\", \"utilise\", \"comprehensive\").",
+  "title: one clear line of about 8-14 words, starting with a verb (\"Add\", \"Fix\", \"Show\", \"Check\", \"Remove\", \"Change\", \"Finalise\", \"Discuss\") and naming what AND where (the screen, report, module or feature), so it is understood without opening the task. No full stop at the end. Do NOT start it with a person's name or an app name.",
+  "description: 2-4 short sentences, each ending with a full stop, that someone who was not there understands in one read: what exactly has to be done or changed, where, the reason or condition, and the expected result or who provides what. Use only details that were said or written — slightly detailed, never padded or guessed. Empty only when nothing beyond the title was given. No greetings, no \"as discussed\".",
   "No emojis, no markdown, no status words.",
 ];
 
@@ -227,7 +227,7 @@ export async function polishTask(title: string, description: string): Promise<{ 
               "- If what they typed is only a short title with no further detail, fix it and leave the description empty.",
             ]
           : [
-              "- A title or description that is already clear stays almost exactly as it is — fix only what is wrong.",
+              "- Keep everything already written. Fix what is wrong, and make a vague title specific (what and where) using the facts in the description; tidy the description into clear sentences without adding anything new.",
               "- Keep line breaks and lists of the description where they help.",
             ]),
       ].join("\n"),

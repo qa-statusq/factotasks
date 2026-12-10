@@ -867,5 +867,29 @@ console.log("\n— chat receipts + replies (054) —");
   assert(p.f === false, "chat_mark_delivered is closed to anon");
 }
 
+console.log("\n— series groups drop people, Inbox links (060) —");
+{
+  const mk = async (email, first, role = "member") => (await one("insert into users (email, password_hash, first_name, role) values ($1,'h',$2,$3) returning id", [email, first, role])).id;
+  const [sa, sb2, sc] = [await mk("ser-a@x.com", "Sara"), await mk("ser-b@x.com", "Bhavin"), await mk("ser-c@x.com", "Chetna", "admin")];
+  const ser = (await one("insert into meeting_series (name) values ('Chat series 060') returning id")).id;
+  await db.query("insert into meeting_series_members (series_id, user_id) values ($1,$2), ($1,$3), ($1,$4)", [ser, sa, sb2, sc]);
+  const g = (await json("select chat_series_group($1,$2,'Chat series 060',array[$3,$4]::uuid[],null) j", [ser, sa, sb2, sc])).id;
+  const count = async () => (await one("select count(*)::int n from chat_members where chat_id = $1", [g])).n;
+  assert((await count()) === 3, "a series group holds the series' people");
+  await db.query("delete from meeting_series_members where series_id = $1 and user_id = $2", [ser, sb2]);
+  assert(!(await one("select 1 x from chat_members where chat_id = $1 and user_id = $2", [g, sb2])), "taken off the series: out of its group (060)");
+  await db.query("delete from meeting_series_members where series_id = $1 and user_id = $2", [ser, sa]);
+  const own = await one("select count(*)::int n from chat_members where chat_id = $1 and role = 'owner'", [g]);
+  assert((await count()) === 1 && own.n === 1, "the owner taken off hands the group on (060)");
+  await db.query("delete from meeting_series_members where series_id = $1 and user_id = $2", [ser, sc]);
+  assert((await count()) === 1, "an admin stays in the group (they see every meeting) (060)");
+  await db.query("insert into meeting_series_members (series_id, user_id) values ($1,$2)", [ser, sb2]);
+  await db.query("insert into chat_members (chat_id, user_id) values ($1,$2)", [g, sb2]);
+  await db.query("delete from meeting_series where id = $1", [ser]);
+  assert((await count()) === 2 && (await one("select series_id from chats where id = $1", [g])).series_id === null, "deleting the series keeps its group as it is (060)");
+  const n = await one("insert into notifications (user_id, kind, message, url) values ($1,'my.day','Today: 1 due','/approvals') returning url", [sc]);
+  assert(n.url === "/approvals", "notifications keep where a row leads (060)");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

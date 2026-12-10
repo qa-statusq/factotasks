@@ -34,7 +34,9 @@ const WEEKDAY_RE = /\b(?:(this|next|coming)\s+)?(sun|mon|tue|tues|wed|thu|thur|t
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DUE =
   /\b(today|tonight|aaje|aje|tomorrow|tmrw|tmr|kale|day\s+after\s+tomorrow|eod|eow|end\s+of\s+(?:the\s+)?(?:day|week)|this\s+week|next\s+week|asap|by\s+(?:\d{1,2}(?:st|nd|rd|th)?|mon|tue|wed|thu|fri|sat|sun|next|this|tomorrow|today|eod|end))\b/i;
-const DATE_NUM = /\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b/;
+// 20/12, 20-12-2026. Only "/" or "-" (a dot is a version: "3.4.1 build"), and never a piece of a longer
+// number ("1.20/12", "20/12/5/6").
+const DATE_NUM = /(?<!\d|\d[./-])(\d{1,2})([/-])(\d{1,2})(?:\2(\d{2,4}))?(?!\.?\d|[/-]\d)/;
 const DATE_DAY_MON = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
 const DATE_MON_DAY = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/i;
 
@@ -81,7 +83,7 @@ function validNumDate(text: string): boolean {
   const m = DATE_NUM.exec(text);
   if (!m) return false;
   const d = Number(m[1]);
-  const mo = Number(m[2]);
+  const mo = Number(m[3]);
   return d >= 1 && d <= 31 && mo >= 1 && mo <= 12;
 }
 
@@ -115,7 +117,7 @@ export function parseDue(text: string, today: string): string | null {
   if (m) return dated(today, Number(m[2]), MONTHS.indexOf(m[1].slice(0, 3)) + 1);
   m = DATE_NUM.exec(t);
   // Indian order: day/month(/year).
-  if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12) return dated(today, Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : undefined);
+  if (m && Number(m[3]) >= 1 && Number(m[3]) <= 12) return dated(today, Number(m[1]), Number(m[3]), m[4] ? Number(m[4]) : undefined);
   const wd = weekday(today);
   if (/\b(eow|end\s+of\s+(?:the\s+)?week|this\s+week)\b/.test(t)) return addDays(today, wd <= 5 ? 5 - wd : 0);
   m = WEEKDAY_RE.exec(t);
@@ -143,7 +145,7 @@ export function cleanTitle(body: string, people: SuggestPerson[]): string {
   s = s.replace(/^(?:(?:please|pls|plz|kindly|can\s+you|could\s+you|would\s+you|will\s+you|you\s+need\s+to|need\s+you\s+to|make\s+sure\s+(?:to|you)?|don'?t\s+forget\s+to|remember\s+to)\s*,?\s*)+/i, "");
   s = s.replace(/\s*\b(?:please|pls|plz)\b\s*/gi, " ");
   // Deadline words at the end: "by Friday", "tomorrow", "EOD", "by 12 Dec".
-  s = s.replace(/[\s,]*(?:\b(?:by|before|till|until|on)\s+)?(?:(?:this|next|coming)\s+)?(?:today|tonight|tomorrow|tmrw|tmr|eod|eow|end\s+of\s+(?:the\s+)?(?:day|week)|this\s+week|next\s+week|asap|(?:sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|rsday|sday|urday)?|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\s*[.?!]*$/i, "");
+  s = s.replace(/[\s,]*(?:\b(?:by|before|till|until|on)\s+)?(?:(?:this|next|coming)\s+)?(?:today|tonight|tomorrow|tmrw|tmr|eod|eow|end\s+of\s+(?:the\s+)?(?:day|week)|this\s+week|next\s+week|asap|(?:sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|rsday|sday|urday)?|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?|(?<![\d.])\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\s*[.?!]*$/i, "");
   s = s.replace(/[\s,;:?!.]+$/, "").replace(/\s{2,}/g, " ").trim();
   if (!s) s = body.replace(/\s+/g, " ").trim();
   s = s.charAt(0).toUpperCase() + s.slice(1);

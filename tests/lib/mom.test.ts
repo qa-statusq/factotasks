@@ -407,11 +407,13 @@ describe("buildMom", () => {
     expect(v.draft!.warning).toMatch(/^The AI couldn't be reached/);
   });
 
-  it("batches the AI in groups of 60", async () => {
+  it("words the lines in groups of 40, side by side under one deadline", async () => {
     state.cards = Array.from({ length: 125 }, (_, i) => mk(i + 1, { status: "todo" }));
     state.given = state.cards.map((t) => t.id);
     const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
-    expect(generateJson).toHaveBeenCalledTimes(3);
+    expect(generateJson).toHaveBeenCalledTimes(4);
+    const deadlines = vi.mocked(generateJson).mock.calls.map((c) => (c[1] as { deadline: number }).deadline);
+    expect(new Set(deadlines).size).toBe(1);
     expect(v.draft!.warning).toBeNull();
     expect(v.draft!.groups[0].sections[0].lines.at(-1)!.text).toBe("T125 (worded).");
   });

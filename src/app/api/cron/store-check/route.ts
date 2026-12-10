@@ -22,6 +22,7 @@ export const maxDuration = 300;
  * digest messages on any day.
  */
 async function handleGET(req: NextRequest) {
+  const started = Date.now();
   const auth = req.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!process.env.CRON_SECRET || !safeEqual(token, process.env.CRON_SECRET)) {
@@ -40,7 +41,8 @@ async function handleGET(req: NextRequest) {
       return null;
     });
     // Action items left with no tab to drive them: a few units each, in parallel with the store check.
-    // With no action items to move, the spare time fills in the time index of older recordings (a few parts a run).
+    // With no action items to move, the spare time fills in the time index of older recordings (a few parts
+    // a run) — only with enough of this request's 300 s left, so the digest below always gets its turn.
     let topicParts = 0;
     const [result, transcriptUnits] = await Promise.all([
       runStoreCheck({ dryRun }),
@@ -52,7 +54,8 @@ async function handleGET(req: NextRequest) {
               return 0;
             })
             .then(async (n) => {
-              if (!n) topicParts = await indexOldTopics().catch((e) => (console.error("[cron] recording topics:", e), 0));
+              const left = started + 240_000 - Date.now();
+              if (!n && left > 120_000) topicParts = await indexOldTopics(4, left).catch((e) => (console.error("[cron] recording topics:", e), 0));
               return n;
             }),
     ]);

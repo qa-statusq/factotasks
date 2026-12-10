@@ -2,9 +2,9 @@
 
 /**
  * Quick chat (desktop): the dock in the bottom-right corner of every page except /chat. Up to three chats
- * open side by side (newest next to the list); opening a fourth closes the one opened first. A window can
- * fold down to its title bar and keeps its place. Kept per browser (localStorage), so a reload or another
- * page brings back the same chats.
+ * open side by side (newest next to the list); opening a fourth closes the one used least recently. A window
+ * can fold down to its title bar; opened again, it moves next to the list. Kept per browser (localStorage), so
+ * a reload or another page brings back the same chats.
  */
 
 import { useSyncExternalStore } from "react";
@@ -20,7 +20,7 @@ export interface DockWindow {
 export interface DockState {
   /** The chat list panel is open. */
   panel: boolean;
-  /** Open chats, the first opened first (left), the newest last (next to the list). */
+  /** Open chats, the least recently picked first (left), the newest last (next to the list). */
   wins: DockWindow[];
   /** Open this window's chat at a message once (a search result). */
   jump: { chatId: string; seq: number } | null;
@@ -75,14 +75,15 @@ export function useDock(): DockState {
 }
 
 /**
- * Opens a chat in its own window beside the others (next to the list). Already open: unfolded and brought to
- * attention where it is. A fourth closes the one used least recently. `seq`: open it at that message.
+ * Opens a chat in its own window beside the others (next to the list). Already open: unfolded, moved next to the
+ * list and brought to attention. A fourth closes the one used least recently. `seq`: open it at that message.
  */
 export function openInDock(chatId: string, seq?: number) {
   load();
-  const has = state.wins.some((w) => w.id === chatId);
   const now = Date.now();
-  let wins = has ? state.wins.map((w) => (w.id === chatId ? { ...w, min: false, used: now } : w)) : [...state.wins, { id: chatId, min: false, used: now }];
+  // Picked (new or already docked) goes last: the dock lays out open windows from the newest end, so a picked
+  // window always gets an open slot even when the screen has room for only one or two.
+  let wins = [...state.wins.filter((w) => w.id !== chatId), { id: chatId, min: false, used: now }];
   if (wins.length > DOCK_MAX) {
     const oldest = wins.reduce((a, b) => (b.used < a.used ? b : a));
     wins = wins.filter((w) => w !== oldest);
@@ -93,7 +94,11 @@ export function openInDock(chatId: string, seq?: number) {
 /** Folds a window down to its title bar, or opens it again. */
 export function setDockMin(chatId: string, min: boolean) {
   load();
-  set({ wins: state.wins.map((w) => (w.id === chatId ? { ...w, min, used: min ? w.used : Date.now() } : w)), focus: min ? state.focus : { chatId, at: Date.now() } });
+  const win = state.wins.find((w) => w.id === chatId);
+  if (!win) return;
+  // Opened again: it moves last (newest end) so the layout gives it an open slot rather than leaving it folded.
+  const wins = min ? state.wins.map((w) => (w.id === chatId ? { ...w, min } : w)) : [...state.wins.filter((w) => w.id !== chatId), { ...win, min, used: Date.now() }];
+  set({ wins, focus: min ? state.focus : { chatId, at: Date.now() } });
 }
 
 /** A chat's window closes. */
@@ -114,9 +119,18 @@ export function clearDockJump() {
   if (state.jump) set({ jump: null });
 }
 
-/** Chats that no longer exist for me (left, removed) drop out. */
+/** The window took the focus: a remount (another page, a re-layout) doesn't take it again. */
+export function consumeDockFocus(chatId: string) {
+  if (state.focus?.chatId === chatId) set({ focus: null });
+}
+
+// A chat made a moment ago may not be in the list yet (the list refresh is still on its way).
+const PRUNE_GRACE_MS = 15_000;
+
+/** Chats that no longer exist for me (left, removed) drop out; windows opened in the last few seconds stay. */
 export function pruneDock(known: Set<string>) {
   load();
-  const wins = state.wins.filter((w) => known.has(w.id));
+  const now = Date.now();
+  const wins = state.wins.filter((w) => known.has(w.id) || now - w.used < PRUNE_GRACE_MS);
   if (wins.length !== state.wins.length) set({ wins });
 }

@@ -31,15 +31,16 @@ export function useMakeTask(chatId: string) {
         due_date: prefill?.due_date ?? undefined,
         type: prefill?.type ?? undefined,
         onCreated: (task) => {
-          // The "Create task?" chip goes once the message became a task.
+          // The "Create task?" chip goes once the message became a task: here at once, and for everyone else when
+          // the server writes the task's number into the message (below, with the files).
           hideTaskChip(m.id);
           const link = `${window.location.origin}/chat/${chatId}?m=${m.seq}`;
           void (async () => {
             const [copied] = await Promise.all([
-              files.length ? postJson<{ copied?: number; failed?: number; error?: string }>(`/api/tasks/${task.id}/attachments/from-chat`, { chat_id: chatId, ids: files }) : Promise.resolve(null),
+              postJson<{ copied?: number; failed?: number; linked?: boolean; error?: string }>(`/api/tasks/${task.id}/attachments/from-chat`, { chat_id: chatId, ids: files, message_id: m.id }),
               postJson(`/api/tasks/${task.id}/comments`, { body: `Made from a chat message: ${link}` }),
             ]);
-            if (copied && (!copied.ok || copied.data?.failed)) toast("The task was made, but some of the message's files couldn't be copied to it", "error");
+            if (files.length && (!copied.ok || copied.data?.failed)) toast("The task was made, but some of the message's files couldn't be copied to it", "error");
             refreshTaskCards([task.number]);
           })();
         },
