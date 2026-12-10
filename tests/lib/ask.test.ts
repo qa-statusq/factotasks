@@ -7,7 +7,7 @@ vi.mock("@/lib/supabase", () => ({ getSupabase: () => db.sb!.client }));
 vi.mock("@/lib/chat/server", () => ({ chatGate: async () => (db.chatOff ? new Response(null, { status: 403 }) : null) }));
 vi.mock("@/lib/gemini", () => ({ generateJson: vi.fn(async () => ({})) }));
 
-import { answerLine, cleanPlan, looksLikeQuestion, matchNames, rangeLabel, weekStart, type AskContext } from "@/lib/ask";
+import { answerLine, cleanPlan, looksLikeQuestion, matchNames, rangeLabel, rankByTopic, topicTerms, weekStart, wordMatches, type AskContext } from "@/lib/ask";
 import { memberTaskFilter, runPlan } from "@/lib/ask-run";
 import { NONE_ID } from "@/lib/visibility";
 
@@ -225,5 +225,41 @@ describe("runPlan — visibility", () => {
     const off = await runPlan(member, cleanPlan({ target: "messages", text: "build" }, ctx), TODAY);
     expect(off.messages).toEqual([]);
     expect(sb3.calls).toHaveLength(0);
+  });
+});
+
+describe("topic search over tasks", () => {
+  const T4 = { title: "Fix Member Portal Not Working Modules PF Apps", description: "Resolved Reset Password and Download UAN broken by the EPFO captcha." };
+  const T20 = { title: "Fix Download Passbook Not Working", description: "" };
+  const T9 = { title: "Design onboarding screens", description: "" };
+
+  it("matches word forms and small typos, not unrelated words", () => {
+    expect(wordMatches("fixed", "fix")).toBe(true);
+    expect(wordMatches("membr", "member")).toBe(true);
+    expect(wordMatches("portel", "portal")).toBe(true);
+    expect(wordMatches("wrking", "working")).toBe(true);
+    expect(wordMatches("modules", "module")).toBe(true);
+    expect(wordMatches("portal", "postal")).toBe(true); // one letter: accepted as a typo
+    expect(wordMatches("app", "api")).toBe(false); // short words must match exactly
+    expect(wordMatches("member", "design")).toBe(false);
+  });
+
+  it("finds the task from a long question, a misspelt one, or the description's words", () => {
+    const rows = [T9, T20, T4];
+    expect(rankByTopic(rows, topicTerms("when member portal not working issue were fixed", []))[0]).toBe(T4);
+    expect(rankByTopic(rows, topicTerms("membr portel nt wrking", []))[0]).toBe(T4);
+    expect(rankByTopic(rows, topicTerms("captcha broke reset password", []))).toEqual([T4]);
+    expect(rankByTopic(rows, topicTerms("member portal", ["epfo", "pf"]))).toEqual([T4]);
+    expect(rankByTopic(rows, topicTerms("payment gateway", []))).toEqual([]);
+  });
+
+  it("a topic search with filters that finds nothing searches again without them", async () => {
+    const sb = withDb((c) => (c.table === "tasks" ? { data: has(c, "eq", "type", "bug") ? [] : [{ task_card: { id: "t4", number: 4, status: "done", completed_at: "2026-10-28T03:43:11Z", ...T4 } }] } : undefined));
+    const out = await runPlan(admin, plan({ text: "member portal not working", type: "bug" }), TODAY);
+    expect(sb.calls.filter((c) => c.table === "tasks")).toHaveLength(2);
+    expect(out.tasks?.map((t) => t.number)).toEqual([4]);
+    expect(out.answer).toContain("None matched exactly");
+    expect(out.answer).toContain("Best match: T-4");
+    expect(out.answer).toContain("28 Oct 2026");
   });
 });

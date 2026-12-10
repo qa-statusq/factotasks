@@ -13,9 +13,10 @@ import { istDayStartUtc, istToday, shiftYmd } from "@/lib/ist";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { memberMeetingIds, memberSeriesIds } from "@/lib/series-access";
 import { chatGate } from "@/lib/chat/server";
-import { ASK_SCHEMA, answerLine, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
+import { ASK_SCHEMA, answerLine, rankByTopic, topicTerms, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
 import type { SessionUser } from "@/lib/auth";
 import type { TaskCard } from "@/lib/types";
+import { STATUS_META } from "@/lib/domain";
 
 type Sb = ReturnType<typeof getSupabase>;
 
@@ -71,11 +72,25 @@ export function memberTaskFilter(uid: string, apps: string[]): string {
   return apps.length ? `app_ids.ov.{${apps.join(",")}},${general}` : general;
 }
 
+/** How many tasks a topic search scores (the newest first). */
+const TOPIC_POOL = 2000;
+
+/** "Best match: T-4 … — done on 28 Oct 2026." on top of the count line. */
+function topicAnswer(p: AskPlan, n: number, top: TaskCard | undefined, today: string): string {
+  const line = answerLine(p, n, today);
+  if (!top) return line;
+  const when = top.status === "done" && top.completed_at ? ` — done on ${fmtDay(top.completed_at)}` : top.status === "cancelled" ? " — cancelled" : ` — ${STATUS_META[top.status]?.label.toLowerCase() ?? top.status}`;
+  return `${line} Best match: T-${top.number} “${top.title}”${when}.`;
+}
+const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 /** The first instant after the IST day `ymd`. */
 const dayEnd = (ymd: string) => istDayStartUtc(shiftYmd(ymd, 1));
 
-export async function runTasks(sb: Sb, u: SessionUser, p: AskPlan, today: string): Promise<AskResult> {
+export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: string, relaxed = false): Promise<AskResult> {
+  // Relaxed (a topic search that found nothing with its filters): only who / which app / platform stay.
+  const p: AskPlan = relaxed ? { ...p0, statuses: [], openOnly: false, overdue: false, doneFrom: null, doneTo: null, dueFrom: null, dueTo: null, type: null } : p0;
   const needTargets = !!p.platform;
   const select: string = ["task_card", p.personIds.length ? "task_assignees!inner(user_id)" : "", needTargets ? "task_targets!inner(app_id, platform)" : ""].filter(Boolean).join(", ");
   let q = sb.from("tasks").select(select, { count: "exact" });
@@ -98,9 +113,23 @@ export async function runTasks(sb: Sb, u: SessionUser, p: AskPlan, today: string
   if (p.dueFrom) q = q.gte("due_date", p.dueFrom);
   if (p.dueTo) q = q.lte("due_date", p.dueTo);
   if (p.overdue) q = q.lt("due_date", today);
-  if (p.text) {
-    const m = /^#?T?-?(\d{1,9})$/i.exec(p.text);
-    q = m ? q.eq("number", Number(m[1])) : q.ilike("title", `%${likeEscape(p.text)}%`);
+  // A topic: matched loosely in JS over every task the other filters leave (typos, other word forms,
+  // synonyms) — a team tracker holds hundreds, not millions. A T-number is an exact lookup.
+  const num = p.text ? /^#?T?-?(\d{1,9})$/i.exec(p.text) : null;
+  if (num) q = q.eq("number", Number(num[1]));
+  const terms = p.text && !num ? topicTerms(p.text, p.keywords) : null;
+  if (terms && terms.main.length + terms.extra.length) {
+    const { data, error } = await q.order("updated_at", { ascending: false }).limit(TOPIC_POOL);
+    if (error) throw error;
+    const ranked = rankByTopic(((data ?? []) as unknown as { task_card: TaskCard }[]).map((r) => r.task_card), terms);
+    const narrowed = p.statuses.length || p.openOnly || p.overdue || p.doneFrom || p.doneTo || p.dueFrom || p.dueTo || p.type;
+    if (!ranked.length && narrowed && !relaxed) {
+      const wide = await runTasks(sb, u, p0, today, true);
+      if (wide.tasks?.length) return { ...wide, answer: `None matched exactly — the closest tasks about “${p.text}”. ${wide.answer.replace(/^.*?(Best match:)/, "$1")}` };
+    }
+    const tasks = ranked.slice(0, p.limit);
+    const answer = topicAnswer(p, ranked.length, tasks[0], today);
+    return { target: "tasks", answer, tasks };
   }
 
   const finished = p.doneFrom || p.doneTo || (statuses?.length === 1 && statuses[0] === "done");

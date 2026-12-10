@@ -59,6 +59,8 @@ export interface AskPlan {
   type: TaskType | null;
   platform: "android" | "ios" | null;
   text: string;
+  /** Task topic search: the topic's words spelling-corrected plus close synonyms (the AI's); matched loosely. */
+  keywords: string[];
   about: "list" | "decisions";
   sort: "recent" | "due" | "oldest";
   limit: number;
@@ -117,11 +119,12 @@ export const ASK_SCHEMA = {
     type: { type: "string", enum: ["any", ...TASK_TYPES] },
     platform: { type: "string", enum: ["any", "android", "ios"] },
     text: { type: "string" },
+    keywords: { type: "array", items: { type: "string" } },
     about: { type: "string", enum: ["list", "decisions"] },
     sort: { type: "string", enum: ["recent", "due", "oldest"] },
     limit: { type: "integer" },
   },
-  required: ["target", "people", "apps", "series", "statuses", "open_only", "overdue", "done_from", "done_to", "due_from", "due_to", "date_from", "date_to", "type", "platform", "text", "about", "sort", "limit"],
+  required: ["target", "people", "apps", "series", "statuses", "open_only", "overdue", "done_from", "done_to", "due_from", "due_to", "date_from", "date_to", "type", "platform", "text", "keywords", "about", "sort", "limit"],
 };
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -154,8 +157,10 @@ export function askSystemPrompt(ctx: AskContext): string {
     "- done_from / done_to: when the question asks what was finished in a period (also set statuses to [\"done\"]). due_from / due_to: when it asks what is due in a period. date_from / date_to: when a meeting was held or a message was sent.",
     "- Dates are YYYY-MM-DD; \"this week\" = Monday of this week to today; \"last week\" = Monday to Sunday of the week before; \"tomorrow\" = one day after today. Empty string when there is no date.",
     "- overdue: true for overdue / late / past due tasks (open tasks whose due date has passed).",
-    "- type: a task type only when named (bug, feature, …); otherwise any. platform: android or ios only when named; otherwise any.",
+    "- type: a task type only when the question asks for that kind of task (\"open bugs\", \"features done this week\"); words like issue / problem / not working describe the topic, not the type, so leave type any for a topic search. platform: android or ios only when named; otherwise any.",
     "- text: words to look for in a task title, meeting title or message, only when the question asks about a topic that is not a person, app, status, date or type. Otherwise empty. For messages it is the words the message must contain.",
+    "- keywords (tasks only, when text is set): the topic's important words with spelling mistakes corrected, plus other words a task about it may use instead (fixed → fix, resolve, resolved; not working → broken, issue, error, failing; login → sign in). Single words, at most 15. Empty when text is empty.",
+    "- A question about one particular piece of work (\"when was the member portal issue fixed\", \"who is doing the payment gateway\") is a topic search: put the topic in text and keywords and do NOT add statuses, done dates or open_only for words like fixed / done / doing — the person wants to find that task whatever its state.",
     "- about: decisions when the question asks what was decided / agreed / the outcome of a meeting; otherwise list.",
     "- sort: due for due-date questions, recent otherwise; oldest only when asked. \"the last meeting\" = meetings, sort recent, limit 1, date_to today.",
     "- limit: how many results the question wants, 20 if not said (at most 50).",
@@ -259,6 +264,7 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
     type,
     platform,
     text: str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim(),
+    keywords: strList(o.keywords, 15).map((k) => norm(k)).filter(Boolean),
     about: o.about === "decisions" ? "decisions" : "list",
     sort: o.sort === "due" || o.sort === "oldest" ? o.sort : "recent",
     limit: Math.min(50, Math.max(1, lim)),
@@ -333,4 +339,84 @@ export function answerLine(p: AskPlan, count: number, today: string, extra: { de
   const due = rangeLabel(p.dueFrom, p.dueTo, today);
   const tail = `${state}${who ? ` for ${who}` : ""}${due ? ` due ${due}` : ""}`;
   return n ? `${n} ${thing}${tail}.` : `No ${thing}${tail}.`;
+}
+
+/* ---------------- Topic search over tasks (loose: typos, other word forms, synonyms) ---------------- */
+
+const TOPIC_STOP = new Set(
+  "a an the and or but of to in on at by for with from into about is are was were be been being has have had do does did done not no yes it its this that these those there their them they we our you your i me my he she his her what when where which who whom why how any all some task tasks issue issues please tell show find get give list ever still also just like".split(" "),
+);
+/** Light stemming: fixed / fixes / fixing → fix, modules → module, working → work. */
+export function stem(w: string): string {
+  if (w.length > 5 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 4 && w.endsWith("ied")) return `${w.slice(0, -3)}y`;
+  if (w.length > 4 && w.endsWith("ed")) return w.slice(0, -2);
+  if (w.length > 4 && w.endsWith("es")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+const wordsOf = (s: string) => norm(s).split(" ").filter((w) => w.length >= 2);
+
+/** Edit distance, stopping early once it passes `max`. */
+function within(a: string, b: string, max: number): boolean {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return false;
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+
+/** Does a search word match a word of the task? Same stem, a long-enough prefix, or a small typo. */
+export function wordMatches(q: string, w: string): boolean {
+  if (q === w) return true;
+  const a = stem(q);
+  const b = stem(w);
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  // A typo: judged on the words as typed and on their stems ("wrking" ~ "working", "membr" ~ "member").
+  const tol = (x: string, y: string) => (Math.min(x.length, y.length) >= 8 ? 2 : Math.min(x.length, y.length) >= 4 ? 1 : 0);
+  return (tol(q, w) > 0 && within(q, w, tol(q, w))) || (tol(a, b) > 0 && within(a, b, tol(a, b)));
+}
+
+export interface TopicTerms {
+  /** Words the person typed (corrected by the AI when it could). */
+  main: string[];
+  /** The AI's other words for the same thing: count less. */
+  extra: string[];
+}
+export function topicTerms(text: string, keywords: string[]): TopicTerms {
+  const keep = (w: string) => w.length >= 2 && !TOPIC_STOP.has(w);
+  const main = [...new Set(wordsOf(text).filter(keep))];
+  const extra = [...new Set(keywords.flatMap(wordsOf).filter(keep))].filter((k) => !main.some((m) => wordMatches(m, k)));
+  return { main, extra };
+}
+
+/**
+ * How well a task fits the topic: each typed word found in the title counts 2, in the description 1;
+ * the AI's extra words count half that. 0 = nothing in common.
+ */
+export function topicScore(t: TopicTerms, title: string, description: string | null): number {
+  const tw = wordsOf(title);
+  const dw = wordsOf(description ?? "");
+  const one = (q: string) => (tw.some((w) => wordMatches(q, w)) ? 2 : dw.some((w) => wordMatches(q, w)) ? 1 : 0);
+  return t.main.reduce((n, q) => n + one(q), 0) + t.extra.reduce((n, q) => n + one(q) * 0.5, 0);
+}
+
+/** The tasks that fit, best first: at least a typed word's worth, and not far behind the best one. */
+export function rankByTopic<T extends { title: string; description?: string | null; updated_at?: string }>(rows: T[], t: TopicTerms): T[] {
+  const scored = rows.map((r) => ({ r, s: topicScore(t, r.title, r.description ?? null) })).filter((x) => x.s >= 1);
+  if (!scored.length) return [];
+  const best = Math.max(...scored.map((x) => x.s));
+  return scored
+    .filter((x) => x.s >= Math.max(1, best * 0.45))
+    .sort((a, b) => b.s - a.s || (b.r.updated_at ?? "").localeCompare(a.r.updated_at ?? ""))
+    .map((x) => x.r);
 }

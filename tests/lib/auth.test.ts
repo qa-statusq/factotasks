@@ -69,7 +69,9 @@ describe("session token", () => {
     const evil = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p, "base64url").toString()), role: "admin" })).toString("base64url");
     env.cookie = `${h}.${evil}.${s}`;
     expect(await getSessionUser()).toBeNull();
-    env.cookie = `${h}.${p}.${s.slice(0, -2)}xx`;
+    // Change a middle character (the last one only carries a few bits, so changing it can leave the bytes the same).
+    const mid = s.length >> 1;
+    env.cookie = `${h}.${p}.${s.slice(0, mid)}${s[mid] === "A" ? "B" : "A"}${s.slice(mid + 1)}`;
     expect(await getSessionUser()).toBeNull();
     env.cookie = "garbage";
     expect(await getSessionUser()).toBeNull();

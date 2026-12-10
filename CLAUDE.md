@@ -90,7 +90,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - After a meeting (041): tasks carry `origin_meeting_id` ("Add to meeting"); the meeting page lists them, an admin
   marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
   draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
-  Always app by app (General last) plus the carried pending tasks; format per series (048 `mom_template`): timeline | points
+  Always app by app (General last); only the meeting's list unless "other open tasks" (include_open, carried ones too) is on; format per series (048 `mom_template`): timeline | points
   ("Topic: text", no dates). Signed by the viewer (their name, title, email) when shown, copied or opened in Gmail.
 - Recording action items (041, `lib/transcript/*`, table `recording_transcripts`): NOT a transcript — only tasks/decisions as
   short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 18-min pieces (inline, no upload) all sent at once (one per key) + one text merge (falls back to the pieces' points).
@@ -179,7 +179,8 @@ T-n"; app groups show the next
   `/api/chat/suggest-task` Gemini prefill -> the "Make a task" form). Quick replies (059, `/api/chat/quick-replies`, defaults when
   none saved, localStorage fallback): button in the composer or "/" in an empty box.
 - Ask the panel (Ctrl+K scope "Ask", `lib/ask.ts` + `lib/ask-run.ts`, `/api/ask`): Gemini turns a question into a structured plan
-  (never SQL); the server runs it with members' visibility (`memberTaskFilter` copies the rule in `/api/tasks` — keep them in step).
+  (never SQL); the server runs it with members' visibility. A task topic is matched loosely in JS (`rankByTopic`: word forms, typos, the AI's
+  `keywords` synonyms; title counts double), best match + its done date in the answer; no hits with filters -> searched again without them (`memberTaskFilter` copies the rule in `/api/tasks` — keep them in step).
 - Text areas (`ui/field.tsx` Textarea) grow with their text (rows = minimum, max ~half the screen); `fitTextarea` for raw ones.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.

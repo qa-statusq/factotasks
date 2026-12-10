@@ -19,8 +19,8 @@ export type MomActions = "none" | "extra" | "only";
 /**
  * The MOM mail of a meeting, saved on the meeting (meetings.mom).
  *
- * Made from the tasks added to the meeting after it — the list the admin checked — and the tasks
- * carried into it from earlier meetings that are still pending; optionally with every other open task of the meeting. Each task is placed in a section by its REAL state
+ * Made from the tasks added to the meeting after it — the list the admin checked — and nothing else
+ * unless asked: includeOpen adds every other open task the meeting covers (carried ones too). Each task is placed in a section by its REAL state
  * (status, due date against the "complete by" date, a planned release) — never by the AI — and
  * the AI only words it: title + description → one short, clear line. Lines are cached per task
  * (hash of its text), so making the mail again costs nothing for tasks that haven't changed.
@@ -357,15 +357,15 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const actions: MomActions = opts.actions === "extra" || opts.actions === "only" ? opts.actions : "none";
   const onlyActions = actions === "only";
 
-  // The tasks added to this meeting (the checked list), plus the tasks carried into it from earlier
-  // meetings that are still pending (always: they are still owed); with includeOpen every other open task it covers.
+  // The tasks added to this meeting (the checked list) only. includeOpen adds every other open task the
+  // meeting covers, the ones carried from earlier meetings included — switched off, none of them get in.
   const [pack, given] = await Promise.all([
     sb.rpc("meeting_pack", { p_meeting: meetingId, p_user: null }),
     sb.from("tasks").select("id").eq("origin_meeting_id", meetingId).limit(500),
   ]);
   if (pack.error || given.error) return release({ error: "Couldn't read the meeting's tasks", status: 500 } as Fail);
-  const p = (pack.data ?? {}) as { pending?: { id: string }[]; carried?: string[]; window?: { from: string } };
-  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(p.carried ?? []), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
+  const p = (pack.data ?? {}) as { pending?: { id: string }[]; window?: { from: string } };
+  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
   // Their state NOW (the mail goes out after the meeting).
   const cards: TaskCard[] = [];
   for (let i = 0; i < ids.length; i += 200) {

@@ -432,7 +432,7 @@ export function MomCard({
 
             <p className="font-medium text-ink sm:pt-0.5">Also include</p>
             <div className="flex min-w-0 flex-col gap-3">
-              <Switch checked={includeOpen} onChange={setIncludeOpen} label="The meeting's other open tasks" description="Pending tasks carried from earlier meetings are always included." />
+              <Switch checked={includeOpen} onChange={setIncludeOpen} label="The meeting's other open tasks" description="Open tasks not on this meeting's list, including ones carried from earlier meetings. Off: only the tasks added to this meeting." />
               <Switch checked={includeDone} onChange={setIncludeDone} label="Tasks already completed" />
               {actionsLeft > 0 && (
                 <Switch

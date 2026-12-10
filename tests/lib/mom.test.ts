@@ -210,13 +210,15 @@ describe("buildMom", () => {
     ]);
   });
 
-  it("always lists the tasks carried from earlier meetings", async () => {
+  it("leaves out tasks carried from earlier meetings unless the other open tasks are asked for", async () => {
     state.cards = [mk(1, { status: "todo" }), mk(2, { status: "in_progress" }), mk(3, { status: "todo" })];
     state.given = ["k1"];
     state.carried = ["k2"];
     state.pending = ["k1", "k2", "k3"];
-    const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
-    expect(sectionKeys(v.draft!)).toEqual([["Alpha", [["progress", [2]], ["unknown", [1]]]]]);
+    const off = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
+    expect(sectionKeys(off.draft!)).toEqual([["Alpha", [["unknown", [1]]]]]);
+    const on = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A", includeOpen: true }));
+    expect(sectionKeys(on.draft!)).toEqual([["Alpha", [["progress", [2]], ["unknown", [1, 3]]]]]);
   });
 
   it("points format: Hi Team, a topic per point, no dates, General Action Points", async () => {
