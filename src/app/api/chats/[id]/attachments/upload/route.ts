@@ -6,7 +6,7 @@ import { isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { LIMITS } from "@/lib/domain";
 import { MAX_INLINE_BYTES, cleanFileName, imageSize, isImageMime, mimeByName, resolveMime } from "@/lib/attachments";
-import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findByAppProperty, streamFile } from "@/lib/google-drive";
+import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findUpload, streamFile } from "@/lib/google-drive";
 import { issueTicket, readTicket } from "@/lib/upload-ticket";
 import { chatForUser, chatGate } from "@/lib/chat/server";
 import { CHAT_ATT_COLS, CHAT_FILES_FOLDER } from "@/lib/chat/files";
@@ -70,9 +70,9 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
   const ticket = readTicket(b.token);
   if (!ticket || ticket.t !== id || ticket.u !== u.uid) return fail("This upload has expired — add the file again", 410);
   if (!(await chatForUser(u.uid, id))) return fail("Chat not found", 404);
-  let file: Awaited<ReturnType<typeof findByAppProperty>>;
+  let file: Awaited<ReturnType<typeof findUpload>>;
   try {
-    file = await findByAppProperty(STAMP, ticket.n);
+    file = await findUpload(STAMP, ticket.n, b.file_id);
   } catch (e) {
     return storageFail(e, "Couldn't check the upload");
   }

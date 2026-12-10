@@ -12,7 +12,7 @@ import { displayName } from "@/lib/name";
 import { rateLimited } from "@/lib/rate-limit";
 import { ATTACHMENTS_FOLDER, MAX_INLINE_BYTES, cleanFileName, imageSize, isImageMime, mimeByName, resolveMime } from "@/lib/attachments";
 import { USER_BRIEF_COLS, embeddedUser } from "@/lib/users";
-import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findByAppProperty, streamFile } from "@/lib/google-drive";
+import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findUpload, streamFile } from "@/lib/google-drive";
 import { issueTicket, readTicket } from "@/lib/upload-ticket";
 
 export const dynamic = "force-dynamic";
@@ -97,9 +97,9 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
   const [own, visible] = await Promise.all([loadOwnership(id), canSeeTask(u, id)]);
   if (!own || !visible) return fail("Task not found", 404);
 
-  let file: Awaited<ReturnType<typeof findByAppProperty>>;
+  let file: Awaited<ReturnType<typeof findUpload>>;
   try {
-    file = await findByAppProperty(STAMP, ticket.n);
+    file = await findUpload(STAMP, ticket.n, b.file_id);
   } catch (e) {
     return storageFail(e, "Couldn't check the upload");
   }

@@ -89,7 +89,7 @@ export function postWithProgress(url: string, body: FormData, onProgress: (ratio
 }
 
 /** One PUT of a piece of a large file to its storage upload session, with progress. */
-function putPiece(url: string, body: Blob | null, range: string, onProgress: (loaded: number) => void, signal?: AbortSignal): Promise<{ status: number; range: string | null }> {
+function putPiece(url: string, body: Blob | null, range: string, onProgress: (loaded: number) => void, signal?: AbortSignal): Promise<{ status: number; range: string | null; fileId?: string }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new UploadCancelled());
     const x = new XMLHttpRequest();
@@ -102,7 +102,19 @@ function putPiece(url: string, body: Blob | null, range: string, onProgress: (lo
     x.open("PUT", url);
     x.setRequestHeader("Content-Range", range);
     x.upload.onprogress = (e) => onProgress(e.loaded);
-    x.onload = () => resolve({ status: x.status, range: x.getResponseHeader("range") });
+    x.onload = () => {
+      // The last piece (200/201) answers with the new file itself: keep its id, the panel finds the file by it.
+      let fileId: string | undefined;
+      if (x.status === 200 || x.status === 201) {
+        try {
+          const id = (JSON.parse(x.responseText) as { id?: unknown }).id;
+          if (typeof id === "string") fileId = id;
+        } catch {
+          /* no body: the panel falls back to looking the upload up */
+        }
+      }
+      resolve({ status: x.status, range: x.getResponseHeader("range"), fileId });
+    };
     x.onerror = () => resolve({ status: 0, range: null });
     x.ontimeout = () => resolve({ status: 0, range: null });
     x.timeout = 10 * 60_000;
@@ -128,10 +140,18 @@ export async function uploadLarge<T extends TaskAttachment>(base: string, file: 
   const next = (range: string | null) => (range ? Number(range.split("-")[1]) + 1 : 0);
   let offset = 0;
   let tries = 0;
+  let fileId: string | undefined;
   for (;;) {
-    const end = Math.min(offset + piece, total);
-    const r = await putPiece(url, file.slice(offset, end), `bytes ${offset}-${end - 1}/${total}`, (loaded) => onProgress(Math.min(0.999, (offset + loaded) / total)), signal);
-    if (r.status === 200 || r.status === 201) break;
+    // Every byte is there but the storage hasn't closed the file yet (the answer to the last piece was
+    // lost): ask it to close it — an empty request with the total — instead of sending an empty piece.
+    const r =
+      offset >= total
+        ? await putPiece(url, null, `bytes */${total}`, () => undefined, signal)
+        : await putPiece(url, file.slice(offset, Math.min(offset + piece, total)), `bytes ${offset}-${Math.min(offset + piece, total) - 1}/${total}`, (loaded) => onProgress(Math.min(0.999, (offset + loaded) / total)), signal);
+    if (r.status === 200 || r.status === 201) {
+      fileId = r.fileId;
+      break;
+    }
     if (r.status === 308) {
       offset = next(r.range);
       tries = 0;
@@ -143,14 +163,23 @@ export async function uploadLarge<T extends TaskAttachment>(base: string, file: 
     await new Promise((res) => setTimeout(res, 1000 * tries));
     stopIfCancelled(signal);
     const s = await putPiece(url, null, `bytes */${total}`, () => undefined, signal);
-    if (s.status === 200 || s.status === 201) break;
+    if (s.status === 200 || s.status === 201) {
+      fileId = s.fileId;
+      break;
+    }
     if (s.status === 308) offset = next(s.range);
   }
   onProgress(1);
   // Last moment to stop: once the panel records it, it's an attachment (removed like any other).
   stopIfCancelled(signal);
   onSaving();
-  const done = await postJson<{ attachment?: T; error?: string }>(`${base}/upload`, { token }, "PUT");
+  // Recorded by the file's id (instant); safe to repeat. A 409 (not visible yet) or a dropped request is asked
+  // again a couple of times before giving up — the bytes are already stored, so it's worth the wait.
+  let done = await postJson<{ attachment?: T; error?: string }>(`${base}/upload`, { token, file_id: fileId }, "PUT", 60_000);
+  for (let again = 1; again <= 2 && !done.data?.attachment && (done.status === 409 || done.status === 0 || done.status >= 500); again++) {
+    await new Promise((res) => setTimeout(res, 3000 * again));
+    done = await postJson<{ attachment?: T; error?: string }>(`${base}/upload`, { token, file_id: fileId }, "PUT", 60_000);
+  }
   if (!done.ok || !done.data?.attachment) throw new Error(done.data?.error || "Couldn't save the file");
   return done.data.attachment;
 }

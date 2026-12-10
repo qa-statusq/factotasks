@@ -7,7 +7,7 @@ import { isUuid } from "@/lib/validate";
 import { LIMITS } from "@/lib/domain";
 import { rateLimited } from "@/lib/rate-limit";
 import { cleanFileName, imageSize, isImageMime, mimeByName, resolveMime } from "@/lib/attachments";
-import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findByAppProperty, streamFile } from "@/lib/google-drive";
+import { createUploadSession, deleteFile, driveConfigured, ensureFolder, findUpload, streamFile } from "@/lib/google-drive";
 import { issueTicket, readTicket } from "@/lib/upload-ticket";
 import { MEETING_FILES_FOLDER, MEETING_FILE_SELECT, cleanMeetingNote, countMeetingFiles, meetingForUser, meetingGroup, shapeMeetingFile } from "@/lib/meeting-files";
 
@@ -73,9 +73,9 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
   if (!ticket || ticket.t !== id || ticket.u !== u.uid) return fail("This upload has expired — add the file again", 410);
   const m = await meetingForUser(u, id);
   if (!m) return fail("Meeting not found", 404);
-  let file: Awaited<ReturnType<typeof findByAppProperty>>;
+  let file: Awaited<ReturnType<typeof findUpload>>;
   try {
-    file = await findByAppProperty(STAMP, ticket.n);
+    file = await findUpload(STAMP, ticket.n, b.file_id);
   } catch (e) {
     return storageFail(e, "Couldn't check the upload");
   }

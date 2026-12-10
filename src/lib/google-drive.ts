@@ -289,6 +289,32 @@ export async function findByAppProperty(key: string, value: string): Promise<{ i
   return f ? { id: f.id, name: f.name, size: Number(f.size ?? 0), mimeType: f.mimeType } : null;
 }
 
+/**
+ * The file a browser just finished uploading into a session the panel opened. The reliable way is by
+ * id: the storage hands the new file's id back on the last piece, the browser passes it on, and a
+ * direct read by id sees the file at once; it only counts if it carries this upload's stamp (so an id
+ * can't claim someone else's file), sits in the team drive and isn't trashed. Without an id (or an id
+ * that doesn't check out) it falls back to searching by the stamp, asked a few times over ~10 s,
+ * because search only catches up with a brand-new file after a moment. null = not there.
+ */
+export async function findUpload(key: string, value: string, fileId?: unknown): Promise<{ id: string; name: string; size: number; mimeType: string } | null> {
+  const drive = driveId();
+  if (!drive) throw new Error("Recording storage is not configured");
+  if (typeof fileId === "string" && /^[A-Za-z0-9_-]{10,200}$/.test(fileId)) {
+    const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,size,mimeType,trashed,driveId,appProperties`, { headers: await authHeaders() }, T_SMALL, { retry: true });
+    if (r.ok) {
+      const f = (await r.json()) as { id: string; name: string; size?: string; mimeType: string; trashed?: boolean; driveId?: string; appProperties?: Record<string, string> };
+      if (f.appProperties?.[key] === value && !f.trashed && f.driveId === drive) return { id: f.id, name: f.name, size: Number(f.size ?? 0), mimeType: f.mimeType };
+    } else if (r.status !== 404) throw await driveErr(r, "Looking up the upload");
+  }
+  for (const wait of [0, 1500, 3000, 5000]) {
+    if (wait) await new Promise((res) => setTimeout(res, wait));
+    const f = await findByAppProperty(key, value);
+    if (f) return f;
+  }
+  return null;
+}
+
 /** A file's size in bytes (for answering ranges of a file the panel did not record). */
 export async function fileSize(fileId: string): Promise<number> {
   const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=size`, { headers: await authHeaders() }, T_SMALL, { retry: true });
