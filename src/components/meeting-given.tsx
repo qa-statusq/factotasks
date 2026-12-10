@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { likelyTask } from "@/lib/action-match";
 import { Collapse } from "@/components/ui/collapse";
 import { cn } from "@/lib/cn";
 import { useMemo, useState } from "react";
@@ -10,6 +11,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Spinner } from "@/components/ui/misc";
 import { StatusBadge } from "@/components/ui/task-chips";
 import { useToast } from "@/components/ui/toast";
+import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
 import { useTaskComposer } from "@/components/task-composer";
 import { VoiceTasksButton } from "@/components/meeting-voice-button";
@@ -19,7 +21,7 @@ import { taskRef } from "@/lib/domain";
 import { isNoApps } from "@/lib/meeting-agenda";
 import { When } from "@/components/ui/live-time";
 import { IconCheck, IconPlus, IconChevronDown, IconChevronUp, IconMic, IconRefresh } from "@/components/ui/icons";
-import type { GivenPack, GivenActionItem } from "@/app/api/meetings/[id]/given/route";
+import type { GivenPack } from "@/app/api/meetings/[id]/given/route";
 import type { MomView } from "@/lib/mom";
 import type { TaskCard } from "@/lib/types";
 import { MomCard } from "@/components/meeting-mom";
@@ -40,50 +42,6 @@ type MeetingLite = {
 /* Action item ↔ task: a cheap word-overlap guess, no AI call.         */
 /* ------------------------------------------------------------------ */
 
-const STOP = new Set([
-  "the",
-  "and",
-  "for",
-  "with",
-  "from",
-  "into",
-  "that",
-  "this",
-  "will",
-  "should",
-  "have",
-  "app",
-  "add",
-  "make",
-  "create",
-  "new",
-  "all",
-  "are",
-  "our",
-  "use",
-]);
-const words = (s: string) =>
-  new Set(
-    s
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
-      .split(/\s+/)
-      .filter((w) => w.length > 2 && !STOP.has(w)),
-  );
-function likelyTask(item: GivenActionItem, tasks: TaskCard[]): TaskCard | null {
-  const a = words(item.text);
-  if (!a.size) return null;
-  let best: { t: TaskCard; s: number } | null = null;
-  for (const t of tasks) {
-    const b = words(`${t.title} ${t.description ?? ""}`);
-    let hit = 0;
-    for (const w of a) if (b.has(w)) hit++;
-    const s = hit / a.size;
-    if (s >= 0.5 && (!best || s > best.s)) best = { t, s };
-  }
-  return best?.t ?? null;
-}
 
 /**
  * (041) After a meeting: the tasks people add to it (the check), then its MOM mail.
@@ -123,6 +81,8 @@ export function MeetingFollowUp({
           pack={given}
           refresh={refreshGiven}
           momFinal={mom?.status === "final"}
+          momDraft={!!mom?.draft}
+          onMom={refreshMom}
         />
       </SectionBoundary>
       {/* Admins and MOM editors once the list is checked (or a draft exists); everyone else once it's final. */}
@@ -131,12 +91,15 @@ export function MeetingFollowUp({
           ? !!given.checked || !!mom.draft
           : !!mom.draft && (mom.status === "final" || !!mom.can_edit)) && (
           <SectionBoundary name="meeting-mom">
+            <div id="meeting-mom" className="scroll-mt-20">
             <MomCard
               meetingId={meeting.id}
               view={mom}
               checked={!!given.checked}
               onChange={refreshMom}
+              actionsLeft={given.action_items.filter((it) => !likelyTask(it, given.tasks)).length}
             />
+            </div>
           </SectionBoundary>
         )}
     </>
@@ -149,12 +112,16 @@ function GivenTasksCard({
   pack: data,
   refresh,
   momFinal,
+  momDraft = false,
+  onMom,
 }: {
   meeting: MeetingLite;
   seriesName: string | null;
   pack: GivenPack;
   refresh: () => void;
   momFinal: boolean;
+  momDraft?: boolean;
+  onMom?: () => void;
 }) {
   const key = `/api/meetings/${meeting.id}/given`;
   // Admins and the meeting's MOM editors run the check (every task, who is missing, mark done / open again).
@@ -163,6 +130,29 @@ function GivenTasksCard({
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const { confirm } = useDialog();
+  const [momBusy, setMomBusy] = useState(false);
+
+  // Before the list is checked: a MOM written from the recording's action items alone.
+  async function momFromActions() {
+    if (momBusy) return;
+    if (
+      momDraft &&
+      !(await confirm({
+        title: "Replace the MOM draft?",
+        message: "The draft is written again from the action items only; edits you made to its lines are replaced.",
+        confirmLabel: "Write it again",
+      }))
+    )
+      return;
+    setMomBusy(true);
+    const r = await postJson<{ mom?: { draft?: { warning?: string | null } | null }; error?: string }>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only" }, "POST", 125_000);
+    setMomBusy(false);
+    if (!r.ok || !r.data?.mom) return toast(r.data?.error || "Couldn't make the MOM", "error");
+    onMom?.();
+    toast(r.data.mom.draft?.warning || "MOM ready below — check it, then finalize", r.data.mom.draft?.warning ? "error" : "success");
+    setTimeout(() => document.getElementById("meeting-mom")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+  }
 
   // An action item's owner (a name from the meeting's people) becomes the assignee; none named = nobody yet
   // (never the admin who happens to click). Its spoken deadline goes into the description.
@@ -444,6 +434,16 @@ function GivenTasksCard({
                 )}
               </button>
               <Collapse open={itemsOpen}>
+                  {isAdmin && !data.checked && !momFinal && (
+                    <div className="flex flex-col gap-2 border-t border-line/70 bg-canvas/40 px-3 py-2.5 sm:flex-row sm:items-center">
+                      <p className="min-w-0 flex-1 text-[12px] text-ink-muted">
+                        No need to wait for everyone&apos;s tasks: write the MOM straight from these action items.
+                      </p>
+                      <Button size="sm" onClick={momFromActions} disabled={momBusy} className="shrink-0">
+                        {momBusy ? <Spinner /> : null} {momBusy ? "Writing…" : momDraft ? "Write MOM again from action items" : "Make MOM from action items"}
+                      </Button>
+                    </div>
+                  )}
                   {shownItems.length > 0 ? (
                     <ul className="divide-y divide-line/60 border-t border-line/70">
                       {shownItems.map(({ it, match, i }) => (

@@ -4,6 +4,17 @@ import { generateJson, geminiConfigured, GeminiError } from "./gemini";
 import { istDayKey } from "./ist";
 import { safeText } from "./safe-text";
 import type { TaskCard } from "./types";
+import { meetingActionState } from "./transcript/actions";
+import { likelyTask } from "./action-match";
+import { spokenDue } from "./task-drafts";
+
+/**
+ * What the recording's action items add to the MOM:
+ *   none  — only the tasks (the default);
+ *   extra — the tasks plus the action items not added as tasks yet;
+ *   only  — just the action items (a quick MOM before anyone has added their tasks).
+ */
+export type MomActions = "none" | "extra" | "only";
 
 /**
  * The MOM mail of a meeting, saved on the meeting (meetings.mom).
@@ -55,6 +66,8 @@ export interface MomDraft {
   deadline: string;
   include_done: boolean;
   include_open: boolean;
+  /** Absent on drafts made before action items could be included (= none). */
+  actions?: MomActions;
   /** Set when the AI couldn't be used: the task titles are used as written. */
   warning: string | null;
   generated_at: string;
@@ -67,6 +80,7 @@ interface MomState {
   deadline?: string;
   include_done?: boolean;
   include_open?: boolean;
+  actions?: MomActions;
   draft?: MomDraft | null;
   status?: "draft" | "final";
   finalized_at?: string | null;
@@ -98,6 +112,7 @@ export interface MomView {
   deadline: string;
   include_done: boolean;
   include_open: boolean;
+  actions: MomActions;
   /** (048) The series' MOM format (timeline for one-time meetings). */
   template: MomTemplate;
   /** Server-side only (the route turns it into makes_left for the person asking). */
@@ -272,6 +287,7 @@ function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView
     deadline: c.deadline ?? defaultDue,
     include_done: !!c.include_done,
     include_open: !!c.include_open,
+    actions: c.actions === "extra" || c.actions === "only" ? c.actions : "none",
     template,
     makes: c.makes ?? {},
     making: makingNow(c),
@@ -302,7 +318,7 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; signer: string; countFor?: string; makeLimit?: number }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; signer: string; countFor?: string; makeLimit?: number }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
@@ -338,6 +354,8 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const deadline = opts.deadline && /^\d{4}-\d{2}-\d{2}$/.test(opts.deadline) ? opts.deadline : defaultDeadline(heldYmd, series?.recur_weekday ?? null);
   const includeDone = !!opts.includeDone;
   const includeOpen = !!opts.includeOpen;
+  const actions: MomActions = opts.actions === "extra" || opts.actions === "only" ? opts.actions : "none";
+  const onlyActions = actions === "only";
 
   // The tasks added to this meeting (the checked list), plus the tasks carried into it from earlier
   // meetings that are still pending (always: they are still owed); with includeOpen every other open task it covers.
@@ -347,7 +365,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   ]);
   if (pack.error || given.error) return release({ error: "Couldn't read the meeting's tasks", status: 500 } as Fail);
   const p = (pack.data ?? {}) as { pending?: { id: string }[]; carried?: string[]; window?: { from: string } };
-  const ids = [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(p.carried ?? []), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
+  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(p.carried ?? []), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
   // Their state NOW (the mail goes out after the meeting).
   const cards: TaskCard[] = [];
   for (let i = 0; i < ids.length; i += 200) {
@@ -359,6 +377,27 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const doneSince = p.window?.from ?? "1970-01-01T00:00:00Z";
 
   const placed = cards.map((t) => ({ t, k: sectionOf(t, deadline, doneSince, includeDone) })).filter((x): x is { t: TaskCard; k: MomSectionKey } => !!x.k);
+
+  // The recording's action items (things to do; decisions stay in the recording's list), as lines of their own.
+  const actionCards: TaskCard[] = [];
+  if (actions !== "none") {
+    const { items } = await meetingActionState(meetingId);
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (it.kind === "decision" || !it.text?.trim()) continue;
+      // "extra": only what nobody added as a task (the same check the meeting page shows as "Looks added").
+      if (actions === "extra" && likelyTask(it, cards)) continue;
+      const title = (it.title?.trim() || it.text.trim()).slice(0, 300);
+      const id = `ai-${createHash("sha1").update(it.text.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const due = spokenDue(it.due ?? null, heldYmd);
+      const card = { id, number: 0, title, description: it.description?.trim() || null, status: "todo", priority: "medium", due_date: due, targets: [], general_apps: it.app ? [{ name: it.app }] : [] } as unknown as TaskCard;
+      actionCards.push(card);
+      placed.push({ t: card, k: due ? (due <= deadline ? "due" : "pending") : "unknown" });
+    }
+    if (onlyActions && !actionCards.length) return release({ error: "The recording has no action items to write the MOM from", status: 409 } as Fail);
+  }
   const GENERAL = generalLabel(tpl);
   const appsOf = (t: TaskCard) => {
     const names = new Set<string>([...(t.targets ?? []).map((x) => x.app.name), ...(t.general_apps ?? []).map((a) => a.name)]);
@@ -442,15 +481,16 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     deadline,
     include_done: includeDone,
     include_open: includeOpen,
+    actions,
     warning,
     generated_at: now,
   };
   // Keep only lines of tasks still in the mail, so the cache never grows without bound.
   const keep: Record<string, { h: string; t: string; k?: string }> = {};
-  for (const t of cards) if (lines[t.id]) keep[t.id] = lines[t.id];
+  for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, actions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
   const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
   }

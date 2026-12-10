@@ -161,11 +161,14 @@ export function MomCard({
   view,
   checked,
   onChange,
+  actionsLeft = 0,
 }: {
   meetingId: string;
   view: MomView & { can_edit?: boolean };
   checked: boolean;
   onChange: () => void;
+  /** Action items from the recording that nobody added as a task yet. */
+  actionsLeft?: number;
 }) {
   const url = `/api/meetings/${meetingId}/mom`;
   const { isAdmin, me } = useSession();
@@ -179,6 +182,8 @@ export function MomCard({
   const [deadline, setDeadline] = useState(view.deadline);
   const [includeOpen, setIncludeOpen] = useState(view.include_open);
   const [includeDone, setIncludeDone] = useState(view.include_done);
+  // Made from the action items alone before the list was checked: the next make includes the tasks AND those items.
+  const [includeActions, setIncludeActions] = useState(view.actions !== "none");
   // Admins, and the members picked to edit the MOM: edit, finalize and unfinalize it; make it (editors twice per meeting).
   const canManage = isAdmin || !!view.can_edit;
   const canMake = isAdmin || (!!view.can_edit && (view.makes_left ?? 0) > 0);
@@ -243,6 +248,7 @@ export function MomCard({
           deadline,
           include_open: includeOpen,
           include_done: includeDone,
+          actions: includeActions && actionsLeft > 0 ? "extra" : "none",
         },
         "make",
         "MOM ready — check it, then finalize",
@@ -428,6 +434,14 @@ export function MomCard({
             <div className="flex min-w-0 flex-col gap-3">
               <Switch checked={includeOpen} onChange={setIncludeOpen} label="The meeting's other open tasks" description="Pending tasks carried from earlier meetings are always included." />
               <Switch checked={includeDone} onChange={setIncludeDone} label="Tasks already completed" />
+              {actionsLeft > 0 && (
+                <Switch
+                  checked={includeActions}
+                  onChange={setIncludeActions}
+                  label={`Action items not added as tasks (${actionsLeft})`}
+                  description="From the recording: the points nobody has added as a task yet are written in too, next to the meeting's tasks."
+                />
+              )}
             </div>
           </div>
 

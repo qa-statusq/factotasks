@@ -53,7 +53,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
 /**
  * Body:
- *   { action: "make", deadline?, include_open?, include_done? }   admins; MOM editors twice per meeting each
+ *   { action: "make", deadline?, include_open?, include_done?, actions?: "none" | "extra" | "only" }   admins; MOM editors twice per meeting each
  *   { action: "save", draft }                                     admins and MOM editors
  *   { action: "finalize" }                                        admins and MOM editors
  *   { action: "unfinalize" }                                      admins and MOM editors
@@ -76,7 +76,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     if (limited) return limited;
     const deadline = b.deadline == null || b.deadline === "" ? null : parseDate(b.deadline);
     if (b.deadline && !deadline) return fail("Pick a valid date");
-    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, signer: me, countFor: u.role === "admin" ? undefined : u.uid, makeLimit: EDITOR_MAKES });
+    r = await buildMom(m.id, { deadline, includeOpen: b.include_open === true, includeDone: b.include_done === true, actions: b.actions === "extra" || b.actions === "only" ? b.actions : "none", signer: me, countFor: u.role === "admin" ? undefined : u.uid, makeLimit: EDITOR_MAKES });
   } else if (b.action === "save") r = await saveDraft(m.id, b.draft, base);
   else if (b.action === "finalize" || b.action === "unfinalize") {
     r = await setFinal(m.id, b.action === "finalize", me, base);

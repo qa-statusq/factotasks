@@ -166,6 +166,10 @@ T-n"; app groups show the next
 - Recording action items carry title, description, type, scope (old ones fall back to text). When every ready recording's transcript
   is done, admins + MOM editors get "Tasks from action items" (`/api/meetings/[id]/action-drafts`, no AI) -> the voice-tasks
   review list in "actions" mode (own localStorage keys `ft-action-tasks:*`; made/removed items never offered again).
+- MOM + action items (`MomActions` in lib/mom.ts, saved as `mom.actions`): none (tasks only) | extra (tasks + action items
+  nobody added — `likelyTask` in lib/action-match.ts, the same "Looks added" check the meeting page shows) | only (just the action
+  items: "Make MOM from action items" inside the action-items card, before the list is checked). Item lines use ids `ai-<hash>`,
+  number 0, app = the item's app (else General), section from the spoken due date.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
