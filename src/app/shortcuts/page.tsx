@@ -41,7 +41,8 @@ const GROUPS: { title: string; keys: [string | string[], string][] }[] = [
   {
     title: "Chat",
     keys: [
-      [["Ctrl", "K"], "Go to any chat or person"],
+      [["Ctrl", "K"], "Search chats, people, messages and files (any page; Tab changes the filter)"],
+      [["Alt", "Q"], "Open or close Quick chat (computer, any page but Chat)"],
       [["Alt", "↑"], "Previous chat with unread messages"],
       [["Alt", "↓"], "Next chat with unread messages"],
       [["Enter"], "Send"],

@@ -1,86 +1,207 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
+import { fmtBytes } from "@/lib/format";
 import { useSession } from "@/components/providers/session-provider";
 import { closeForNavigation, useModalChrome } from "@/components/ui/use-modal-chrome";
 import { useToast } from "@/components/ui/toast";
-import { IconSearch } from "@/components/ui/icons";
-import { refreshList, useChatStore } from "@/lib/chat/client";
-import { chatTitle } from "@/lib/chat/types";
+import { Spinner } from "@/components/ui/misc";
+import { IconFile, IconSearch } from "@/components/ui/icons";
+import { prefetchChat, refreshList, searchFiles, searchMessages, useChatStore, type ChatFileHit } from "@/lib/chat/client";
+import { openInDock } from "@/lib/chat/dock";
+import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
 import type { UserBrief } from "@/lib/types";
-import { ChatAvatar } from "@/components/chat/chat-ui";
+import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
+import { Snippet } from "@/components/chat/conversation";
 
-type Item = { key: string; label: string; hint: string; go: () => void | Promise<void>; avatar: React.ReactNode };
+type Filter = "all" | "dm" | "group" | "app" | "messages" | "files";
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "dm", label: "People" },
+  { value: "group", label: "Groups" },
+  { value: "app", label: "Apps" },
+  { value: "messages", label: "Messages" },
+  { value: "files", label: "Files" },
+];
 
-/** Ctrl/⌘+K: type a few letters of a chat or a person, Enter opens it. */
-export function QuickSwitcher({ onClose }: { onClose: () => void }) {
+type Person = UserBrief & { title?: string | null };
+type Item =
+  | { key: string; type: "chat"; chat: ChatSummary }
+  | { key: string; type: "person"; user: Person }
+  | { key: string; type: "message"; m: ChatMessage }
+  | { key: string; type: "file"; f: ChatFileHit };
+type Section = { title: string; items: Item[]; loading?: boolean };
+
+const OPEN_EVENT = "ft:chat-search";
+
+/** Opens the chat search from anywhere (the quick chat's "Ctrl K" button), with text already typed. */
+export function openChatSearch(q = "") {
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: q }));
+}
+
+/** Mounted once in the app shell: Ctrl/⌘+K (and openChatSearch) opens the chat search on any page. */
+export function ChatSearchHost() {
+  const { me } = useSession();
+  const [open, setOpen] = useState<{ q: string } | null>(null);
+  const on = !!me && me.chat !== false;
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen((o) => o ?? { q: "" });
+      }
+    };
+    const onOpen = (e: Event) => setOpen({ q: typeof (e as CustomEvent).detail === "string" ? (e as CustomEvent<string>).detail : "" });
+    window.addEventListener("keydown", onKey);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_EVENT, onOpen);
+    };
+  }, [on]);
+  return open ? <QuickSwitcher initial={open.q} onClose={() => setOpen(null)} /> : null;
+}
+
+/** Ctrl/⌘+K: chats, people, messages and files in one search, one filter; Enter opens, a preview on the right. */
+export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { me } = useSession();
   const { toast } = useToast();
   const list = useChatStore((s) => s.list);
-  const { data } = useCachedFetch<{ users: (UserBrief & { title?: string | null })[] }>("/api/users");
-  const [q, setQ] = useState("");
+  const { data } = useCachedFetch<{ users: Person[] }>("/api/users");
+  const [q, setQ] = useState(initial);
+  const [filter, setFilter] = useState<Filter>("all");
   const [active, setActive] = useState(0);
   const panel = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   useModalChrome(onClose, panel);
+  // Desktop pages other than /chat open a pick in the quick chat window; elsewhere on the Chat page.
+  const [toDock] = useState(() => window.matchMedia("(min-width: 1024px)").matches && !(pathname === "/chat" || pathname.startsWith("/chat/")));
+  useEffect(() => {
+    if (!list) void refreshList();
+  }, [list]);
 
-  const items = useMemo<Item[]>(() => {
-    const needle = q.trim().toLowerCase();
-    const chats = (list ?? []).map((c) => ({ c, title: chatTitle(c, me?.id) }));
-    const dmWith = new Set(chats.filter((x) => x.c.kind === "dm" && x.c.other).map((x) => x.c.other!.id));
-    const out: Item[] = chats
-      .filter((x) => !needle || x.title.toLowerCase().includes(needle))
-      .slice(0, needle ? 12 : 8)
-      .map(({ c, title }) => ({
-        key: c.id,
-        label: title,
-        hint: c.kind === "dm" ? "Person" : c.kind === "app" ? "App group" : "Group",
-        avatar: <ChatAvatar chat={c} size={28} />,
-        go: () => router.push(`/chat/${c.id}`),
-      }));
-    if (needle) {
-      for (const u of data?.users ?? []) {
-        if (!u.is_active || u.id === me?.id || dmWith.has(u.id) || !u.name.toLowerCase().includes(needle)) continue;
-        out.push({
-          key: `u-${u.id}`,
-          label: u.name,
-          hint: "Start a chat",
-          avatar: (
-            <span className="grid h-7 w-7 place-items-center rounded-full text-[10px] font-semibold uppercase text-white" style={{ backgroundColor: u.color }}>
-              {(u.first_name?.[0] ?? u.name[0]) + (u.last_name?.[0] ?? "")}
-            </span>
-          ),
-          go: async () => {
-            const r = await postJson<{ id?: string; error?: string }>("/api/chats", { kind: "dm", user_id: u.id });
-            if (!r.ok || !r.data?.id) return toast(r.data?.error || "Couldn't open the chat", "error");
-            await refreshList();
-            router.push(`/chat/${r.data.id}`);
-          },
-        });
-        if (out.length >= 16) break;
+  const term = q.trim();
+  const needle = term.toLowerCase();
+  const wantsMessages = term.length >= 2 && (filter === "all" || filter === "messages");
+  const wantsFiles = term.length >= 2 && (filter === "all" || filter === "files");
+  const [msgs, setMsgs] = useState<{ q: string; items: ChatMessage[] | null } | null>(null);
+  const [files, setFiles] = useState<{ q: string; items: ChatFileHit[] | null } | null>(null);
+  useEffect(() => {
+    if (!wantsMessages || msgs?.q === term) return;
+    const t = window.setTimeout(async () => setMsgs({ q: term, items: await searchMessages(term) }), 260);
+    return () => window.clearTimeout(t);
+  }, [term, wantsMessages, msgs?.q]);
+  useEffect(() => {
+    if (!wantsFiles || files?.q === term) return;
+    const t = window.setTimeout(async () => setFiles({ q: term, items: await searchFiles(term) }), 260);
+    return () => window.clearTimeout(t);
+  }, [term, wantsFiles, files?.q]);
+  const msgHits = msgs?.q === term ? msgs.items : undefined;
+  const fileHits = files?.q === term ? files.items : undefined;
+
+  const names = useMemo(() => new Map((data?.users ?? []).map((u) => [u.id, u.name])), [data]);
+  const nameOf = (id: string | null) => (id ? names.get(id) ?? "Someone" : "");
+  const chatById = useMemo(() => new Map((list ?? []).map((c) => [c.id, c])), [list]);
+
+  const { sections, counts } = useMemo(() => {
+    const chats = (list ?? []).filter((c) => !needle || chatTitle(c, me?.id).toLowerCase().includes(needle));
+    const recent = [...chats].sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""));
+    const of = (kind: ChatSummary["kind"]) => recent.filter((c) => c.kind === kind);
+    const dmWith = new Set((list ?? []).filter((c) => c.kind === "dm" && c.other).map((c) => c.other!.id));
+    const people = needle ? (data?.users ?? []).filter((u) => u.is_active && u.id !== me?.id && !dmWith.has(u.id) && u.name.toLowerCase().includes(needle)).slice(0, 8) : [];
+    const chatItems = (cs: ChatSummary[]): Item[] => cs.map((c) => ({ key: c.id, type: "chat", chat: c }));
+    const personItems: Item[] = people.map((u) => ({ key: `u-${u.id}`, type: "person", user: u }));
+    const msgItems: Item[] = (msgHits ?? []).map((m) => ({ key: `m-${m.id}`, type: "message", m }));
+    const fileItems: Item[] = (fileHits ?? []).filter((f) => f.seq !== null).map((f) => ({ key: `f-${f.id}`, type: "file", f }));
+    const counts: Record<Filter, number | null> = {
+      all: null,
+      dm: needle ? of("dm").length + people.length : null,
+      group: needle ? of("group").length : null,
+      app: needle ? of("app").length : null,
+      messages: term.length >= 2 && msgHits ? msgHits.length : null,
+      files: term.length >= 2 && fileHits ? fileItems.length : null,
+    };
+    const s: Section[] = [];
+    const cap = needle ? 6 : 8;
+    if (filter === "all") {
+      s.push({ title: needle ? "Chats" : "Recent chats", items: chatItems(recent.slice(0, cap)) });
+      s.push({ title: "Start a chat", items: personItems.slice(0, 4) });
+      if (term.length >= 2) {
+        s.push({ title: "Messages", items: msgItems.slice(0, 5), loading: msgHits === undefined });
+        s.push({ title: "Files", items: fileItems.slice(0, 4), loading: fileHits === undefined });
       }
+    } else if (filter === "dm") {
+      s.push({ title: "People", items: chatItems(of("dm").slice(0, 20)) }, { title: "Start a chat", items: personItems });
+    } else if (filter === "group" || filter === "app") {
+      s.push({ title: filter === "app" ? "App groups" : "Groups", items: chatItems(of(filter).slice(0, 30)) });
+    } else if (filter === "messages") {
+      s.push({ title: "Messages", items: msgItems, loading: term.length >= 2 && msgHits === undefined });
+    } else {
+      s.push({ title: "Files", items: fileItems, loading: term.length >= 2 && fileHits === undefined });
     }
-    return out;
-  }, [q, list, data, me?.id, router, toast]);
+    return { sections: s.filter((x) => x.items.length || x.loading), counts };
+  }, [list, data, needle, term, me?.id, filter, msgHits, fileHits]);
 
-  const pick = async (i: number) => {
-    const it = items[i];
+  const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
+  const indexOf = useMemo(() => new Map(flat.map((it, i) => [it.key, i])), [flat]);
+  const at = Math.min(active, Math.max(0, flat.length - 1));
+  const current = flat[at];
+
+  // Keep the picked row in view, and fetch its chat's newest messages for the preview (after a pause).
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [at]);
+  const previewChat = current?.type === "chat" ? current.chat.id : null;
+  useEffect(() => {
+    if (!previewChat) return;
+    const t = window.setTimeout(() => prefetchChat(previewChat), 220);
+    return () => window.clearTimeout(t);
+  }, [previewChat]);
+
+  const go = async (it: Item | undefined, fullPage = false) => {
     if (!it) return;
-    closeForNavigation(); // the dialog's closing must not cancel the navigation
-    onClose();
-    await it.go();
+    const dock = toDock && !fullPage;
+    const openChat = (chatId: string, seq?: number) => {
+      if (dock) {
+        onClose();
+        openInDock(chatId, seq);
+        return;
+      }
+      closeForNavigation(); // the dialog's closing must not cancel the navigation
+      onClose();
+      router.push(seq ? `/chat/${chatId}?m=${seq}` : `/chat/${chatId}`);
+    };
+    const openMessage = (chatId: string, seq: number, parent: string | null, also: boolean) => {
+      if (parent && !also) {
+        closeForNavigation();
+        onClose();
+        router.push(`/chat/${chatId}?thread=${parent}`);
+      } else openChat(chatId, seq);
+    };
+    if (it.type === "chat") openChat(it.chat.id);
+    else if (it.type === "message") openMessage(it.m.chat_id, it.m.seq, it.m.parent_id, !!it.m.also_in_chat);
+    else if (it.type === "file") openMessage(it.f.chat_id, it.f.seq!, it.f.parent_id, it.f.also_in_chat);
+    else {
+      const r = await postJson<{ id?: string; error?: string }>("/api/chats", { kind: "dm", user_id: it.user.id });
+      if (!r.ok || !r.data?.id) return toast(r.data?.error || "Couldn't open the chat", "error");
+      await refreshList();
+      openChat(r.data.id);
+    }
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-ink/40 px-4 pt-[12vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} role="dialog" aria-modal="true" aria-label="Go to a chat" className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-surface shadow-pop">
-        <label className="flex items-center gap-2.5 border-b border-line px-4 py-3 text-ink-subtle">
-          <IconSearch size={17} />
+    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-ink/40 px-4 pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label="Search chats" className="flex max-h-[78vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop">
+        <label className="flex items-center gap-3 border-b border-line px-4 py-3.5 text-ink-subtle">
+          <IconSearch size={18} />
           <input
             autoFocus
             value={q}
@@ -92,35 +213,226 @@ export function QuickSwitcher({ onClose }: { onClose: () => void }) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 const d = e.key === "ArrowDown" ? 1 : -1;
-                setActive((a) => (items.length ? (a + d + items.length) % items.length : 0));
+                setActive(flat.length ? (at + d + flat.length) % flat.length : 0);
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                void pick(active);
+                void go(current, e.ctrlKey || e.metaKey);
+              } else if (e.key === "Tab") {
+                e.preventDefault();
+                const i = FILTERS.findIndex((f) => f.value === filter);
+                setFilter(FILTERS[(i + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length].value);
+                setActive(0);
               }
             }}
-            placeholder="Go to a chat or a person…"
-            aria-label="Go to a chat or a person"
-            className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-subtle"
+            placeholder="Search chats, people, messages and files…"
+            aria-label="Search chats, people, messages and files"
+            className="min-w-0 flex-1 bg-transparent text-[15.5px] text-ink outline-none placeholder:text-ink-subtle"
           />
-          <kbd className="rounded border border-line bg-canvas px-1.5 text-[11px] text-ink-subtle">Esc</kbd>
+          <kbd className="rounded-md border border-line bg-canvas px-1.5 text-[11px] text-ink-subtle">Esc</kbd>
         </label>
-        <ul role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
-          {!items.length ? (
-            <li className="px-4 py-6 text-center text-[13px] text-ink-muted">Nothing matches.</li>
-          ) : (
-            items.map((it, i) => (
-              <li key={it.key} role="option" aria-selected={i === active}>
-                <button type="button" onMouseEnter={() => setActive(i)} onClick={() => void pick(i)} className={cn("flex w-full items-center gap-3 px-4 py-2 text-left", i === active && "bg-canvas")}>
-                  {it.avatar}
-                  <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{it.label}</span>
-                  <span className="shrink-0 text-[12px] text-ink-subtle">{it.hint}</span>
-                </button>
-              </li>
-            ))
-          )}
-        </ul>
+        <div role="tablist" aria-label="Filter results" className="flex gap-1.5 overflow-x-auto border-b border-line px-4 py-2.5 [scrollbar-width:none]">
+          {FILTERS.map((f) => {
+            const on = filter === f.value;
+            const n = counts[f.value];
+            return (
+              <button
+                key={f.value}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => {
+                  setFilter(f.value);
+                  setActive(0);
+                }}
+                className={cn("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors", on ? "bg-ink text-on-ink" : "bg-ink/[0.05] text-ink-muted hover:bg-ink/[0.08] hover:text-ink")}
+              >
+                {f.label}
+                {n !== null && <span className={cn("text-[11px] tabular-nums", on ? "text-on-ink/70" : "text-ink-subtle")}>{n}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <div ref={listRef} role="listbox" aria-label="Results" className="scroll-quiet min-h-[260px] min-w-0 flex-1 overflow-y-auto p-1.5 lg:max-w-[440px] lg:border-r lg:border-line">
+            {!list ? (
+              <div className="flex justify-center py-10 text-ink-subtle">
+                <Spinner />
+              </div>
+            ) : !sections.length ? (
+              <p className="px-4 py-12 text-center text-[13px] text-ink-muted">
+                {(filter === "messages" || filter === "files") && term.length < 2 ? "Type at least 2 letters." : term ? `Nothing matches “${term}”.` : "No chats yet."}
+              </p>
+            ) : (
+              sections.map((s) => (
+                <Fragment key={s.title}>
+                  <div className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">{s.title}</div>
+                  {s.items.map((it) => {
+                    const i = indexOf.get(it.key) ?? 0;
+                    return (
+                      <button
+                        key={it.key}
+                        type="button"
+                        role="option"
+                        aria-selected={i === at}
+                        data-row={i}
+                        onMouseMove={() => i !== at && setActive(i)}
+                        onClick={() => void go(it)}
+                        className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left", i === at ? "bg-ink/[0.06]" : "")}
+                      >
+                        <ResultRow it={it} chat={it.type === "message" ? chatById.get(it.m.chat_id) : it.type === "file" ? chatById.get(it.f.chat_id) : undefined} meId={me?.id ?? null} term={term} nameOf={nameOf} />
+                        {i === at && <span className="shrink-0 text-[11px] text-ink-subtle">Enter ↵</span>}
+                      </button>
+                    );
+                  })}
+                  {s.loading && (
+                    <div className="flex justify-center py-3 text-ink-subtle">
+                      <Spinner />
+                    </div>
+                  )}
+                </Fragment>
+              ))
+            )}
+          </div>
+          <aside className="hidden min-w-0 flex-1 flex-col bg-canvas/60 p-4 lg:flex" aria-label="Preview">
+            {current ? <Preview it={current} chatById={chatById} meId={me?.id ?? null} nameOf={nameOf} term={term} toDock={toDock} onOpen={(full) => void go(current, full)} /> : <p className="m-auto text-[13px] text-ink-subtle">Pick a result to see it here.</p>}
+          </aside>
+        </div>
+        <div className="hidden gap-4 border-t border-line px-4 py-2.5 text-[11.5px] text-ink-muted lg:flex">
+          <span>↑ ↓ move</span>
+          <span>Enter {toDock ? "open in quick chat" : "open"}</span>
+          {toDock && <span>Ctrl+Enter full page</span>}
+          <span>Tab next filter</span>
+        </div>
       </div>
     </div>,
     document.body,
+  );
+}
+
+function PersonAvatar({ user, size }: { user: Person; size: number }) {
+  return (
+    <span className="grid shrink-0 place-items-center rounded-full font-semibold uppercase text-white" style={{ backgroundColor: user.color, width: size, height: size, fontSize: size * 0.36 }}>
+      {(user.first_name?.[0] ?? user.name[0]) + (user.last_name?.[0] ?? "")}
+    </span>
+  );
+}
+
+const kindText = (c: ChatSummary) => (c.kind === "dm" ? "Person" : c.kind === "app" ? "App group" : `Group · ${c.member_count} members`);
+
+function ResultRow({ it, chat, meId, term, nameOf }: { it: Item; chat?: ChatSummary; meId: string | null; term: string; nameOf: (id: string | null) => string }) {
+  if (it.type === "chat") {
+    const c = it.chat;
+    return (
+      <>
+        <ChatAvatar chat={c} size={34} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-ink">{chatTitle(c, meId ?? undefined)}</span>
+          <span className="block truncate text-[12px] text-ink-muted">{c.last_message ? previewText(c, meId, (id) => nameOf(id).split(" ")[0]) : kindText(c)}</span>
+        </span>
+      </>
+    );
+  }
+  if (it.type === "person") {
+    return (
+      <>
+        <PersonAvatar user={it.user} size={34} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-ink">{it.user.name}</span>
+          <span className="block truncate text-[12px] text-ink-muted">{it.user.title ? `${it.user.title} · new chat` : "New chat"}</span>
+        </span>
+      </>
+    );
+  }
+  if (it.type === "message") {
+    return (
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2 text-[12px]">
+          <span className="min-w-0 truncate font-semibold text-ink">{chat ? chatTitle(chat, meId ?? undefined) : "Chat"}</span>
+          <span className="shrink-0 text-ink-subtle">
+            {it.m.sender_id === meId ? "You" : nameOf(it.m.sender_id)} · {listTime(it.m.created_at)}
+          </span>
+        </span>
+        <Snippet text={it.m.body} term={term} />
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-ink/[0.06] text-ink-muted">
+        <IconFile size={17} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13.5px] font-semibold text-ink">{it.f.file_name}</span>
+        <span className="block truncate text-[12px] text-ink-muted">
+          {fmtBytes(it.f.size_bytes)} · {chat ? chatTitle(chat, meId ?? undefined) : "Chat"} · {listTime(it.f.created_at)}
+        </span>
+      </span>
+    </>
+  );
+}
+
+function Preview({ it, chatById, meId, nameOf, term, toDock, onOpen }: { it: Item; chatById: Map<string, ChatSummary>; meId: string | null; nameOf: (id: string | null) => string; term: string; toDock: boolean; onOpen: (fullPage: boolean) => void }) {
+  const chatId = it.type === "chat" ? it.chat.id : it.type === "message" ? it.m.chat_id : it.type === "file" ? it.f.chat_id : null;
+  const chat = chatId ? chatById.get(chatId) : undefined;
+  const recent = useChatStore((s) => (it.type === "chat" ? s.threads[it.chat.id]?.messages : undefined));
+  const last = useMemo(() => (recent ?? []).filter((m) => m.kind === "text" && !m.deleted_at && !m.parent_id).slice(-4), [recent]);
+  const who = (id: string | null) => (id === meId ? "You" : nameOf(id).split(" ")[0]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex items-center gap-3">
+        {it.type === "person" ? <PersonAvatar user={it.user} size={40} /> : chat ? <ChatAvatar chat={chat} size={40} /> : null}
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-bold text-ink">{it.type === "person" ? it.user.name : chat ? chatTitle(chat, meId ?? undefined) : "Chat"}</div>
+          <div className="truncate text-[12px] text-ink-muted">{it.type === "person" ? it.user.title || "No chat yet" : chat ? kindText(chat) : ""}</div>
+        </div>
+      </div>
+      <div className="scroll-quiet flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        {it.type === "chat" &&
+          (last.length ? (
+            last.map((m) => (
+              <div key={m.id} className="rounded-xl bg-surface px-3 py-2 text-[12.5px] text-ink ring-1 ring-line">
+                <span className="font-semibold">{who(m.sender_id)}</span> <span className="text-ink-muted">· {listTime(m.created_at)}</span>
+                <div className="line-clamp-3 break-words">{m.body || (m.attachments.length ? "File" : "")}</div>
+              </div>
+            ))
+          ) : it.chat.last_message ? (
+            <div className="rounded-xl bg-surface px-3 py-2 text-[12.5px] text-ink-muted ring-1 ring-line">{previewText(it.chat, meId, (id) => nameOf(id).split(" ")[0])}</div>
+          ) : (
+            <p className="text-[12.5px] text-ink-muted">No messages yet.</p>
+          ))}
+        {it.type === "message" && (
+          <div className="rounded-xl bg-surface px-3 py-2.5 text-[13px] ring-1 ring-line">
+            <div className="mb-1 text-[12px] text-ink-muted">
+              <span className="font-semibold text-ink">{who(it.m.sender_id)}</span> · {listTime(it.m.created_at)}
+              {it.m.parent_id && !it.m.also_in_chat ? " · in a thread" : ""}
+            </div>
+            <Snippet text={it.m.body} term={term} />
+          </div>
+        )}
+        {it.type === "file" && (
+          <div className="flex items-center gap-3 rounded-xl bg-surface px-3 py-3 ring-1 ring-line">
+            <IconFile size={22} className="text-ink-muted" />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold text-ink">{it.f.file_name}</div>
+              <div className="text-[12px] text-ink-muted">
+                {fmtBytes(it.f.size_bytes)} · sent by {who(it.f.uploaded_by)} · {listTime(it.f.created_at)}
+              </div>
+            </div>
+          </div>
+        )}
+        {it.type === "person" && <p className="text-[12.5px] text-ink-muted">Enter starts a one-to-one chat with {it.user.first_name || it.user.name}.</p>}
+      </div>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => onOpen(false)} className="h-9 flex-1 rounded-[10px] bg-ink text-[13px] font-semibold text-on-ink hover:bg-ink-hover">
+          {it.type === "person" ? "Start chat" : toDock ? "Open in quick chat" : "Open"}
+        </button>
+        {toDock && it.type !== "person" && (
+          <button type="button" onClick={() => onOpen(true)} className="h-9 rounded-[10px] border border-line bg-surface px-3.5 text-[13px] font-medium text-ink hover:bg-canvas">
+            Full page
+          </button>
+        )}
+      </div>
+    </div>
   );
 }

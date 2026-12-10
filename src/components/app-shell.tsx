@@ -35,6 +35,8 @@ import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
 import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat } from "@/components/ui/icons";
 import { startChat, stopChat, unreadTotal, useChatStore } from "@/lib/chat/client";
+import { QuickChatDock } from "@/components/chat/quick-chat";
+import { ChatSearchHost } from "@/components/chat/quick-switcher";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
 
@@ -579,6 +581,8 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ScrollToTop />
       <ScrollManager />
       <GlobalShortcuts isAdmin={!!isAdmin} meetings={navMeetings} meetingsOnly={meetingsOnly} />
+      {chatOn && <ChatSearchHost />}
+      {chatOn && <QuickChatDock />}
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
 
       {drawerOpen && <MobileDrawer onClose={() => setDrawerOpen(false)}>{Nav}</MobileDrawer>}

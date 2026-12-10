@@ -11,7 +11,6 @@ import { Conversation } from "@/components/chat/conversation";
 import { NewChat } from "@/components/chat/new-chat";
 import { ChatDetails } from "@/components/chat/chat-details";
 import { ThreadPanel } from "@/components/chat/thread-panel";
-import { QuickSwitcher } from "@/components/chat/quick-switcher";
 import { chatIsMuted, chatState, jumpTo } from "@/lib/chat/client";
 import { IconChat } from "@/components/ui/icons";
 
@@ -57,7 +56,6 @@ function ChatScreen() {
   const jumpSeq = chatId && Number.isInteger(m) && m > 0 ? m : null;
   const [newOpen, setNewOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [switcher, setSwitcher] = useState(false);
 
   const openThread = useCallback((rootId: string) => chatId && router.replace(`/chat/${chatId}?thread=${rootId}`, { scroll: false }), [chatId, router]);
   const closeThread = useCallback(() => chatId && router.replace(`/chat/${chatId}`, { scroll: false }), [chatId, router]);
@@ -78,14 +76,9 @@ function ChatScreen() {
     };
   }, []);
 
-  // Ctrl/⌘+K: jump to any chat or person. Alt+↑/↓: the previous / next chat with unread messages.
+  // Alt+↑/↓: the previous / next chat with unread messages. (Ctrl/⌘+K, the chat search, works on every page: app shell.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSwitcher(true);
-        return;
-      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
         const list = chatState().list ?? [];
         const unread = list.filter((c) => c.unread > 0 && (!chatIsMuted(c) || c.mentioned));
@@ -130,7 +123,6 @@ function ChatScreen() {
       {chatId && threadId && <ThreadPanel key={threadId} chatId={chatId} rootId={threadId} onClose={closeThread} />}
       {newOpen && <NewChat onClose={() => setNewOpen(false)} />}
       {detailsOpen && chatId && <ChatDetails chatId={chatId} onClose={() => setDetailsOpen(false)} onJump={(seq) => void jumpTo(chatId, seq)} />}
-      {switcher && <QuickSwitcher onClose={() => setSwitcher(false)} />}
     </div>
   );
 }

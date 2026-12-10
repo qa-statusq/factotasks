@@ -8,7 +8,7 @@ import { fmtYmd } from "@/lib/time";
 import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
-import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconMore, IconSearch, IconX } from "@/components/ui/icons";
+import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconDash, IconExternal, IconMore, IconSearch, IconX } from "@/components/ui/icons";
 import { CHAT_KEEP, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
@@ -41,6 +41,7 @@ export function Conversation({
   onBack,
   onDetails,
   onOpenThread,
+  dock,
 }: {
   chatId: string;
   /** Open at this message (search result / pinned message). */
@@ -50,6 +51,8 @@ export function Conversation({
   onBack: () => void;
   onDetails: () => void;
   onOpenThread: (rootId: string) => void;
+  /** Shown in the quick chat window (desktop dock): a compact header with open full page / minimise / close. */
+  dock?: { onOpenFull: () => void; onMinimise: () => void; onClose: () => void };
 }) {
   const { me, isAdmin } = useSession();
   const meId = me?.id ?? null;
@@ -367,6 +370,28 @@ export function Conversation({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
+      {dock ? (
+        <header className="flex h-[52px] shrink-0 items-center gap-2.5 bg-ink pl-3 pr-1.5 text-on-ink">
+          {summary && <ChatAvatar chat={summary} size={30} online={otherLive} />}
+          <button type="button" onClick={dock.onOpenFull} className="min-w-0 flex-1 text-left" aria-label={`${title} — open in Chat`} title="Open in Chat">
+            <span className="block truncate text-[13.5px] font-semibold">{title}</span>
+            {typingIds.length ? (
+              <span className="block truncate text-[11.5px] text-emerald-300">typing…</span>
+            ) : (
+              subtitle && <span className={cn("block truncate text-[11.5px]", otherLive === "online" ? "text-emerald-300" : "text-on-ink/70")}>{subtitle}</span>
+            )}
+          </button>
+          <button type="button" onClick={dock.onOpenFull} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Open in Chat" title="Open in Chat">
+            <IconExternal size={15} />
+          </button>
+          <button type="button" onClick={dock.onMinimise} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Minimise" title="Minimise">
+            <IconDash size={16} />
+          </button>
+          <button type="button" onClick={dock.onClose} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Close" title="Close">
+            <IconX size={15} />
+          </button>
+        </header>
+      ) : (
       <header className="flex h-[60px] shrink-0 items-center gap-2 border-b border-line px-2 sm:gap-3 sm:px-4">
         <button type="button" onClick={onBack} className="tap grid h-10 w-10 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink lg:hidden" aria-label="Back to chats">
           <IconBack size={20} />
@@ -383,8 +408,9 @@ export function Conversation({
           <IconMore size={18} />
         </button>
       </header>
+      )}
 
-      <ContextStrip extras={details?.extras} />
+      {!dock && <ContextStrip extras={details?.extras} />}
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announce}
       </p>

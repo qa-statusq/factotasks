@@ -21,7 +21,8 @@ import type { UserBrief } from "@/lib/types";
 type TeamUser = UserBrief & { title?: string | null };
 
 /** Start a chat: one person (opens your chat with them), or a new group (name + people). */
-export function NewChat({ onClose }: { onClose: () => void }) {
+/** `onOpened`: the chat goes there (the quick chat dock) instead of opening the Chat page. */
+export function NewChat({ onClose, onOpened }: { onClose: () => void; onOpened?: (chatId: string) => void }) {
   const router = useRouter();
   const { me } = useSession();
   const { data } = useCachedFetch<{ users: TeamUser[] }>("/api/users");
@@ -46,6 +47,11 @@ export function NewChat({ onClose }: { onClose: () => void }) {
     return { fresh: hit.filter((u) => !dmWith.has(u.id)), existing: n ? hit.filter((u) => dmWith.has(u.id)) : [] };
   }, [people, q, dmWith]);
   const goTo = (chatId: string) => {
+    if (onOpened) {
+      onClose();
+      onOpened(chatId);
+      return;
+    }
     closeForNavigation();
     onClose();
     router.push(`/chat/${chatId}`);
@@ -61,10 +67,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
       return;
     }
     void refreshList();
-    // Closing the sheet steps back in history; mark the move first so it doesn't cancel opening the chat.
-    closeForNavigation();
-    onClose();
-    router.push(`/chat/${r.data.id}`);
+    goTo(r.data.id);
   };
 
   const createGroup = () => {

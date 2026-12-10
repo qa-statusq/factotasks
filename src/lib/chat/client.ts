@@ -927,3 +927,23 @@ export async function searchMessages(q: string, chatId?: string): Promise<ChatMe
   const r = await getJson<{ results: ChatMessage[] }>(`/api/chats/search?q=${encodeURIComponent(q)}${chatId ? `&chat=${chatId}` : ""}`);
   return r.ok ? r.data.results : null;
 }
+
+export interface ChatFileHit {
+  id: string;
+  chat_id: string;
+  file_name: string;
+  mime: string;
+  size_bytes: number;
+  created_at: string;
+  uploaded_by: string | null;
+  /** The message it came with (null if that is gone). */
+  seq: number | null;
+  parent_id: string | null;
+  also_in_chat: boolean;
+}
+
+/** Files sent in my chats whose name has every word typed. */
+export async function searchFiles(q: string): Promise<ChatFileHit[] | null> {
+  const r = await getJson<{ files: ChatFileHit[] }>(`/api/chats/search?files=1&q=${encodeURIComponent(q)}`);
+  return r.ok ? r.data.files : null;
+}

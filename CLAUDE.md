@@ -147,6 +147,11 @@ T-n"; app groups show the next
   "Seen by". Quote replies: `chat_messages.reply_to` (Reply in hover toolbar / menu, swipe right on phones; tap a quote to jump).
   Without 054 everything falls back quietly (presence-guess ticks, quote dropped). A jump (`thread.focus` / `?m=`) is one-shot:
   `consumeFocus` after the flash and the page drops `?m=`.
+- Quick chat (desktop, every page but /chat; `components/chat/quick-chat.tsx`, state in `lib/chat/dock.ts`, localStorage
+  `ft_quick_chat`): bar bottom-right -> panel with one segmented filter (All/Unread/People/Groups/Apps) -> one chat in a
+  360 px window (`Conversation` with `dock` = compact header) + up to 3 minimised tabs; Alt+Q. Ctrl/⌘+K is global
+  (`ChatSearchHost` in the app shell): chats, people, messages, files (`/api/chats/search?files=1`, file names) with filters
+  and a preview; Enter opens in the dock on desktop pages, Ctrl+Enter / on /chat the full page.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio
