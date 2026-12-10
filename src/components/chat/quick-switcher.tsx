@@ -11,12 +11,12 @@ import { useSession } from "@/components/providers/session-provider";
 import { closeForNavigation, useModalChrome } from "@/components/ui/use-modal-chrome";
 import { useToast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/misc";
-import { IconApps, IconCalendar, IconChat, IconFile, IconSearch, IconSparkle, IconUser, IconUsers } from "@/components/ui/icons";
+import { IconApps, IconCalendar, IconChat, IconFile, IconPlay, IconSearch, IconSparkle, IconUser, IconUsers } from "@/components/ui/icons";
 import { prefetchChat, refreshList, searchFiles, searchMessages, useChatStore, type ChatFileHit } from "@/lib/chat/client";
 import { openInDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
 import type { TaskCard, UserBrief } from "@/lib/types";
-import { looksLikeQuestion, type AskMeeting, type AskMessage, type AskResult } from "@/lib/ask";
+import { clockLabel, looksLikeQuestion, type AskMeeting, type AskMessage, type AskMoment, type AskResult } from "@/lib/ask";
 import { PRIORITY_META, STATUS_META, taskRef } from "@/lib/domain";
 import { fmtDateTime, fmtYmd } from "@/lib/time";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
@@ -41,12 +41,16 @@ type Item =
   | { key: string; type: "file"; f: ChatFileHit }
   | { key: string; type: "ask" }
   | { key: string; type: "task"; t: TaskCard }
-  | { key: string; type: "meeting"; mt: AskMeeting };
+  | { key: string; type: "meeting"; mt: AskMeeting }
+  | { key: string; type: "moment"; mo: AskMoment };
 type Section = { title: string; items: Item[]; loading?: boolean };
 
 const OPEN_EVENT = "ft:chat-search";
 
-const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "Overdue Android tasks", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
+const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "When did we discuss the 5 star rating?", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
+
+/** Where a recording moment opens: the Recordings screen plays it from that second. */
+export const momentHref = (m: Pick<AskMoment, "recording_id" | "at">) => `/recordings?play=${m.recording_id}&t=${Math.max(0, Math.floor(m.at - 3))}`;
 
 type AskState = { q: string; loading: boolean; result?: AskResult; error?: string };
 
@@ -157,6 +161,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
       ...(res?.tasks ?? []).map((t): Item => ({ key: `t-${t.id}`, type: "task", t })),
       ...(res?.meetings ?? []).map((mt): Item => ({ key: `mt-${mt.id}`, type: "meeting", mt })),
       ...(res?.messages ?? []).map((m): Item => ({ key: `am-${m.id}`, type: "message", m })),
+      ...(res?.moments ?? []).map((mo): Item => ({ key: `mo-${mo.recording_id}-${mo.at}`, type: "moment", mo })),
     ];
     const counts: Record<Filter, number | null> = {
       all: null as number | null,
@@ -171,7 +176,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     const s: Section[] = [];
     const cap = needle ? 6 : 8;
     if (filter === "ask") {
-      const title = res?.target === "meetings" ? "Meetings" : res?.target === "messages" ? "Messages" : "Tasks";
+      const title = res?.target === "meetings" ? "Meetings" : res?.target === "messages" ? "Messages" : res?.target === "discussions" ? "In the recordings" : "Tasks";
       s.push({ title, items: askItems });
     } else if (filter === "all") {
       if (askOn && looksLikeQuestion(term)) s.push({ title: "Ask", items: [{ key: "ask", type: "ask" }] });
@@ -239,6 +244,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
       void runAsk(term);
     } else if (it.type === "task") openPage(`/tasks/${it.t.id}`);
     else if (it.type === "meeting") openPage(`/meetings/${it.mt.id}`);
+    else if (it.type === "moment") openPage(momentHref(it.mo));
     else if (it.type === "chat") openChat(it.chat.id);
     else if (it.type === "message") openMessage(it.m.chat_id, it.m.seq, it.m.parent_id, !!it.m.also_in_chat);
     else if (it.type === "file") openMessage(it.f.chat_id, it.f.seq!, it.f.parent_id, it.f.also_in_chat);
@@ -365,7 +371,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
           <aside className="hidden min-w-0 flex-1 flex-col border-l border-line bg-canvas/70 p-4 lg:flex" aria-label="Preview">
             {!current ? (
               <p className="m-auto text-[13px] text-ink-subtle">{filter === "ask" ? "Results open here." : "Pick a result to see it here."}</p>
-            ) : current.type === "ask" || current.type === "task" || current.type === "meeting" ? (
+            ) : current.type === "ask" || current.type === "task" || current.type === "meeting" || current.type === "moment" ? (
               <AskPreview it={current} term={term} onOpen={() => void go(current)} />
             ) : (
               <Preview it={current} chatById={chatById} meId={me?.id ?? null} nameOf={nameOf} term={filter === "ask" ? "" : term} toDock={toDock} onOpen={(full) => void go(current, full)} />
@@ -468,6 +474,21 @@ function ResultRow({ it, chat, meId, term, nameOf }: { it: Item; chat?: ChatSumm
           {bits.length > 0 && <span className="truncate">· {bits.join(" · ")}</span>}
         </span>
       </span>
+    );
+  }
+  if (it.type === "moment") {
+    const m = it.mo;
+    return (
+      <>
+        <span className="grid h-[34px] w-[46px] shrink-0 place-items-center rounded-[10px] bg-ink/[0.06] text-[12px] font-semibold tabular-nums text-ink">{clockLabel(m.at)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-ink">{m.topic}</span>
+          <span className="block truncate text-[12px] text-ink-muted">
+            {m.meeting_title ?? m.recording_name}
+            {m.who ? ` · ${m.who}` : ""}
+          </span>
+        </span>
+      </>
     );
   }
   if (it.type === "meeting") {
@@ -614,8 +635,8 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-/** The right-hand preview for Ask: the question, a task, or a meeting. */
-function AskPreview({ it, term, onOpen }: { it: Extract<Item, { type: "ask" | "task" | "meeting" }>; term: string; onOpen: () => void }) {
+/** The right-hand preview for Ask: the question, a task, a meeting, or a moment of a recording. */
+function AskPreview({ it, term, onOpen }: { it: Extract<Item, { type: "ask" | "task" | "meeting" | "moment" }>; term: string; onOpen: () => void }) {
   if (it.type === "ask") {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -623,15 +644,37 @@ function AskPreview({ it, term, onOpen }: { it: Extract<Item, { type: "ask" | "t
           <IconSparkle size={18} /> Ask the panel
         </div>
         <p className="rounded-xl bg-surface px-3 py-2.5 text-[13px] text-ink ring-1 ring-line">{term}</p>
-        <p className="text-[12.5px] text-ink-muted">Enter finds the matching tasks, meetings or messages — only ones you can already open.</p>
+        <p className="text-[12.5px] text-ink-muted">Enter finds the matching tasks, meetings, recording moments or messages — only ones you can already open. Gujarati and Hindi work too.</p>
       </div>
     );
   }
   const button = (
-    <button type="button" onClick={onOpen} className="h-9 w-full shrink-0 rounded-[10px] bg-ink text-[13px] font-semibold text-on-ink hover:bg-ink-hover">
-      {it.type === "task" ? "Open task" : "Open meeting"}
+    <button type="button" onClick={onOpen} className="inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-ink text-[13px] font-semibold text-on-ink hover:bg-ink-hover">
+      {it.type === "task" ? "Open task" : it.type === "moment" ? (
+        <>
+          <IconPlay size={13} /> Play from {clockLabel(it.mo.at)}
+        </>
+      ) : "Open meeting"}
     </button>
   );
+  if (it.type === "moment") {
+    const m = it.mo;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="min-w-0">
+          <div className="text-[12px] font-medium tabular-nums text-ink-muted">At {clockLabel(m.at)}{m.who ? ` · ${m.who}` : ""}</div>
+          <div className="line-clamp-3 break-words text-[15px] font-bold text-ink">{m.topic}</div>
+          <div className="truncate text-[12px] text-ink-muted">
+            {m.meeting_title ?? m.recording_name}
+            {m.held_at ? ` · ${fmtDateTime(m.held_at)}` : ""}
+          </div>
+        </div>
+        <p className="scroll-quiet min-h-0 flex-1 overflow-y-auto whitespace-pre-line break-words rounded-xl bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-ink ring-1 ring-line">{m.said}</p>
+        <p className="text-[11.5px] text-ink-subtle">Times are close, not exact: it starts a few seconds earlier.</p>
+        {button}
+      </div>
+    );
+  }
   if (it.type === "task") {
     const t = it.t;
     const apps = appNames(t);

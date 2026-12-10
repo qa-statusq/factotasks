@@ -437,6 +437,15 @@ export interface TranscriptActionItem {
 }
 
 /** (041) A recording's transcript as the panel shows it. */
+/** One topic of a recording: when it starts (seconds from the recording's start) and what was said. */
+export interface RecordingTopic {
+  at: number;
+  topic: string;
+  said: string;
+  /** Who made the main point, only when it was clear ("Sir", a named person). */
+  who: string | null;
+}
+
 export interface RecordingTranscript {
   recording_id: string;
   status: "running" | "done" | "failed";
@@ -447,6 +456,8 @@ export interface RecordingTranscript {
   done: number;
   /** Points found so far (while running) or the final merged list (once done). */
   action_items: TranscriptActionItem[];
+  /** What was discussed when, in order (from the same listening; older recordings get it filled in later). */
+  topics: RecordingTopic[];
   /** While running: a retry note ("Google was busy — trying part 2 again (try 3 of 5)"). */
   note?: string | null;
   error: string | null;

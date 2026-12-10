@@ -3,7 +3,7 @@ import { getSupabase } from "@/lib/supabase";
 import { safeEqual } from "@/lib/password";
 import { runStoreCheck } from "@/lib/store-check";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
-import { advanceIdle } from "@/lib/transcript/run";
+import { advanceIdle, indexOldTopics } from "@/lib/transcript/run";
 import { withErrors } from "@/lib/api";
 import { runWeeklyDigest, type DigestResult } from "@/lib/app-digest";
 
@@ -40,19 +40,28 @@ async function handleGET(req: NextRequest) {
       return null;
     });
     // Action items left with no tab to drive them: a few units each, in parallel with the store check.
+    // With no action items to move, the spare time fills in the time index of older recordings (a few parts a run).
+    let topicParts = 0;
     const [result, transcriptUnits] = await Promise.all([
       runStoreCheck({ dryRun }),
-      dryRun ? Promise.resolve(0) : advanceIdle().catch((e) => {
-        console.error("[cron] action items:", e);
-        return 0;
-      }),
+      dryRun
+        ? Promise.resolve(0)
+        : advanceIdle()
+            .catch((e) => {
+              console.error("[cron] action items:", e);
+              return 0;
+            })
+            .then(async (n) => {
+              if (!n) topicParts = await indexOldTopics().catch((e) => (console.error("[cron] recording topics:", e), 0));
+              return n;
+            }),
     ]);
     // After the store check, so a version it just marked released is in this week's digest.
     const digest: DigestResult | null = await runWeeklyDigest({ dryRun, force: req.nextUrl.searchParams.get("digest") === "1" }).catch((e) => {
       console.error("[cron] weekly digest:", e);
       return null;
     });
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, digest });
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

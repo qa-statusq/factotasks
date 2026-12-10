@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { PageHeader, LoadError, EmptyState } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { Dropdown } from "@/components/ui/dropdown";
 import { DateRangeInput, type DateRange } from "@/components/ui/date-range";
 import { Avatar } from "@/components/ui/avatar";
-import { RecordingList, isAudioRecording } from "@/components/recordings";
+import { RecordingList, PlayerSheet, isAudioRecording } from "@/components/recordings";
+import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
 import { useCachedFetch } from "@/lib/client-cache";
 import { useDocumentTitle } from "@/lib/use-document-title";
@@ -21,6 +23,14 @@ import type { Recording } from "@/lib/types";
 
 /** Every recorded meeting, newest first, grouped by meeting — searchable and filterable by series, person and date. */
 export default function RecordingsPage() {
+  return (
+    <Suspense fallback={<ListSkeleton rows={4} />}>
+      <RecordingsView />
+    </Suspense>
+  );
+}
+
+function RecordingsView() {
   const { isAdmin } = useSession();
   useDocumentTitle("Recordings · FactoTasks");
   const { data, loading, error, refresh } = useCachedFetch<{ recordings: Recording[]; enabled: boolean }>("/api/recordings");
@@ -29,6 +39,21 @@ export default function RecordingsPage() {
   const [person, setPerson] = useState("");
   const [kind, setKind] = usePref<string>("recordings.kind", "");
   const [range, setRange] = useState<DateRange | null>(null);
+  const { toast } = useToast();
+  // ?play=<id>&t=<seconds> (a search result): open that recording at that moment.
+  const router = useRouter();
+  const sp = useSearchParams();
+  const playId = sp.get("play");
+  const playAt = Math.max(0, Number(sp.get("t")) || 0);
+  const closeOpenAt = () => router.replace("/recordings", { scroll: false });
+  const openRec = playId && data ? (data.recordings ?? []).find((r) => r.id === playId) ?? null : null;
+  const warned = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playId || !data || openRec || warned.current === playId) return;
+    warned.current = playId;
+    toast("That recording isn't available to you", "error");
+    router.replace("/recordings", { scroll: false });
+  }, [playId, data, openRec, toast, router]);
 
   const all = useMemo(() => data?.recordings ?? [], [data]);
   const seriesOptions = useMemo(() => {
@@ -133,6 +158,7 @@ export default function RecordingsPage() {
           )}
         </>
       )}
+      {openRec && <PlayerSheet key={`${openRec.id}-${playAt}`} r={openRec} start={playAt} onClose={closeOpenAt} />}
     </div>
   );
 }

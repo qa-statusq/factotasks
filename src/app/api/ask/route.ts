@@ -4,6 +4,7 @@ import { fail, memberJson, readJsonObject, withErrors } from "@/lib/api";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { GeminiError, geminiConfigured } from "@/lib/gemini";
 import { ASK_MAX_CHARS } from "@/lib/ask";
+import { isUuid } from "@/lib/validate";
 import { loadAskContext, planQuestion, runPlan } from "@/lib/ask-run";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,9 @@ async function handlePOST(req: NextRequest) {
   const b = await readJsonObject(req);
   const q = typeof b.q === "string" ? b.q.replace(/\s+/g, " ").trim().slice(0, ASK_MAX_CHARS) : "";
   if (q.length < 3) return fail("Type a question first");
-  const ctx = await loadAskContext(u);
+  // Asked from a recording's player: about that recording only (runDiscussions still checks it may be opened).
+  const recordingId = typeof b.recording_id === "string" && isUuid(b.recording_id) ? b.recording_id.toLowerCase() : null;
+  const ctx = await loadAskContext(u, recordingId);
   let plan;
   try {
     plan = await planQuestion(q, ctx);

@@ -7,7 +7,7 @@ vi.mock("@/lib/supabase", () => ({ getSupabase: () => db.sb!.client }));
 vi.mock("@/lib/chat/server", () => ({ chatGate: async () => (db.chatOff ? new Response(null, { status: 403 }) : null) }));
 vi.mock("@/lib/gemini", () => ({ generateJson: vi.fn(async () => ({})) }));
 
-import { answerLine, cleanPlan, looksLikeQuestion, matchNames, rangeLabel, rankByTopic, topicTerms, weekStart, wordMatches, type AskContext } from "@/lib/ask";
+import { answerLine, cleanPlan, clockLabel, looksLikeQuestion, matchNames, rangeLabel, rankByTopic, topicTerms, weekStart, wordMatches, type AskContext } from "@/lib/ask";
 import { memberTaskFilter, runPlan } from "@/lib/ask-run";
 import { NONE_ID } from "@/lib/visibility";
 
@@ -261,5 +261,54 @@ describe("topic search over tasks", () => {
     expect(out.answer).toContain("None matched exactly");
     expect(out.answer).toContain("Best match: T-4");
     expect(out.answer).toContain("28 Oct 2026");
+  });
+});
+
+describe("recording discussions", () => {
+  const topics = [
+    { at: 1472, topic: "factoTime testimonials and review collection", said: "Target users giving 5-star in-app ratings for video testimonials.", who: "Sir" },
+    { at: 2160, topic: "Promo code changes in factoTime", said: "Only one promo code can be applied at a time.", who: null },
+  ];
+  const rec = { id: "r1", name: "Recording 1", meeting_id: "m1", created_at: "2026-12-03T10:00:00Z", meeting: { id: "m1", title: "Weekly · 3 Dec", held_at: "2026-12-03T09:00:00Z", series_id: "s1" } };
+
+  it("Gujarati typed in English letters counts as a question", () => {
+    expect(looksLikeQuestion("sir ee 5 star rating mate su kidhu hatu")).toBe(true);
+    expect(looksLikeQuestion("promo code vishe kyare vaat thai")).toBe(true);
+    expect(looksLikeQuestion("સ્ટાર રેટિંગ")).toBe(true);
+    expect(looksLikeQuestion("promo code")).toBe(false);
+  });
+
+  it("a speaker is a word to look for, never an unknown person", () => {
+    const p = cleanPlan({ target: "discussions", people: ["sir"], text: "5 star rating", keywords: ["rating", "review"] }, ctx);
+    expect(p.target).toBe("discussions");
+    expect(p.unknown).toEqual([]);
+    expect(p.personIds).toEqual([]);
+    expect(p.keywords).toContain("sir");
+  });
+
+  it("asked from a recording's player, the question is about that recording", () => {
+    expect(cleanPlan({ target: "tasks", text: "rating" }, { ...ctx, recordingId: "r1" }).target).toBe("discussions");
+  });
+
+  it("finds the moment and answers with its time", async () => {
+    const sb = withDb((c) => (c.table === "meeting_recordings" ? { data: [rec] } : c.table === "recording_transcripts" ? { data: [{ recording_id: "r1", pieces: [{ i: 0, topics }] }] } : undefined));
+    const out = await runPlan(admin, cleanPlan({ target: "discussions", text: "5 star ratng", keywords: ["rating", "testimonial"] }, ctx), TODAY);
+    expect(out.moments?.map((m) => m.at)).toEqual([1472]);
+    expect(out.answer).toBe("At 24:32 in “Weekly · 3 Dec” — Sir: Target users giving 5-star in-app ratings for video testimonials.");
+    expect(has(sb.calls.find((c) => c.table === "meeting_recordings")!, "eq", "status", "ready")).toBe(true);
+  });
+
+  it("members search only the recordings they may open", async () => {
+    const sb = withDb((c) => (c.rpc === "member_recordings" ? { data: [] } : undefined));
+    const out = await runPlan(member, cleanPlan({ target: "discussions", text: "promo code" }, ctx), TODAY);
+    expect(sb.calls.find((c) => c.rpc === "member_recordings")?.args).toEqual({ p_user: "me" });
+    expect(sb.calls.some((c) => c.table === "recording_transcripts")).toBe(false);
+    expect(out.moments).toEqual([]);
+  });
+
+  it("clock labels", () => {
+    expect(clockLabel(0)).toBe("0:00");
+    expect(clockLabel(1472)).toBe("24:32");
+    expect(clockLabel(3725)).toBe("1:02:05");
   });
 });

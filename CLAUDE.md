@@ -170,6 +170,13 @@ T-n"; app groups show the next
   nobody added — `likelyTask` in lib/action-match.ts, the same "Looks added" check the meeting page shows) | only (just the action
   items: "Make MOM from action items" inside the action-items card, before the list is checked). Item lines use ids `ai-<hash>`,
   number 0, app = the item's app (else General), section from the spoken due date.
+- Recording time index ("What was discussed when"): the SAME listening that finds action items writes `topics` per part
+  ({at, topic, said, who}, at = seconds from the recording's start) into `recording_transcripts.pieces[].topics` — no migration, no
+  extra audio. Older recordings: `indexOldTopics` (store-check cron, only when no action items are moving) listens once more for
+  topics only and never touches their action items. Player: topic list under the video, typing filters locally (no AI), Enter asks
+  the AI about that recording (`/api/ask` with `recording_id`). Ask target "discussions" (`runDiscussions`): recordings the asker
+  may open, ranked with `rankByTopic`; results open `/recordings?play=<id>&t=<sec>`. Ask understands Gujarati / Hindi (script or
+  English letters; `looksLikeQuestion` knows su / kyare / kidhu …) and gets the team's frequent task-title words (`teamVocab`).
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per

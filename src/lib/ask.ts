@@ -16,12 +16,14 @@ export function looksLikeQuestion(q: string): boolean {
   const t = q.trim().toLowerCase();
   if (t.length < 6) return false;
   if (t.endsWith("?")) return true;
-  return /^(what|which|who|whom|whose|when|where|why|how|show|list|find|give|tell|did|does|do|is|are|was|were|has|have|any|count|overdue|pending)\b/.test(t);
+  if (/^(what|which|who|whom|whose|when|where|why|how|show|list|find|give|tell|did|does|do|is|are|was|were|has|have|any|count|overdue|pending)\b/.test(t)) return true;
+  // Gujarati / Hindi typed in English letters, or in their own scripts: "sir ee 5 star rating mate su kidhu hatu".
+  return /\b(su|shu|shun|kem|kyare|kyre|kone|konu|kon|ketla|ketlu|kayu|kai|kidhu|kahyu|kevu|thayu|thayo|hatu|hati|hato|kya|kyu|kab|kaun|kitna|kaise|bataya|kaha|bolya|bolyu)\b/.test(t) || /[઀-૿ऀ-ॿ]/.test(t);
 }
 
 /* ---------------- Shapes ---------------- */
 
-export type AskTarget = "tasks" | "meetings" | "messages";
+export type AskTarget = "tasks" | "meetings" | "messages" | "discussions";
 
 export interface AskContext {
   /** Today in India, YYYY-MM-DD. */
@@ -35,6 +37,10 @@ export interface AskContext {
   series: { id: string; name: string }[];
   /** (037) Meetings-only members can ask about meetings (and their chats) only. */
   meetingsOnly?: boolean;
+  /** The team's own words (frequent in task titles): helps the AI read spoken / misspelt terms. */
+  vocab?: string[];
+  /** Asked from one recording's player: the question is about that recording. */
+  recordingId?: string | null;
 }
 
 export interface AskPlan {
@@ -66,6 +72,22 @@ export interface AskPlan {
   limit: number;
   /** Names the question used that match nobody here: nothing is searched then (never "everyone"). */
   unknown: string[];
+  /** Discussions: only this recording. */
+  recordingId?: string | null;
+}
+
+/** A moment of a meeting recording that fits the question. */
+export interface AskMoment {
+  recording_id: string;
+  recording_name: string;
+  meeting_id: string | null;
+  meeting_title: string | null;
+  held_at: string | null;
+  /** Seconds from the recording's start. */
+  at: number;
+  topic: string;
+  said: string;
+  who: string | null;
 }
 
 export interface AskMeeting {
@@ -96,6 +118,7 @@ export interface AskResult {
   tasks?: TaskCard[];
   meetings?: AskMeeting[];
   messages?: AskMessage[];
+  moments?: AskMoment[];
 }
 
 /* ---------------- What the AI answers ---------------- */
@@ -103,7 +126,7 @@ export interface AskResult {
 export const ASK_SCHEMA = {
   type: "object",
   properties: {
-    target: { type: "string", enum: ["tasks", "meetings", "messages"] },
+    target: { type: "string", enum: ["tasks", "meetings", "messages", "discussions"] },
     people: { type: "array", items: { type: "string" } },
     apps: { type: "array", items: { type: "string" } },
     series: { type: "array", items: { type: "string" } },
@@ -140,6 +163,8 @@ export function askSystemPrompt(ctx: AskContext): string {
   const list = (xs: { name: string }[], max: number) => xs.slice(0, max).map((x) => x.name).join("; ") || "(none)";
   return [
     "You turn a question about a mobile app team's task tracker into a search. You never answer the question yourself; you only fill in the search fields.",
+    "The question may be in English, Gujarati or Hindi, in Gujarati / Devanagari script or typed in English letters, with spelling mistakes ('sir ee 5 star rating mate su kidhu hatu' = what did sir say about the 5 star rating; 'member portal valo issue kyare solve thayo' = when was the member portal issue solved; su / shu = what, kyare = when, kone = who, kidhu = said, mate = about / for, thayu = happened / done). Understand the meaning, and always write text and keywords in correctly spelt ENGLISH (the data is in English).",
+    ...(ctx.vocab?.length ? ["The team's own words (use these spellings when the question means them): " + ctx.vocab.join(", ")] : []),
     `Today is ${weekday(ctx.today)} ${ctx.today} (India time). Weeks start on Monday (this week started ${weekStart(ctx.today)}).`,
     "",
     `People: ${list(ctx.people, 300)}`,
@@ -149,7 +174,8 @@ export function askSystemPrompt(ctx: AskContext): string {
     `Task types: ${TASK_TYPES.join(", ")}`,
     "",
     "Rules:",
-    "- target: tasks (work items, who did what, what is due or pending), meetings (what was said or decided in a meeting), messages (what someone wrote in chat).",
+    "- target: tasks (work items, who did what, what is due or pending), discussions (what was SAID or discussed in a recorded meeting about a topic, at what time it came up, what someone said about something), meetings (a list of meetings, or what was decided / noted in a meeting), messages (what someone wrote in chat).",
+    "- For discussions: text and keywords = the topic; series / date_from / date_to only when the question names the meeting or when it was held. A speaker like sir / madam / a name goes into keywords, not people.",
     ...(ctx.meetingsOnly ? ["- This person can only search meetings and their own chat messages, so never choose tasks."] : []),
     "- people / apps / series: copy names EXACTLY from the lists above. A name that is not in the list: copy it as written (it will be reported as unknown). Use \"me\" when the person means themselves (I, me, my, mine). Empty list when not mentioned.",
     "- For tasks, people are the people the task is assigned to. For messages, the people who wrote them.",
@@ -159,7 +185,7 @@ export function askSystemPrompt(ctx: AskContext): string {
     "- overdue: true for overdue / late / past due tasks (open tasks whose due date has passed).",
     "- type: a task type only when the question asks for that kind of task (\"open bugs\", \"features done this week\"); words like issue / problem / not working describe the topic, not the type, so leave type any for a topic search. platform: android or ios only when named; otherwise any.",
     "- text: words to look for in a task title, meeting title or message, only when the question asks about a topic that is not a person, app, status, date or type. Otherwise empty. For messages it is the words the message must contain.",
-    "- keywords (tasks only, when text is set): the topic's important words with spelling mistakes corrected, plus other words a task about it may use instead (fixed → fix, resolve, resolved; not working → broken, issue, error, failing; login → sign in). Single words, at most 15. Empty when text is empty.",
+    "- keywords (tasks and discussions, when text is set): the topic's important words with spelling mistakes corrected, plus other words a task about it may use instead (fixed → fix, resolve, resolved; not working → broken, issue, error, failing; login → sign in). Single words, at most 15. Empty when text is empty.",
     "- A question about one particular piece of work (\"when was the member portal issue fixed\", \"who is doing the payment gateway\") is a topic search: put the topic in text and keywords and do NOT add statuses, done dates or open_only for words like fixed / done / doing — the person wants to find that task whatever its state.",
     "- about: decisions when the question asks what was decided / agreed / the outcome of a meeting; otherwise list.",
     "- sort: due for due-date questions, recent otherwise; oldest only when asked. \"the last meeting\" = meetings, sort recent, limit 1, date_to today.",
@@ -207,8 +233,13 @@ const pair = (a: string | null, b: string | null): [string | null, string | null
 /** The AI's answer, checked: names only from the lists, real dates, known statuses — whatever it says. */
 export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  let target: AskTarget = o.target === "meetings" || o.target === "messages" ? o.target : "tasks";
+  let target: AskTarget = o.target === "meetings" || o.target === "messages" || o.target === "discussions" ? o.target : "tasks";
   if (ctx.meetingsOnly && target === "tasks") target = "meetings";
+  // From a recording's own player every question is about what was said in it.
+  if (ctx.recordingId) target = "discussions";
+  // Discussions: a speaker is a word to look for (the time index notes who spoke when it was clear), never a filter.
+  const speakers = target === "discussions" ? strList(o.people) : [];
+  if (target === "discussions") o.people = [];
   const unknown: string[] = [];
 
   const personIds: string[] = [];
@@ -264,11 +295,12 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
     type,
     platform,
     text: str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim(),
-    keywords: strList(o.keywords, 15).map((k) => norm(k)).filter(Boolean),
+    keywords: [...strList(o.keywords, 15), ...speakers].map((k) => norm(k)).filter(Boolean),
     about: o.about === "decisions" ? "decisions" : "list",
     sort: o.sort === "due" || o.sort === "oldest" ? o.sort : "recent",
     limit: Math.min(50, Math.max(1, lim)),
     unknown,
+    recordingId: ctx.recordingId ?? null,
   };
 }
 
@@ -322,6 +354,7 @@ export function answerLine(p: AskPlan, count: number, today: string, extra: { de
     const what = `${joinNames(p.seriesNames)}${p.seriesNames.length ? " " : ""}${plural(n, "meeting")}`;
     return n ? `${n} ${what}${when ? ` ${when}` : ""}.` : `No ${what}${when ? ` ${when}` : ""} found.`;
   }
+  if (p.target === "discussions") return n ? `${n} ${plural(n, "moment")} found in the recordings.` : "Nothing like that was found in the recordings.";
   if (p.target === "messages") {
     const when = rangeLabel(p.dateFrom, p.dateTo, today);
     const base = `${plural(n, "message")}${who ? ` from ${who}` : ""}${p.text ? ` mentioning “${p.text}”` : ""}${when ? ` ${when}` : ""}`;
@@ -419,4 +452,13 @@ export function rankByTopic<T extends { title: string; description?: string | nu
     .filter((x) => x.s >= Math.max(1, best * 0.45))
     .sort((a, b) => b.s - a.s || (b.r.updated_at ?? "").localeCompare(a.r.updated_at ?? ""))
     .map((x) => x.r);
+}
+
+/** Seconds → "42:10" / "1:02:03". */
+export function clockLabel(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }

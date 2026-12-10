@@ -13,15 +13,41 @@ import { istDayStartUtc, istToday, shiftYmd } from "@/lib/ist";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { memberMeetingIds, memberSeriesIds } from "@/lib/series-access";
 import { chatGate } from "@/lib/chat/server";
-import { ASK_SCHEMA, answerLine, rankByTopic, topicTerms, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
+import { ASK_SCHEMA, answerLine, clockLabel, rankByTopic, topicTerms, type AskMoment, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
 import type { SessionUser } from "@/lib/auth";
-import type { TaskCard } from "@/lib/types";
+import type { RecordingTopic, TaskCard } from "@/lib/types";
 import { STATUS_META } from "@/lib/domain";
 
 type Sb = ReturnType<typeof getSupabase>;
 
+/** The team's own words: the most frequent words in task titles (cached; they change slowly). */
+let vocabCache: { at: number; words: string[] } | null = null;
+const VOCAB_SKIP = new Set("the and for with from into that this will should have add make create new all are our use not app apps fix issue update task tasks screen check data user users list page option based when show change remove after before".split(" "));
+async function teamVocab(): Promise<string[]> {
+  if (vocabCache && Date.now() - vocabCache.at < 30 * 60_000) return vocabCache.words;
+  const { data } = await getSupabase().from("tasks").select("title").order("updated_at", { ascending: false }).limit(1500);
+  const count = new Map<string, number>();
+  for (const r of (data ?? []) as { title: string }[]) {
+    for (const w of new Set(r.title.split(/[^\p{L}\p{N}]+/u).filter((x) => x.length >= 3))) {
+      const k = w.toLowerCase();
+      if (VOCAB_SKIP.has(k) || /^\d+$/.test(k)) continue;
+      count.set(w, (count.get(w) ?? 0) + 1);
+    }
+  }
+  // Keep one spelling per word (the most used), words seen at least twice, the 120 most frequent.
+  const best = new Map<string, [string, number]>();
+  for (const [w, n] of count) {
+    const k = w.toLowerCase();
+    const cur = best.get(k);
+    best.set(k, cur ? [cur[1] >= n ? cur[0] : w, cur[1] + n] : [w, n]);
+  }
+  const words = [...best.values()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 120).map(([w]) => w);
+  vocabCache = { at: Date.now(), words };
+  return words;
+}
+
 /** Who and what the question may name: active people, the apps and series the asker can see. */
-export async function loadAskContext(u: SessionUser): Promise<AskContext> {
+export async function loadAskContext(u: SessionUser, recordingId: string | null = null): Promise<AskContext> {
   const sb = getSupabase();
   const appIds = await visibleAppIds(u);
   const seriesIds = u.role === "admin" ? null : await memberSeriesIds(u.uid);
@@ -38,6 +64,8 @@ export async function loadAskContext(u: SessionUser): Promise<AskContext> {
     apps: (apps.data ?? []) as { id: string; name: string }[],
     series: (series.data ?? []) as { id: string; name: string }[],
     meetingsOnly: u.role !== "admin" && !!u.meetingsOnly,
+    vocab: await teamVocab().catch(() => []),
+    recordingId,
   };
 }
 
@@ -63,6 +91,7 @@ export async function runPlan(u: SessionUser, plan: AskPlan, today = istToday())
     return runTasks(getSupabase(), u, plan, today);
   }
   if (plan.target === "meetings") return runMeetings(getSupabase(), u, plan, today);
+  if (plan.target === "discussions") return runDiscussions(getSupabase(), u, plan, today);
   return runMessages(getSupabase(), u, plan, today);
 }
 
@@ -221,4 +250,72 @@ export async function runMessages(sb: Sb, u: SessionUser, p: AskPlan, today: str
   } else return { target: "messages", answer: "Say who wrote it, when, or a word it contains.", messages: [] };
   messages = messages.slice(0, limit);
   return { target: "messages", answer: answerLine(p, messages.length, today), messages };
+}
+
+type RecRow = { id: string; name: string; meeting_id: string | null; created_at: string; meeting: { id: string; title: string; held_at: string; series_id: string | null } | { id: string; title: string; held_at: string; series_id: string | null }[] | null };
+const REC_COLS = "id, name, meeting_id, created_at, meeting:meetings(id, title, held_at, series_id)";
+
+/** The recordings the asker may open (the Recordings screen's rule): admins all; members their meetings'. */
+async function visibleRecordings(sb: Sb, u: SessionUser): Promise<RecRow[]> {
+  if (u.role === "admin") {
+    const { data, error } = await sb.from("meeting_recordings").select(REC_COLS).eq("status", "ready").order("created_at", { ascending: false }).limit(300);
+    if (error) throw error;
+    return (data ?? []) as unknown as RecRow[];
+  }
+  const res = (await sb.rpc("member_recordings", { p_user: u.uid }).select(REC_COLS).eq("status", "ready").order("created_at", { ascending: false }).limit(300)) as unknown as { data: RecRow[] | null; error: unknown };
+  if (!res.error) return res.data ?? [];
+  const [mine, oneTime] = await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+  const parts = [mine.length ? `series_id.in.(${mine.join(",")})` : "", oneTime.length ? `id.in.(${oneTime.join(",")})` : ""].filter(Boolean).join(",");
+  if (!parts) return [];
+  const { data, error } = await sb.from("meeting_recordings").select(REC_COLS.replace("meeting:meetings(", "meeting:meetings!inner(")).or(parts, { referencedTable: "meeting" }).eq("status", "ready").order("created_at", { ascending: false }).limit(300);
+  if (error) throw error;
+  return (data ?? []) as unknown as RecRow[];
+}
+
+/**
+ * What was said, and when: the recordings' time index (topics written while their action items were
+ * found), matched loosely like tasks. No words → the newest matching recording's topics in order.
+ */
+export async function runDiscussions(sb: Sb, u: SessionUser, p: AskPlan, today: string): Promise<AskResult> {
+  let recs = await visibleRecordings(sb, u);
+  const meetingOf = (r: RecRow) => (Array.isArray(r.meeting) ? r.meeting[0] : r.meeting) ?? null;
+  if (p.recordingId) recs = recs.filter((r) => r.id === p.recordingId);
+  if (p.seriesIds.length) recs = recs.filter((r) => p.seriesIds.includes(meetingOf(r)?.series_id ?? ""));
+  const from = p.dateFrom ? istDayStartUtc(p.dateFrom) : null;
+  const to = p.dateTo ? dayEnd(p.dateTo) : null;
+  recs = recs.filter((r) => {
+    const when = meetingOf(r)?.held_at ?? r.created_at;
+    return (!from || when >= from) && (!to || when < to);
+  });
+  if (!recs.length) return { target: "discussions", answer: answerLine(p, 0, today), moments: [] };
+  const byId = new Map(recs.map((r) => [r.id, r]));
+  const { data, error } = await sb.from("recording_transcripts").select("recording_id, pieces").in("recording_id", [...byId.keys()].slice(0, 300));
+  if (error) throw error;
+  const all: AskMoment[] = [];
+  for (const row of (data ?? []) as { recording_id: string; pieces: { topics?: RecordingTopic[] }[] | null }[]) {
+    const r = byId.get(row.recording_id);
+    if (!r) continue;
+    const m = meetingOf(r);
+    for (const t of (row.pieces ?? []).flatMap((x) => x.topics ?? [])) {
+      all.push({ recording_id: r.id, recording_name: r.name, meeting_id: m?.id ?? r.meeting_id, meeting_title: m?.title ?? null, held_at: m?.held_at ?? null, at: t.at, topic: t.topic, said: t.said, who: t.who ?? null });
+    }
+  }
+  const indexed = new Set(all.map((x) => x.recording_id)).size;
+  const terms = p.text ? topicTerms(p.text, p.keywords) : null;
+  let moments: AskMoment[];
+  if (terms && terms.main.length + terms.extra.length) {
+    // Title = the topic's name, description = what was said + who said it.
+    const rows = all.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}`, updated_at: x.held_at ?? "" }));
+    moments = rankByTopic(rows, terms).map((r) => r.x).slice(0, Math.min(p.limit, 20));
+  } else {
+    const newest = [...recs].sort((a, b) => (meetingOf(b)?.held_at ?? b.created_at).localeCompare(meetingOf(a)?.held_at ?? a.created_at)).find((r) => all.some((x) => x.recording_id === r.id));
+    moments = newest ? all.filter((x) => x.recording_id === newest.id).sort((a, b) => a.at - b.at).slice(0, 50) : [];
+  }
+  const top = moments[0];
+  let answer: string;
+  if (!indexed) answer = "These recordings aren't indexed by time yet — older ones are filled in automatically within a day or so.";
+  else if (!top) answer = `Nothing about “${p.text}” was found in the recordings${indexed < recs.length ? " indexed so far" : ""}.`;
+  else if (terms) answer = `At ${clockLabel(top.at)} in “${top.meeting_title ?? top.recording_name}”${top.who ? ` — ${top.who}` : ""}: ${top.said}${moments.length > 1 ? ` (+${moments.length - 1} more)` : ""}`;
+  else answer = `${moments.length} topics discussed in “${top.meeting_title ?? top.recording_name}”.`;
+  return { target: "discussions", answer, moments };
 }

@@ -2,7 +2,7 @@ import { getSupabase } from "@/lib/supabase";
 import { streamFile, DriveError } from "@/lib/google-drive";
 import { readSeekIndex, buildSeekIndex } from "@/lib/recording-index";
 import { generateJson, uploadFile, deleteFile, geminiModel, nextQuotaReset, GeminiError, type GeminiPart } from "@/lib/gemini";
-import type { RecordingTranscript, TranscriptActionItem } from "@/lib/types";
+import type { RecordingTopic, RecordingTranscript, TranscriptActionItem } from "@/lib/types";
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { LANGUAGE } from "./language";
@@ -45,6 +45,8 @@ interface Piece {
   items?: Item[];
   /** The model's short English gist of that part (context for the merge; never shown). */
   gist?: string;
+  /** What was discussed when (seconds from the RECORDING's start). Missing on parts made before topics. */
+  topics?: RecordingTopic[];
   /** Format: 2 = owners and apps checked against the meeting. Older parts are done again. */
   v?: number;
   /** Rows made before action-items-only carried a transcript text: they are started over. */
@@ -119,6 +121,7 @@ export function shapeTranscript(r: Row): RecordingTranscript {
     total: r.piece_count + merge,
     done: Math.min(r.piece_count, pieces.filter(current).length) + (r.status === "done" ? merge : 0),
     action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? []),
+    topics: pieces.flatMap((p) => p.topics ?? []).sort((a, b) => a.at - b.at),
     error: r.status === "running" ? null : r.error,
     note:
       pause && pause > Date.now()
@@ -260,6 +263,48 @@ const RULES = [
   'A task also gets: title = the task\'s title, one short line (at most ~12 words) starting with a verb, no full stop, not starting with a person or app name; description = 1-3 short sentences with the details said that the title doesn\'t carry (what exactly, which screen, conditions, expected result, who provides what), "" when the title says it all — never add what wasn\'t said; type = feature (new screen/option/function), bug (something broken), improvement (change something that works), design, qa (testing), release (build, store upload), research (compare, explore, decide), marketing, or other; scope = "app" only when the work changes that app itself so it ships in its next release, else "general" (research, testing, design, documents, server or panel work, follow-ups). A decision: title and description "", type "other", scope "general".',
 ];
 
+/** The time index: written first, so the points are picked from an understood meeting. */
+const TOPIC_RULES = [
+  "First write `topics`: EVERY topic discussed in this part, in the order it came up (usually 8–30 per 18 minutes; a new topic whenever the subject changes).",
+  "- at: when that topic STARTS in this audio, as MM:SS counted from the start of THIS audio part. Be as exact as you can: it is used to jump the recording to that moment.",
+  "- topic: 3-8 simple English words naming it, keeping the team's own terms (\"5 star rating prompt in InOut\", \"Play Store listing screenshots\").",
+  "- said: 1-2 short English sentences with what was actually said, asked, agreed or decided, with numbers, apps, screens and names as spoken — someone searching later must find it by its words.",
+  "- who: the person who made the main point when it is clear — named, or addressed as sir / madam / bhai (\"Sir\", \"Kishanbhai\"); else null. Never guess.",
+];
+
+function topicsSystem(info: MeetingInfo): string {
+  return ["You listen to a recorded meeting of a mobile app team in India and write its time index.", ...LANGUAGE, ...TOPIC_RULES, "Skip silence and small talk.", ...contextLines(info, false)].filter(Boolean).join("\n");
+}
+
+/** The AI's topics → clean ones with times from the RECORDING's start (inside this part). */
+function cleanTopics(raw: unknown, offset: number, length: number): RecordingTopic[] {
+  const list = (raw as { topics?: unknown } | null)?.topics;
+  if (!Array.isArray(list)) return [];
+  const out: RecordingTopic[] = [];
+  for (const t of list.slice(0, 80)) {
+    if (!t || typeof t !== "object") continue;
+    const o = t as Record<string, unknown>;
+    const topic = safeText(String(o.topic ?? "")).trim().slice(0, 120);
+    const said = safeText(String(o.said ?? "")).trim().slice(0, 500);
+    if (!topic && !said) continue;
+    const sec = clockSeconds(o.at);
+    const who = typeof o.who === "string" && o.who.trim() && !EMPTY.test(o.who.trim()) ? safeText(o.who).trim().slice(0, 60) : null;
+    out.push({ at: offset + Math.max(0, Math.min(length, sec ?? 0)), topic: topic || said.slice(0, 60), said, who });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** "12:34", "1:02:03", "754" (seconds) → seconds; null when unreadable. */
+export function clockSeconds(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.max(0, Math.round(v));
+  const s = String(v ?? "").trim();
+  if (/^\d+$/.test(s)) return Number(s);
+  const m = /^(?:(\d+):)?(\d{1,3}):(\d{1,2})(?:\.\d+)?$/.exec(s);
+  if (!m) return null;
+  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+const topicsGist = (ts: RecordingTopic[]) => ts.map((t) => `- ${t.topic}: ${t.said}${t.who ? ` (${t.who})` : ""}`).join("\n").slice(0, 4000);
+
 function contextLines(info: MeetingInfo, withTasks = true): string[] {
   return [
     info.people.length ? `The meeting's people (the ONLY possible owners): ${info.people.join(", ")}.` : "No people list: owner is always null.",
@@ -272,7 +317,8 @@ function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
-    "First write `gist`: one short English line for EVERY topic discussed in this part, in order (usually 8–25 lines) — what it was about, who asked whom to do what, about which app or screen, any deadline or decision. Then, from the gist, pick out:",
+    ...TOPIC_RULES,
+    "Then, from the topics, pick out:",
     '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
     "- new tasks or follow-ups that came up,",
     "- decisions that were taken.",
@@ -308,13 +354,30 @@ const ITEM_LIST = {
   },
 };
 
-/** Per piece: the gist first (understanding), then the points. */
+const TOPIC_LIST = {
+  type: "ARRAY",
+  items: {
+    type: "OBJECT",
+    properties: {
+      at: { type: "STRING", description: "When the topic starts in THIS audio, MM:SS from its start." },
+      topic: { type: "STRING", description: "3-8 English words naming the topic." },
+      said: { type: "STRING", description: "1-2 short English sentences: what was said, asked or decided." },
+      who: { type: "STRING", nullable: true, description: "Who made the main point, only when clear; else null." },
+    },
+    required: ["at", "topic", "said"],
+    propertyOrdering: ["at", "topic", "said", "who"],
+  },
+};
+
+/** Per piece: the topics first (understanding + the time index), then the points. */
 const PIECE_SCHEMA = {
   type: "OBJECT",
-  properties: { gist: { type: "STRING" }, items: ITEM_LIST },
-  required: ["gist", "items"],
-  propertyOrdering: ["gist", "items"],
+  properties: { topics: TOPIC_LIST, items: ITEM_LIST },
+  required: ["topics", "items"],
+  propertyOrdering: ["topics", "items"],
 };
+/** Older recordings: the topics alone (their action items stay as they are). */
+const TOPICS_SCHEMA = { type: "OBJECT", properties: { topics: TOPIC_LIST }, required: ["topics"] };
 
 const ITEMS_SCHEMA = {
   type: "OBJECT",
@@ -447,6 +510,9 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
   const audio = await pieceAudio(rec, i, row.piece_count, row.piece_sec);
   let items: Item[] = [];
   let gist = "";
+  let topics: RecordingTopic[] = [];
+  const offset = i * row.piece_sec;
+  const length = Math.max(0, Math.min(row.piece_sec, rec.duration_sec - offset));
   if (audio) {
     let fileName: string | null = null;
     let fileKey: number | undefined;
@@ -465,7 +531,8 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
       const ask = (avoid: string[]) => generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 8192, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot, avoidModels: avoid, onModel: (m) => (used = m) });
       const out = await ask([]);
       items = cleanItems(out, info);
-      gist = safeText(String((out as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000);
+      topics = cleanTopics(out, offset, length);
+      gist = topicsGist(topics);
       // A part with real talk but (almost) no points was missed, not empty (seen: 2 of 4 parts of a
       // 58-minute meeting came back with a gist and no points). Listen once more with another model
       // and keep the fuller answer; a failure here keeps the first answer.
@@ -476,7 +543,11 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
           const more = cleanItems(again, info);
           if (more.length > items.length) {
             items = more;
-            gist = safeText(String((again as { gist?: unknown } | null)?.gist ?? "")).trim().slice(0, 4000) || gist;
+            const t2 = cleanTopics(again, offset, length);
+            if (t2.length >= topics.length) {
+              topics = t2;
+              gist = topicsGist(t2);
+            }
           }
         } catch (e) {
           console.error("[transcript] second listen failed, keeping the first answer:", e instanceof Error ? e.message : e);
@@ -486,7 +557,7 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
       if (fileName) void deleteFile(fileName, fileKey);
     }
   }
-  await savePiece(rec.id, { i, items, gist, v: PIECE_FORMAT });
+  await savePiece(rec.id, { i, items, gist, topics, v: PIECE_FORMAT });
 }
 
 /** How long piece i of the recording is, in minutes. */
@@ -604,6 +675,83 @@ export async function step(rec: TranscribableRecording): Promise<StepResult> {
   } finally {
     working.delete(rec.id);
   }
+}
+
+/**
+ * Recordings made before the time index: each part is listened to ONCE more for its topics only (the
+ * action items people already used stay exactly as they are). The cron's spare time, a few parts per
+ * run; a used-up day's allowance stops it until the next run.
+ */
+export async function indexOldTopics(maxParts = 4, deadlineMs = 150_000): Promise<number> {
+  const until = Date.now() + deadlineMs;
+  const { data } = await getSupabase().from("recording_transcripts").select("recording_id, piece_count, pieces").eq("status", "done").order("updated_at", { ascending: false }).limit(200);
+  const jobs: { id: string; i: number }[] = [];
+  for (const r of (data ?? []) as { recording_id: string; piece_count: number; pieces: Piece[] }[]) {
+    for (let i = 0; i < r.piece_count; i++) {
+      const p = (r.pieces ?? []).find((x) => x.i === i);
+      if (!p || !Array.isArray(p.topics)) jobs.push({ id: r.recording_id, i });
+    }
+  }
+  let done = 0;
+  for (let k = 0; k < jobs.length && done < maxParts && Date.now() < until - 60_000; ) {
+    const batch = jobs.slice(k, k + Math.min(PARALLEL, maxParts - done));
+    k += batch.length;
+    const results = await Promise.allSettled(batch.map((j, slot) => topicsFor(j.id, j.i, until, slot)));
+    done += results.filter((x) => x.status === "fulfilled" && x.value).length;
+    const daily = results.some((x) => x.status === "rejected" && x.reason instanceof GeminiError && x.reason.status === 429 && x.reason.daily);
+    if (daily) break;
+    for (const x of results) if (x.status === "rejected" && !(x.reason instanceof GeminiError) && !(x.reason instanceof DriveError)) console.error("[transcript] topics:", x.reason);
+  }
+  return done;
+}
+
+/** One old part → its topics, saved into that part (true when saved). */
+async function topicsFor(id: string, i: number, deadline: number, slot: number): Promise<boolean> {
+  if (working.has(id)) return false;
+  const rec = await transcribableById(id);
+  if (!rec) return false;
+  const row = await loadTranscript(id);
+  if (!row || row.status !== "done") return false;
+  const topics = await listenForTopics(rec, i, row.piece_count, row.piece_sec, deadline, slot);
+  // Into that part only, and only if nobody changed the row meanwhile (a redo or another runner).
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const cur = await loadTranscript(id);
+    if (!cur || cur.status !== "done") return false;
+    const has = cur.pieces.find((p) => p.i === i);
+    if (has && Array.isArray(has.topics)) return false;
+    const pieces = has ? cur.pieces.map((p) => (p.i === i ? { ...p, topics } : p)) : [...cur.pieces, { i, items: [], topics, v: PIECE_FORMAT }];
+    const { data } = await getSupabase().from("recording_transcripts").update({ pieces }).eq("recording_id", id).eq("updated_at", cur.updated_at).select("recording_id").maybeSingle();
+    if (data) return true;
+  }
+  return false;
+}
+
+/** One part's audio → the AI → its topics (nothing saved). */
+export async function listenForTopics(rec: TranscribableRecording, i: number, pieceCount: number, pieceSec: number, deadline: number, slot = 0): Promise<RecordingTopic[]> {
+  const offset = i * pieceSec;
+  const length = Math.max(0, Math.min(pieceSec, rec.duration_sec - offset));
+  const audio = await pieceAudio(rec, i, pieceCount, pieceSec);
+  let topics: RecordingTopic[] = [];
+  if (audio) {
+    let fileName: string | null = null;
+    let fileKey: number | undefined;
+    try {
+      let part: GeminiPart;
+      if (audio.length <= INLINE_MAX) part = { inline_data: { mime_type: "audio/ogg", data: Buffer.from(audio).toString("base64") } };
+      else {
+        const up = await uploadFile(audio, "audio/ogg", `${rec.name} part ${i + 1}`, slot);
+        fileName = up.name;
+        fileKey = up.keyIndex;
+        part = { file_data: { mime_type: "audio/ogg", file_uri: up.uri } };
+      }
+      const info = await meetingInfo(rec.meetingId);
+      const out = await generateJson<unknown>([{ text: `Part ${i + 1} of ${pieceCount} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.` }, part], { system: topicsSystem(info), schema: TOPICS_SCHEMA, temperature: 0.2, maxOutputTokens: 6144, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot });
+      topics = cleanTopics(out, offset, length);
+    } finally {
+      if (fileName) void deleteFile(fileName, fileKey);
+    }
+  }
+  return topics;
 }
 
 /** A timeout or dropped connection anywhere (Drive, the AI upload): passing, never a failure. */

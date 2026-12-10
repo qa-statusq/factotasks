@@ -21,7 +21,8 @@ import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconRefresh, IconCheck } from "@/components/ui/icons";
-import type { Recording, RecordingShare, RecordingTranscript } from "@/lib/types";
+import type { Recording, RecordingShare, RecordingTopic, RecordingTranscript } from "@/lib/types";
+import { clockLabel, rankByTopic, topicTerms, type AskResult } from "@/lib/ask";
 import { timeoutSignal, copyText } from "@/lib/compat";
 
 /** The recordings of one meeting (sidebar card) or of every meeting (the Recordings screen). */
@@ -189,8 +190,16 @@ export async function prepareRecording(id: string): Promise<boolean> {
  * background while it plays; then the player switches over to that version
  * without losing the place (or the play / pause state).
  */
-function MediaPlayer({ r }: { r: Recording }) {
+function MediaPlayer({ r, start = 0, seek }: { r: Recording; start?: number; seek?: { t: number; n: number } | null }) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const started = useRef(false);
+  // A topic picked in the list: jump there and play.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !seek) return;
+    el.currentTime = seek.t;
+    void el.play().catch(() => undefined);
+  }, [seek]);
   const [rev, setRev] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const resume = useRef<{ t: number; playing: boolean } | null>(null);
@@ -216,6 +225,12 @@ function MediaPlayer({ r }: { r: Recording }) {
     const el = ref.current;
     const back = resume.current;
     resume.current = null;
+    // Opened at a moment (a search result): start there, once.
+    if (el && !back && start > 0 && !started.current) {
+      started.current = true;
+      el.currentTime = start;
+      return;
+    }
     if (!el || !back) return;
     el.currentTime = back.t;
     if (back.playing) void el.play().catch(() => undefined);
@@ -255,16 +270,17 @@ function SheetFailed({ text, onClose }: { text: string; onClose: () => void }) {
 }
 
 /** The player, fenced: a recording that breaks it closes with a message instead of blanking the page. */
-export function PlayerSheet({ r, onClose }: { r: Recording; onClose: () => void }) {
+export function PlayerSheet({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
   return (
     <SectionBoundary name="recording-player" fallback={<SheetFailed text="Couldn't play this recording" onClose={onClose} />}>
-      <PlayerSheetView r={r} onClose={onClose} />
+      <PlayerSheetView r={r} onClose={onClose} start={start} />
     </SectionBoundary>
   );
 }
 
-function PlayerSheetView({ r, onClose }: { r: Recording; onClose: () => void }) {
+function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
   const { isAdmin } = useSession();
+  const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
   return (
     <Sheet title={r.meeting ? r.meeting.title : recordingLabel(r)} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} wide
       footer={
@@ -274,8 +290,83 @@ function PlayerSheetView({ r, onClose }: { r: Recording; onClose: () => void }) 
         </div>
       }
     >
-      <MediaPlayer r={r} />
+      <MediaPlayer r={r} start={start} seek={seek} />
+      <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} />
     </Sheet>
+  );
+}
+
+/**
+ * What was discussed when, under the player: typing filters the list on the spot (no AI, forgiving
+ * spelling); Enter with no match asks the AI once — any language — about this recording only.
+ */
+function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) => void }) {
+  const ready = r.transcript_status === "done";
+  const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(ready ? `/api/recordings/${r.id}/transcript` : null);
+  const topics = data?.transcript?.topics ?? [];
+  const [q, setQ] = useState("");
+  const [asked, setAsked] = useState<{ q: string; loading: boolean; answer?: string; hits?: RecordingTopic[] } | null>(null);
+  const [at, setAt] = useState<number | null>(null);
+  const needle = q.trim();
+  const local = needle.length >= 2 ? rankByTopic(topics.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}` })), topicTerms(needle, [])).map((y) => y.x) : topics;
+  const aiHits = asked && asked.q === needle ? asked : null;
+  const shown = aiHits?.hits ?? local;
+
+  async function askAi() {
+    if (needle.length < 3 || aiHits) return;
+    setAsked({ q: needle, loading: true });
+    const res = await postJson<AskResult & { error?: string }>("/api/ask", { q: needle, recording_id: r.id }, "POST", 45_000);
+    if (!res.ok || !res.data) return setAsked({ q: needle, loading: false, answer: res.data?.error || "Couldn't answer that just now — try again.", hits: [] });
+    setAsked({ q: needle, loading: false, answer: res.data.answer, hits: (res.data.moments ?? []).map((m) => ({ at: m.at, topic: m.topic, said: m.said, who: m.who })) });
+  }
+
+  if (!ready || !data) return null;
+  if (!topics.length) {
+    return <p className="mt-3 text-[12px] text-ink-subtle">The list of what was discussed when is being prepared for this recording — check back later.</p>;
+  }
+  return (
+    <section className="mt-4 flex flex-col gap-2" aria-label="What was discussed when">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[13px] font-semibold text-ink">What was discussed when <span className="font-normal text-ink-subtle">· {topics.length}</span></h3>
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void askAi();
+        }}
+      >
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a topic, or ask in any language and press Enter…" aria-label="Find a topic in this recording" />
+      </form>
+      {aiHits?.loading ? (
+        <p className="flex items-center gap-2 text-[12px] text-ink-muted" role="status">
+          <Spinner className="h-3.5 w-3.5" /> Looking through this recording…
+        </p>
+      ) : aiHits?.answer ? (
+        <p className="rounded-lg bg-canvas px-3 py-2 text-[12.5px] text-ink">{aiHits.answer}</p>
+      ) : needle.length >= 2 && !local.length ? (
+        <p className="text-[12px] text-ink-muted">No topic with those words — press Enter to ask the AI.</p>
+      ) : null}
+      <ul className="scroll-quiet flex max-h-[38vh] flex-col overflow-y-auto rounded-lg border border-line/70">
+        {shown.map((t) => (
+          <li key={`${t.at}-${t.topic}`} className="border-b border-line/60 last:border-b-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAt(t.at);
+                onPick(Math.max(0, t.at - 3));
+              }}
+              className={cn("flex w-full items-start gap-3 px-3 py-2 text-left transition-colors hover:bg-ink/[0.04]", at === t.at && "bg-ink/[0.05]")}
+            >
+              <span className="mt-px w-[52px] shrink-0 rounded-md bg-ink/[0.06] py-0.5 text-center text-[12px] font-semibold tabular-nums text-ink">{clockLabel(t.at)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium text-ink">{t.topic}{t.who ? <span className="font-normal text-ink-subtle"> · {t.who}</span> : null}</span>
+                <span className="block text-[12px] leading-snug text-ink-muted">{t.said}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
