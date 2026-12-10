@@ -13,8 +13,10 @@ import { closeSystemNotifications } from "@/lib/push-client";
 import { timeoutSignal } from "@/lib/compat";
 import { When } from "@/components/ui/live-time";
 import { cn } from "@/lib/cn";
-import { IconBell, IconCheck, IconUser, IconUserCheck, IconCheckCircle, IconXCircle, IconMessage, IconRefresh, IconPaperclip, IconTrash, IconClock, IconPresentation, IconRocket } from "@/components/ui/icons";
+import { IconBell, IconCheck, IconUser, IconUserCheck, IconCheckCircle, IconXCircle, IconMessage, IconRefresh, IconPaperclip, IconTrash, IconClock, IconPresentation, IconRocket, IconSun } from "@/components/ui/icons";
+import { useSession } from "@/components/providers/session-provider";
 import type { Notification } from "@/lib/types";
+import { NudgeActions } from "./nudge-actions";
 
 interface Page {
   unread: number;
@@ -40,12 +42,15 @@ const KIND_META: Record<string, { icon: React.ReactNode; cls: string }> = {
   "release.rejected": { icon: <IconXCircle size={15} />, cls: "bg-red-50 text-red-600 ring-red-200" },
   "release.store_ahead": { icon: <IconRocket size={15} />, cls: "bg-sky-50 text-sky-700 ring-sky-200" },
   "meeting.schedule": { icon: <IconPresentation size={15} />, cls: "bg-amber-50 text-amber-700 ring-amber-200" },
+  "task.stale": { icon: <IconClock size={15} />, cls: "bg-sky-50 text-sky-700 ring-sky-200" },
+  "my.day": { icon: <IconSun size={15} />, cls: "bg-brand-50 text-brand-700 ring-brand-200" },
 };
 const FALLBACK_META = { icon: <IconBell size={15} />, cls: "bg-canvas text-ink-muted ring-line" };
 
 export default function InboxPage() {
   const url = "/api/notifications?limit=30";
   const { data, loading, error, refresh } = useCachedFetch<Page>(url);
+  const { me } = useSession();
   const [more, setMore] = useState<Notification[]>([]);
   const [hasMore, setHasMore] = useState<boolean | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -56,6 +61,22 @@ export default function InboxPage() {
     return [...first, ...more.filter((m) => !seen.has(m.id))];
   }, [data, more]);
   const unread = data?.unread ?? 0;
+  // Quick answers only on the newest check-in per task (older ones are already superseded).
+  const answerable = useMemo(() => {
+    const seenTask = new Set<string>();
+    const ids = new Set<string>();
+    for (const n of items) {
+      if (n.kind !== "task.stale" || !n.task_id || seenTask.has(n.task_id)) continue;
+      // The task has moved on (done, on hold…): nothing left to answer.
+      if (n.task?.status && n.task.status !== "in_progress") continue;
+      seenTask.add(n.task_id);
+      ids.add(n.id);
+    }
+    return ids;
+  }, [items]);
+  // Rows without a task that still lead somewhere.
+  const hrefFor = (n: Notification): string | null =>
+    n.task_id ? `/tasks/${n.task_id}` : n.kind === "my.day" ? (me?.meetings_only ? "/meetings" : "/tasks?scope=mine") : null;
   // What was unread when the inbox opened stays highlighted until you leave,
   // even though it is marked read in the background a moment later.
   const [openedUnread, setOpenedUnread] = useState<Set<string> | null>(null);
@@ -114,7 +135,7 @@ export default function InboxPage() {
     <div className="flex flex-col gap-5 animate-fade-in">
       <PageHeader
         title="Inbox"
-        description="Assignments, approvals, comments and meeting notes, due-date reminders, status changes and releases that concern you."
+        description="Your morning summary, assignments, approvals, comments and meeting notes, due-date reminders, check-ins on quiet tasks, status changes and releases that concern you."
         actions={
           <Button
             variant="secondary"
@@ -161,14 +182,21 @@ export default function InboxPage() {
                   {isUnread(n) && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand-600" aria-label="Unread" />}
                 </>
               );
+              const href = hrefFor(n);
+              const nudge = n.task_id && answerable.has(n.id);
               return (
                 <li key={n.id} className={cn("cv-card", isUnread(n) && "bg-brand-50/30")}>
-                  {n.task_id ? (
-                    <Link href={`/tasks/${n.task_id}`} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-canvas/70 sm:px-5">
+                  {href ? (
+                    <Link href={href} className={cn("flex items-start gap-3 px-4 py-3 transition-colors hover:bg-canvas/70 sm:px-5", nudge && "pb-2")}>
                       {inner}
                     </Link>
                   ) : (
                     <div className="flex items-start gap-3 px-4 py-3 sm:px-5">{inner}</div>
+                  )}
+                  {nudge && (
+                    <div className="pb-3 pr-4 pl-15 sm:pr-5 sm:pl-16">
+                      <NudgeActions notificationId={n.id} taskId={n.task_id!} />
+                    </div>
                   )}
                 </li>
               );

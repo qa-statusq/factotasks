@@ -7,6 +7,7 @@ import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { LANGUAGE } from "./language";
 import { safeText } from "@/lib/safe-text";
+import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 
 /**
  * A recording's ACTION ITEMS — not a word-for-word transcript: what someone was told to do, what
@@ -83,7 +84,7 @@ export class TranscriptError extends Error {
 /** A database write that didn't go through: passing (retried as a try), never the end of the job. */
 class SaveError extends Error {}
 
-const safeItem = (a: Item): Item => ({ ...a, text: safeText(a.text), owner: a.owner ? safeText(a.owner) : null, due: a.due ? safeText(a.due) : null, app: a.app ? safeText(a.app) : null });
+const safeItem = (a: Item): Item => ({ ...a, text: safeText(a.text), ...(a.title !== undefined ? { title: safeText(a.title) } : {}), ...(a.description !== undefined ? { description: safeText(a.description) } : {}), owner: a.owner ? safeText(a.owner) : null, due: a.due ? safeText(a.due) : null, app: a.app ? safeText(a.app) : null });
 
 const PIECE_FORMAT = 2;
 /** A part made under the current rules (older ones carried unchecked owners and app prefixes). */
@@ -256,6 +257,7 @@ const RULES = [
   "app: ONLY when the point is clearly about one specific app that was named for it, and that app is in the meeting's app list below; write it exactly as in the list. A point about several apps, the team, marketing in general, or anything unclear: null. Never put an app on every point.",
   'due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
+  'A task also gets: title = the task\'s title, one short line (at most ~12 words) starting with a verb, no full stop, not starting with a person or app name; description = 1-3 short sentences with the details said that the title doesn\'t carry (what exactly, which screen, conditions, expected result, who provides what), "" when the title says it all — never add what wasn\'t said; type = feature (new screen/option/function), bug (something broken), improvement (change something that works), design, qa (testing), release (build, store upload), research (compare, explore, decide), marketing, or other; scope = "app" only when the work changes that app itself so it ships in its next release, else "general" (research, testing, design, documents, server or panel work, follow-ups). A decision: title and description "", type "other", scope "general".',
 ];
 
 function contextLines(info: MeetingInfo, withTasks = true): string[] {
@@ -291,8 +293,20 @@ const ITEM_PROPS = {
   app: { type: "STRING", nullable: true, description: "Exactly one app name from the list, or null." },
   owner: { type: "STRING", nullable: true, description: "Exactly one person's name from the list, or null." },
   due: { type: "STRING", nullable: true, description: 'The deadline as said, e.g. "Friday", or null.' },
+  title: { type: "STRING", description: "Tasks: a short task title starting with a verb. Decisions: empty." },
+  description: { type: "STRING", description: "Tasks: 1-3 sentences of details heard, or empty. Decisions: empty." },
+  type: { type: "STRING", enum: [...TASK_TYPES] },
+  scope: { type: "STRING", enum: ["app", "general"] },
 };
-const ITEM_LIST = { type: "ARRAY", items: { type: "OBJECT", properties: ITEM_PROPS, required: ["kind", "text"] } };
+const ITEM_LIST = {
+  type: "ARRAY",
+  items: {
+    type: "OBJECT",
+    properties: ITEM_PROPS,
+    required: ["kind", "text", "title", "description", "type", "scope"],
+    propertyOrdering: ["kind", "text", "title", "description", "type", "scope", "app", "owner", "due"],
+  },
+};
 
 /** Per piece: the gist first (understanding), then the points. */
 const PIECE_SCHEMA = {
@@ -336,6 +350,8 @@ function matchApp(raw: string, apps: string[]): string | null {
   return apps.find((a) => a.toLowerCase() === n) ?? null;
 }
 
+const oneLine = (v: unknown, max: number) => safeText(String(v ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
+
 function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
   const list = Array.isArray((raw as { items?: unknown } | null)?.items) ? ((raw as { items: unknown[] }).items as Record<string, unknown>[]) : [];
   const seen = new Set<string>();
@@ -363,7 +379,24 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
     const ownerRaw = a?.owner ? String(a.owner).trim() : "";
     const owner = ownerRaw && !EMPTY.test(ownerRaw) ? matchPerson(ownerRaw, info.people) : null;
     const dueRaw = a?.due ? String(a.due).trim().slice(0, 40) : "";
-    out.push({ kind: a?.kind === "decision" ? "decision" : "task", text, app, owner, due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null });
+    const kind = a?.kind === "decision" ? "decision" : "task";
+    const item: Item = { kind, text, app, owner, due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null };
+    // A task's title and details (older answers have none: readers fall back to the text).
+    if (kind === "task") {
+      const title = oneLine(a?.title, LIMITS.title)
+        .replace(/^[-•*\d.)\s]+/, "")
+        .replace(/[.。]+$/, "");
+      const description = safeText(String(a?.description ?? ""))
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+        .slice(0, 1000);
+      if (title) item.title = title.charAt(0).toUpperCase() + title.slice(1);
+      if (description) item.description = description;
+      if ((TASK_TYPES as readonly string[]).includes(String(a?.type))) item.type = a.type as TaskType;
+      if (a?.scope === "app" || a?.scope === "general") item.scope = app ? a.scope : "general";
+    }
+    out.push(item);
   }
   return out.slice(0, 150);
 }
@@ -479,13 +512,13 @@ async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise
   const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
   if (row.piece_count <= 1 || all.length <= 1) return all;
   const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
-  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.title ? ` | title: ${a.title}` : ""}${a.description ? ` | details: ${a.description.replace(/\s+/g, " ")}` : ""}${a.type ? ` | type: ${a.type}` : ""}${a.scope ? ` | scope: ${a.scope}` : ""}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
   try {
     const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
-      system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info, false)].filter(Boolean).join("\n"),
+      system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, title, details, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info, false)].filter(Boolean).join("\n"),
       schema: ITEMS_SCHEMA,
       temperature: 0.1,
-      maxOutputTokens: 6144,
+      maxOutputTokens: 10_240,
       attemptMs: 45_000,
       deadline: Math.min(deadline, Date.now() + 90_000),
     });

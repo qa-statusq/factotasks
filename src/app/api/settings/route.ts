@@ -40,6 +40,12 @@ async function handlePATCH(req: NextRequest) {
     rows.push({ key: "chat_access", value: b.chat_access });
     changes.push(`chat → ${b.chat_access}`);
   }
+  if ("stale_nudge_days" in b) {
+    const n = Number(b.stale_nudge_days);
+    if (!Number.isInteger(n) || n < 1 || n > 30) return fail("Check-in days must be between 1 and 30");
+    rows.push({ key: "stale_nudge_days", value: n });
+    changes.push(`quiet-task check-in → ${n} working days`);
+  }
   if (!rows.length) return fail("Nothing to update");
 
   const { error } = await getSupabase().from("app_settings").upsert(rows.map((r) => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: "key" });

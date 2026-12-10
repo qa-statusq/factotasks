@@ -14,6 +14,9 @@ export const dynamic = "force-dynamic";
 
 export interface GivenActionItem {
   text: string;
+  /** Task title / details the AI wrote (recordings finished before these existed have none). */
+  title?: string | null;
+  description?: string | null;
   owner: string | null;
   due: string | null;
 }
@@ -85,7 +88,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
       for (const a of Array.isArray(r.action_items) ? r.action_items : []) {
         const x = a as Partial<GivenActionItem> & { kind?: string };
         // Decisions are for reading; only things to DO are matched against the added tasks.
-        if (x.kind !== "decision" && typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), owner: x.owner ?? null, due: x.due ?? null });
+        if (x.kind !== "decision" && typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), title: x.title?.trim() || null, description: x.description?.trim() || null, owner: x.owner ?? null, due: x.due ?? null });
       }
     }
   }

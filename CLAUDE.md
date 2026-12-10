@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-055
+supabase/migrations/     numbered incremental migrations 001-059 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -75,7 +75,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   `meetings`, `meeting_series`, `meeting_series_members`, `meeting_tasks`, `meeting_notes`, `meeting_attachments`,
   `meeting_recordings`, `recording_shares`, `meeting_members` (038), `notifications`, `push_subscriptions`, `activity_log`, `app_settings`,
   `app_errors` (043: server + browser error log, trimmed after 30 days), chat (049): `chats`, `chat_members`, `chat_messages`,
-  `chat_attachments`, `chat_reactions`, `chat_viewing`.
+  `chat_attachments`, `chat_reactions`, `chat_viewing`; `task_nudges` (056), `chat_quick_replies` (059).
 - Every screen = one aggregate RPC (`dashboard_pack`, `apps_overview`, `team_overview`, `meeting_pack`, `report_pack`);
   lists use keyset pagination. Client SWR cache + sessionStorage snapshot + 45 s change-counter poll (live updates).
 - Status changes are atomic in `task_apply_status`; members' changes park in `requested_status` until admin
@@ -158,6 +158,25 @@ T-n"; app groups show the next
   files = `/api/chats/search?files=1`; Enter opens in the dock on desktop pages, Ctrl+Enter / on /chat the full page.
 - Dark theme (`scripts/gen-dark-theme.mjs` -> `theme-dark.css`) uses Zoho-like neutral greys: page #202124, cards #26272a,
   lines #383b3f, text #dcdcdc / #b4b4b4 / #919296.
+- My day (056, `lib/my-day.ts`): the daily cron (weekdays) sends each person one push + Inbox row (kind `my.day`): due today,
+  overdue, approvals waiting, today's meetings, unread @mentions; admins also a team line. Pref `notify.my_day` (Profile; off also
+  skips the Inbox row). Quiet tasks (`lib/stale-nudge.ts`, table `task_nudges`, `app_settings.stale_nudge_days` = 3, Settings → Tasks): "In progress"
+  with no change/comment for N working days -> assignees get `task.stale` with Still on it / Blocked / Done in the Inbox (Blocked and
+  Done go through the normal status route, so approvals apply); once per task per N days.
+- Recording action items carry title, description, type, scope (old ones fall back to text). When every ready recording's transcript
+  is done, admins + MOM editors get "Tasks from action items" (`/api/meetings/[id]/action-drafts`, no AI) -> the voice-tasks
+  review list in "actions" mode (own localStorage keys `ft-action-tasks:*`; made/removed items never offered again).
+- Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
+  bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
+  "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
+  week (`app_digest_claim`), one post per active app group (`chat_system_tasks` keeps T-number cards; `?dry=1&digest=1` previews).
+  Long panel posts render as a card (line breaks + task cards).
+- Chat: "Create task?" chip under messages that read like an assignment (`lib/chat/task-suggest.ts`, client-side rules; click ->
+  `/api/chat/suggest-task` Gemini prefill -> the "Make a task" form). Quick replies (059, `/api/chat/quick-replies`, defaults when
+  none saved, localStorage fallback): button in the composer or "/" in an empty box.
+- Ask the panel (Ctrl+K scope "Ask", `lib/ask.ts` + `lib/ask-run.ts`, `/api/ask`): Gemini turns a question into a structured plan
+  (never SQL); the server runs it with members' visibility (`memberTaskFilter` copies the rule in `/api/tasks` — keep them in step).
+- Text areas (`ui/field.tsx` Textarea) grow with their text (rows = minimum, max ~half the screen); `fitTextarea` for raw ones.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

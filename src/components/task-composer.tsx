@@ -34,6 +34,8 @@ interface ComposerDefaults {
   /** Prefill (e.g. an action item heard in the meeting's transcript). */
   title?: string;
   description?: string;
+  /** Prefill the due date (YYYY-MM-DD), e.g. a deadline written in a chat message. */
+  due_date?: string | null;
   /** Called with the created task (e.g. a list that wants to react). */
   onCreated?: (task: TaskCard) => void;
 }
@@ -122,6 +124,7 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
         origin_meeting_title: defaults.origin_meeting_title ?? null,
         title: defaults.title,
         description: defaults.description,
+        due_date: defaults.due_date ?? undefined,
       }}
       onClose={onClose}
       onSubmit={(v, o) => create(v, false, o?.another)}

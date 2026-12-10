@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -19,7 +19,7 @@ import { LIMITS, TASK_TYPES, TYPE_META, type TaskType } from "@/lib/domain";
 import { isNoApps } from "@/lib/meeting-agenda";
 import { IconMic, IconPlus, IconX, IconCheck, IconAlert, IconFile, IconAndroid, IconApple } from "@/components/ui/icons";
 import type { AppOverview, TaskCard, UserBrief } from "@/lib/types";
-import type { TaskDraft } from "@/lib/task-drafts";
+import type { ActionDraft, TaskDraft } from "@/lib/task-drafts";
 
 /**
  * Tasks of a meeting by voice (Gujarati / English, mixed) or from pasted rough notes: the AI words
@@ -51,6 +51,8 @@ interface Row {
   created?: { id: string; number: number };
   /** Came back from this device's saved list (checked against the meeting's tasks before it is offered again). */
   restored?: boolean;
+  /** Made from a recording's action item: which one (so it is never offered twice). */
+  ref?: string;
   error?: string;
 }
 
@@ -61,22 +63,77 @@ interface MeetingRef {
   app_ids?: string[] | null;
 }
 
+/** "voice": spoken / pasted tasks; "actions": the recording's action items. Each keeps its own list. */
+export type DraftSource = "voice" | "actions";
+
 const newKey = () => Math.random().toString(36).slice(2, 10);
-const storeKey = (id: string) => `ft-voice-tasks:${id}`;
+const storeKey = (id: string, source: DraftSource) => (source === "actions" ? `ft-action-tasks:${id}` : `ft-voice-tasks:${id}`);
 /** The tasks still to create, kept on this device (written at once — the sheet may close in the same moment). */
-function saveOpen(meetingId: string, list: Row[]) {
+function saveOpen(meetingId: string, list: Row[], source: DraftSource) {
   try {
     const open = list.filter((r) => !r.created);
-    if (open.length) localStorage.setItem(storeKey(meetingId), JSON.stringify(open));
-    else localStorage.removeItem(storeKey(meetingId));
+    if (open.length) localStorage.setItem(storeKey(meetingId, source), JSON.stringify(open));
+    else localStorage.removeItem(storeKey(meetingId, source));
   } catch {
     /* private mode: the list just isn't kept */
   }
 }
-const sameTitle = (s: string) => s.toLowerCase().replace(/[^p{L}p{N}]+/gu, " ").trim();
+
+/**
+ * Action items already handled on this device: `done` = made into a task (never offered again),
+ * `skipped` = removed from the list (can be brought back).
+ */
+interface Handled {
+  done: string[];
+  skipped: string[];
+}
+const handledKey = (id: string) => `ft-action-tasks-handled:${id}`;
+export function readHandled(meetingId: string): Handled {
+  try {
+    const h = JSON.parse(localStorage.getItem(handledKey(meetingId)) || "null") as Partial<Handled> | null;
+    return { done: Array.isArray(h?.done) ? h.done : [], skipped: Array.isArray(h?.skipped) ? h.skipped : [] };
+  } catch {
+    return { done: [], skipped: [] };
+  }
+}
+function writeHandled(meetingId: string, h: Handled) {
+  try {
+    // Bounded: a meeting never has more than a few hundred items.
+    localStorage.setItem(handledKey(meetingId), JSON.stringify({ done: [...new Set(h.done)].slice(-500), skipped: [...new Set(h.skipped)].slice(-500) }));
+  } catch {
+    /* private mode */
+  }
+}
+const markHandled = (meetingId: string, ref: string, as: keyof Handled) => {
+  const h = readHandled(meetingId);
+  writeHandled(meetingId, { done: as === "done" ? [...h.done, ref] : h.done.filter((x) => x !== ref), skipped: as === "skipped" ? [...h.skipped, ref] : h.skipped.filter((x) => x !== ref) });
+};
+
+const sameTitle = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { meeting: MeetingRef; seriesName: string | null; onClose: () => void; onCreated: () => void }) {
+export function VoiceTasksSheet({
+  meeting,
+  seriesName,
+  onClose,
+  onCreated,
+  source = "voice",
+  actionDrafts,
+}: {
+  meeting: MeetingRef;
+  seriesName: string | null;
+  onClose: () => void;
+  onCreated: () => void;
+  /** "actions": the list starts from the recording's action items (`actionDrafts`); no speaking. */
+  source?: DraftSource;
+  actionDrafts?: ActionDraft[];
+}) {
+  const fromActions = source === "actions";
   const { toast } = useToast();
   const { confirm } = useDialog();
   const { data: usersData } = useCachedFetch<{ users: UserBrief[] }>("/api/users");
@@ -94,7 +151,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
   // The list survives a closed sheet or a reload until the tasks are created.
   const [rows, setRows] = useState<Row[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(storeKey(meeting.id)) || "null") as Row[] | null;
+      const saved = JSON.parse(localStorage.getItem(storeKey(meeting.id, source)) || "null") as Row[] | null;
       return Array.isArray(saved)
         ? saved.filter((r) => !r.created).map((r) => ({ ...r, restored: true, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
         : [];
@@ -103,7 +160,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     }
   });
   const [restored] = useState(rows.length > 0);
-  useEffect(() => saveOpen(meeting.id, rows), [rows, meeting.id]);
+  useEffect(() => saveOpen(meeting.id, rows, source), [rows, meeting.id, source]);
   // A saved task that is already in the meeting (created before, e.g. the list wasn't cleared in time)
   // is never offered again.
   const { data: given } = useCachedFetch<{ tasks: TaskCard[] }>(`/api/meetings/${meeting.id}/given`);
@@ -115,7 +172,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
   }, [given]);
 
   const [mode, setMode] = useState<"speak" | "notes">("speak");
-  const [adding, setAdding] = useState(rows.length === 0);
+  const [adding, setAdding] = useState(rows.length === 0 && !fromActions);
   const [reading, setReading] = useState(false);
   const [notes, setNotes] = useState("");
   const [creating, setCreating] = useState<null | { done: number; total: number }>(null);
@@ -147,22 +204,60 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
     [allUsers, appsData],
   );
 
+  const toRow = useCallback(
+    (d: TaskDraft & { ref?: string }): Row => {
+      const app_id = appToId(d.app);
+      const ok = new Set(eligible(app_id).map((u) => u.id));
+      const scope: Row["scope"] = d.kind === "app" && app_id ? "app" : "general";
+      return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: nameToId(d.owner).filter((id) => ok.has(id)), due: d.due ?? "", ...(d.ref ? { ref: d.ref } : {}) };
+    },
+    [appToId, eligible, nameToId, platformsOf],
+  );
+
   function addDrafts(drafts: TaskDraft[]) {
     if (!drafts.length) {
       toast("No tasks were found in that — try saying who does what, one task at a time", "error");
       return;
     }
-    setRows((rs) => [
-      ...rs,
-      ...drafts.map((d) => {
-        const app_id = appToId(d.app);
-        const ok = new Set(eligible(app_id).map((u) => u.id));
-        const scope: Row["scope"] = d.kind === "app" && app_id ? "app" : "general";
-        return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: nameToId(d.owner).filter((id) => ok.has(id)), due: d.due ?? "" };
-      }),
-    ]);
+    setRows((rs) => [...rs, ...drafts.map(toRow)]);
     setAdding(false);
     toast(`${drafts.length} task${drafts.length === 1 ? "" : "s"} found — check them, then create`);
+  }
+
+  // Action items: the list starts with every item not yet handled on this device (once people and
+  // apps are loaded, so owners and apps resolve). A saved list from before keeps its edits.
+  const [handled, setHandled] = useState<Handled>(() => (fromActions ? readHandled(meeting.id) : { done: [], skipped: [] }));
+  const seeded = useRef(!fromActions);
+  const [ready, setReady] = useState(!fromActions);
+  useEffect(() => {
+    if (seeded.current || !usersData || !appsData) return;
+    const id = window.setTimeout(() => {
+      if (seeded.current) return;
+      seeded.current = true;
+      const h = readHandled(meeting.id);
+      const hide = new Set([...h.done, ...h.skipped]);
+      setRows((rs) => {
+        const have = new Set(rs.map((r) => r.ref).filter(Boolean));
+        const titles = new Set(rs.map((r) => sameTitle(r.title)));
+        const fresh = (actionDrafts ?? []).filter((d) => !hide.has(d.ref) && !have.has(d.ref) && !titles.has(sameTitle(d.title)));
+        return fresh.length ? [...rs, ...fresh.map(toRow)] : rs;
+      });
+      setReady(true);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [usersData, appsData, actionDrafts, meeting.id, toRow]);
+  const skippedDrafts = useMemo(() => {
+    const inList = new Set(rows.map((r) => r.ref).filter(Boolean));
+    const skipped = new Set(handled.skipped);
+    return (actionDrafts ?? []).filter((d) => skipped.has(d.ref) && !inList.has(d.ref));
+  }, [actionDrafts, handled.skipped, rows]);
+  function bringBackSkipped() {
+    const refs = new Set(skippedDrafts.map((d) => d.ref));
+    const h = readHandled(meeting.id);
+    const next = { done: h.done, skipped: h.skipped.filter((x) => !refs.has(x)) };
+    writeHandled(meeting.id, next);
+    setHandled(next);
+    setRows((rs) => [...rs, ...skippedDrafts.map(toRow)]);
   }
 
   async function readAudio(blob: Blob) {
@@ -188,7 +283,15 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
   }
 
   const update = (key: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch, error: undefined } : r)));
-  const remove = (key: string) => setRows((rs) => rs.filter((r) => r.key !== key));
+  const remove = (key: string) => {
+    // A removed action item stays out of the list on this device (it can be brought back).
+    const ref = rows.find((r) => r.key === key && !r.created)?.ref;
+    if (ref) {
+      markHandled(meeting.id, ref, "skipped");
+      setHandled(readHandled(meeting.id));
+    }
+    setRows((rs) => rs.filter((r) => r.key !== key));
+  };
   const pending = rows.filter((r) => !r.created);
   const noTitle = pending.filter((r) => !r.title.trim());
   const noApp = pending.filter((r) => r.scope === "app" && (!r.app_id || !r.platforms.length));
@@ -223,7 +326,8 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
         const t = res.data.task;
         const mark = (rs: Row[]) => rs.map((x) => (x.key === r.key ? { ...x, created: { id: t.id, number: t.number }, error: undefined } : x));
         list = mark(list);
-        saveOpen(meeting.id, list); // at once: a created task must never be offered again
+        saveOpen(meeting.id, list, source); // at once: a created task must never be offered again
+        if (r.ref) markHandled(meeting.id, r.ref, "done");
         setRows(mark);
       } else {
         failed++;
@@ -243,14 +347,14 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
       return;
     }
     toast(`${done} task${done === 1 ? "" : "s"} created in this meeting`);
-    saveOpen(meeting.id, []);
+    saveOpen(meeting.id, [], source);
     setRows([]);
     onClose();
   }
 
   async function close() {
     if (reading || creating) return;
-    if (pending.length && !(await confirm({ title: "Close the list?", message: `${pending.length} task${pending.length === 1 ? " is" : "s are"} not created yet. The list is kept on this device — open Voice tasks again to finish it.`, confirmLabel: "Close" }))) return;
+    if (pending.length && !(await confirm({ title: "Close the list?", message: `${pending.length} task${pending.length === 1 ? " is" : "s are"} not created yet. The list is kept on this device — open ${fromActions ? "Tasks from action items" : "Voice tasks"} again to finish it.`, confirmLabel: "Close" }))) return;
     onClose();
   }
 
@@ -258,8 +362,12 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
 
   return (
     <Sheet
-      title="Voice tasks"
-      description={`Speak or paste the tasks given in ${seriesName || meeting.title}. Check each one, then create them all.`}
+      title={fromActions ? "Tasks from action items" : "Voice tasks"}
+      description={
+        fromActions
+          ? `The tasks the recording heard in ${seriesName || meeting.title}. Check each one, then create them all.`
+          : `Speak or paste the tasks given in ${seriesName || meeting.title}. Check each one, then create them all.`
+      }
       onClose={close}
       wide
       footer={
@@ -291,7 +399,17 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
           <p className="rounded-lg bg-canvas px-3 py-2 text-[12px] text-ink-muted">The list you were working on is back. Create the tasks, or remove the ones you don&apos;t need.</p>
         )}
 
-        {adding || rows.length === 0 ? (
+        {fromActions && rows.length === 0 ? (
+          <div className="rounded-xl border border-line bg-canvas/50 px-4 py-6 text-center">
+            <p className="text-[13.5px] font-semibold text-ink">{ready ? "Nothing left to create" : "Loading…"}</p>
+            {ready && <p className="mt-1 text-[12.5px] text-ink-subtle">Every task the recording heard is already a task of this meeting, or was removed from this list.</p>}
+            {skippedDrafts.length > 0 && (
+              <Button variant="secondary" size="sm" className="mt-3" onClick={bringBackSkipped}>
+                Bring back {skippedDrafts.length} removed
+              </Button>
+            )}
+          </div>
+        ) : !fromActions && (adding || rows.length === 0) ? (
           <section className="overflow-hidden rounded-xl border border-line">
             <div className="flex items-center gap-3 border-b border-line/70 bg-canvas/50 px-4 py-2.5">
               <Segmented
@@ -335,9 +453,17 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
               {pending.length} task{pending.length === 1 ? "" : "s"} to create
               {rows.length > pending.length && <span className="font-normal text-ink-subtle"> · {rows.length - pending.length} created</span>}
             </p>
-            <Button variant="secondary" size="sm" onClick={() => setAdding(true)} disabled={!!creating}>
-              <IconMic size={13} /> Add more
-            </Button>
+            {fromActions ? (
+              skippedDrafts.length > 0 && (
+                <Button variant="secondary" size="sm" onClick={bringBackSkipped} disabled={!!creating} title="Put the action items you removed back on the list">
+                  Bring back {skippedDrafts.length} removed
+                </Button>
+              )
+            ) : (
+              <Button variant="secondary" size="sm" onClick={() => setAdding(true)} disabled={!!creating}>
+                <IconMic size={13} /> Add more
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -352,7 +478,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
         {rows.length > 0 && (
           <ol className="flex flex-col gap-3">
             {rows.map((r, i) => (
-              <DraftCard key={r.key} n={i + 1} row={r} apps={apps} platformsOf={platformsOf} users={eligible(r.app_id)} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
+              <DraftCard key={r.key} n={i + 1} row={r} heardLabel={fromActions ? "What the recording heard" : "What was said for this task"} apps={apps} platformsOf={platformsOf} users={eligible(r.app_id)} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
             ))}
           </ol>
         )}
@@ -364,6 +490,7 @@ export function VoiceTasksSheet({ meeting, seriesName, onClose, onCreated }: { m
 function DraftCard({
   n,
   row,
+  heardLabel,
   apps,
   platformsOf,
   users,
@@ -374,6 +501,7 @@ function DraftCard({
 }: {
   n: number;
   row: Row;
+  heardLabel: string;
   apps: AppOverview[];
   platformsOf: (appId: string) => Platform[];
   users: UserBrief[];
@@ -383,57 +511,73 @@ function DraftCard({
   eligible: (appId: string) => UserBrief[];
 }) {
   const done = !!row.created;
+  const label = "mb-1 block text-[11.5px] font-medium text-ink-muted";
   return (
     <li className={cn("overflow-hidden rounded-xl border bg-surface", done ? "border-emerald-200 bg-emerald-50/40" : row.error ? "border-red-300" : "border-line")}>
-      <div className="flex items-start gap-2 px-3 pt-3 sm:gap-3 sm:px-4">
-        <span className={cn("mt-2 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold sm:size-6 sm:text-[11.5px]", done ? "bg-emerald-600 text-white" : "bg-canvas text-ink-muted ring-1 ring-inset ring-line")}>
+      <div className={cn("flex items-center gap-2 border-b px-3 py-1.5 sm:px-4", done ? "border-emerald-200/70" : "border-line/70 bg-canvas/40")}>
+        <span className={cn("grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold", done ? "bg-emerald-600 text-white" : "bg-surface text-ink-muted ring-1 ring-inset ring-line")}>
           {done ? <IconCheck size={12} /> : n}
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <input
-            value={row.title}
-            onChange={(e) => onChange({ title: e.target.value })}
-            maxLength={LIMITS.title}
-            disabled={locked}
-            placeholder="Task title"
-            aria-label={`Task ${n} title`}
-            className={cn(controlClass, "h-9 border-transparent px-2 text-[14px] font-semibold hover:border-line focus:border-ink disabled:bg-transparent disabled:text-ink", !row.title.trim() && "border-red-300")}
-          />
-          <textarea
-            value={row.description}
-            onChange={(e) => onChange({ description: e.target.value })}
-            maxLength={LIMITS.description}
-            disabled={locked}
-            rows={Math.min(6, Math.max(2, Math.ceil(row.description.length / 45)))}
-            placeholder="Details (optional)"
-            aria-label={`Task ${n} details`}
-            className={cn(controlClass, "max-h-48 resize-none border-transparent px-2 py-1.5 text-[13px] leading-relaxed text-ink-muted [field-sizing:content] hover:border-line focus:border-ink disabled:bg-transparent")}
-          />
-          {row.heard && (
-            <p className="flex items-start gap-1.5 px-2 text-[11.5px] text-ink-subtle" title="What was said for this task">
-              <IconMic size={11} className="mt-0.5 shrink-0" />
-              <span className="min-w-0 italic">“{row.heard}”</span>
-            </p>
+        <span className="min-w-0 flex-1 text-[12px] font-medium text-ink-muted">
+          Task {n}
+          {done && (
+            <span className="text-emerald-700">
+              {" "}· created as{" "}
+              <a href={`/tasks/${row.created!.id}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
+                T-{row.created!.number}
+              </a>
+            </span>
           )}
-        </div>
+        </span>
         {!locked && (
-          <button type="button" onClick={onRemove} className="tap -mr-1 mt-1 shrink-0 rounded-md p-2 text-ink-subtle sm:mr-0 hover:bg-canvas hover:text-red-600" aria-label={`Remove task ${n}`} title="Remove">
+          <button type="button" onClick={onRemove} className="tap -mr-1.5 shrink-0 rounded-md p-1.5 text-ink-subtle hover:bg-canvas hover:text-red-600" aria-label={`Remove task ${n}`} title="Remove">
             <IconX size={14} />
           </button>
         )}
       </div>
 
+      <div className="flex flex-col gap-3 px-3 pt-3 sm:px-4 sm:pt-3.5">
+        <div>
+          <label htmlFor={`vt-title-${row.key}`} className={label}>
+            Title
+          </label>
+          <input
+            id={`vt-title-${row.key}`}
+            value={row.title}
+            onChange={(e) => onChange({ title: e.target.value })}
+            maxLength={LIMITS.title}
+            disabled={locked}
+            placeholder="What has to be done"
+            className={cn(controlClass, "h-10 text-[14.5px] font-semibold disabled:bg-transparent disabled:text-ink", !row.title.trim() && !locked && "border-red-300")}
+          />
+        </div>
+        <div>
+          <label htmlFor={`vt-desc-${row.key}`} className={label}>
+            Details <span className="font-normal text-ink-subtle">(optional)</span>
+          </label>
+          <GrowingTextarea
+            id={`vt-desc-${row.key}`}
+            value={row.description}
+            onChange={(v) => onChange({ description: v })}
+            maxLength={LIMITS.description}
+            disabled={locked}
+            placeholder="Which screen, what exactly, anything that was said about it"
+          />
+        </div>
+        {row.heard && (
+          <p className="flex items-start gap-1.5 rounded-md bg-canvas/60 px-2.5 py-1.5 text-[12px] leading-snug text-ink-subtle" title={heardLabel}>
+            <IconMic size={12} className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words italic">“{row.heard}”</span>
+          </p>
+        )}
+      </div>
+
       {done ? (
-        <p className="px-3 pb-3 pt-1 text-[12px] text-emerald-700 sm:pl-[3.25rem]">
-          Created as{" "}
-          <a href={`/tasks/${row.created!.id}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
-            T-{row.created!.number}
-          </a>
-        </p>
+        <div className="pb-3" />
       ) : (
-        <div className="flex flex-col gap-2.5 px-3 pb-3 pt-2.5 sm:pb-3.5 sm:pl-[3.25rem] sm:pr-4">
+        <div className="flex flex-col gap-2.5 px-3 pb-3 pt-3 sm:px-4 sm:pb-4">
           <TaskKind row={row} apps={apps} platformsOf={platformsOf} locked={locked} eligible={eligible} onChange={onChange} />
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,8.5rem)_minmax(0,9.5rem)]">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,10rem)]">
             <div className="col-span-2 min-w-0 sm:col-span-1">
               <PeoplePicker users={users} value={row.assignee_ids} onChange={(ids) => onChange({ assignee_ids: ids })} max={LIMITS.assigneesPerTask} placeholder="Assign people…" />
             </div>
@@ -452,6 +596,45 @@ function DraftCard({
         </div>
       )}
     </li>
+  );
+}
+
+/** A textarea at least three lines tall that grows with its text (scrolls past ~16 lines). */
+function GrowingTextarea({ id, value, onChange, maxLength, disabled, placeholder }: { id: string; value: string; onChange: (v: string) => void; maxLength: number; disabled: boolean; placeholder: string }) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`; // + the borders
+  }, []);
+  useLayoutEffect(fit, [value, fit]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // A narrower or wider sheet re-wraps the text.
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== w) {
+        w = el.clientWidth;
+        fit();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
+  return (
+    <textarea
+      ref={ref}
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      maxLength={maxLength}
+      disabled={disabled}
+      rows={3}
+      placeholder={placeholder}
+      className={cn(controlClass, "block min-h-[5.5rem] max-h-[26rem] resize-none overflow-y-auto px-3 py-2 text-[13.5px] leading-relaxed disabled:bg-transparent")}
+    />
   );
 }
 

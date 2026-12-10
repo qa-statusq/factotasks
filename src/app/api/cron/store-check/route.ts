@@ -5,6 +5,7 @@ import { runStoreCheck } from "@/lib/store-check";
 import { createScheduledMeetings } from "@/lib/meeting-schedule";
 import { advanceIdle } from "@/lib/transcript/run";
 import { withErrors } from "@/lib/api";
+import { runWeeklyDigest, type DigestResult } from "@/lib/app-digest";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -15,8 +16,10 @@ export const maxDuration = 300;
  * is already live on Google Play / the App Store is marked released, dated when
  * the store published it. With no version pending, no store is contacted.
  * It also creates a repeating meeting the day before it is held (lib/meeting-schedule), and moves
- * on recording action items nobody's open tab is working on (lib/transcript/run advanceIdle).
- * `?dry=1` reports what it would do and changes nothing.
+ * on recording action items nobody's open tab is working on (lib/transcript/run advanceIdle), and on
+ * Friday evening posts each app's weekly digest in its group chat, once a week (lib/app-digest).
+ * `?dry=1` reports what it would do and changes nothing; `?dry=1&digest=1` also previews the
+ * digest messages on any day.
  */
 async function handleGET(req: NextRequest) {
   const auth = req.headers.get("authorization") || "";
@@ -44,7 +47,12 @@ async function handleGET(req: NextRequest) {
         return 0;
       }),
     ]);
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits });
+    // After the store check, so a version it just marked released is in this week's digest.
+    const digest: DigestResult | null = await runWeeklyDigest({ dryRun, force: req.nextUrl.searchParams.get("digest") === "1" }).catch((e) => {
+      console.error("[cron] weekly digest:", e);
+      return null;
+    });
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, digest });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

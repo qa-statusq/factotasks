@@ -1,0 +1,227 @@
+import { getSupabase } from "./supabase";
+import { getSettings } from "./settings";
+import { announceInAppChat } from "./chat/announce";
+import { generate, geminiConfigured } from "./gemini";
+import { fmtYmd } from "./time";
+import { OPEN_STATUSES, PLATFORM_META, taskRef } from "./domain";
+
+/**
+ * Weekly digest per app: every Friday evening (India time, from 17:30; Saturday and Sunday catch up
+ * if no run made it) one line in each app's group chat with the app's week — done (count + top
+ * titles), versions released, overdue tasks, on hold, due next week. Apps with no activity this
+ * week (nothing done, released or created) are skipped. Posted once per ISO week: the claim is one
+ * atomic upsert (app_digest_claim, migration 058) so two overlapping cron runs can't both post.
+ * Chat switched off (app_settings.chat_access = off) posts nothing. Driven by the store-check cron.
+ */
+
+const IST_MS = 330 * 60_000;
+const DAY_MS = 86_400_000;
+
+const ymdOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+export interface DigestWindow {
+  /** Friday from 17:30 IST, or the weekend after it. */
+  due: boolean;
+  /** ISO week of the India date, e.g. "2026-W50". */
+  week: string;
+  /** Monday 00:00 IST of this week, as an ISO instant. */
+  weekStart: string;
+  /** Monday of this week (YYYY-MM-DD). */
+  monday: string;
+  /** Today in India (YYYY-MM-DD). */
+  today: string;
+  /** Next Monday … next Sunday (YYYY-MM-DD). */
+  nextFrom: string;
+  nextTo: string;
+}
+
+export function digestWindow(now = new Date()): DigestWindow {
+  const ist = now.getTime() + IST_MS;
+  const d = new Date(ist);
+  const dayMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const dow = (d.getUTCDay() + 6) % 7; // Monday 0 … Sunday 6
+  const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const mondayMs = dayMs - dow * DAY_MS;
+  const thursday = new Date(dayMs + (3 - dow) * DAY_MS);
+  const isoYear = thursday.getUTCFullYear();
+  const weekNo = 1 + Math.floor((thursday.getTime() - Date.UTC(isoYear, 0, 1)) / (7 * DAY_MS));
+  return {
+    due: (dow === 4 && minutes >= 17 * 60 + 30) || dow === 5 || dow === 6,
+    week: `${isoYear}-W${String(weekNo).padStart(2, "0")}`,
+    weekStart: new Date(mondayMs - IST_MS).toISOString(),
+    monday: ymdOf(mondayMs),
+    today: ymdOf(dayMs),
+    nextFrom: ymdOf(mondayMs + 7 * DAY_MS),
+    nextTo: ymdOf(mondayMs + 13 * DAY_MS),
+  };
+}
+
+export interface DigestTask {
+  number: number;
+  title: string;
+  due_date?: string | null;
+}
+
+export interface AppWeek {
+  app: string;
+  done: DigestTask[];
+  released: { platform: "android" | "ios"; version: string }[];
+  overdue: DigestTask[];
+  onHold: DigestTask[];
+  dueNext: DigestTask[];
+  created: number;
+}
+
+const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const list = (ts: DigestTask[], n: number, due = false) => {
+  const shown = ts.slice(0, n).map((t) => `${taskRef(t.number)} ${short(t.title)}${due && t.due_date ? ` (due ${fmtYmd(t.due_date)})` : ""}`);
+  return shown.join("; ") + (ts.length > n ? `; +${ts.length - n} more` : "");
+};
+
+/** Anything happened to this app this week? (Overdue / on-hold alone don't make a digest.) */
+export function hasActivity(w: AppWeek): boolean {
+  return w.done.length > 0 || w.released.length > 0 || w.created > 0;
+}
+
+/**
+ * The message: one line per part, each a sentence, so it reads well both as separate lines and
+ * run together (the chat shows panel lines as one paragraph). T-numbers let it show task cards.
+ */
+export function composeDigest(w: AppWeek, win: Pick<DigestWindow, "monday">, summary?: string | null): string {
+  const lines = [`📊 ${w.app} — week of ${fmtYmd(win.monday)}.`];
+  if (summary?.trim()) lines.push(summary.trim().replace(/\s+/g, " ").slice(0, 200).replace(/([^.!?])$/, "$1."));
+  lines.push(w.done.length ? `✅ Done: ${w.done.length} — ${list(w.done, 5)}.` : "✅ Done: none this week.");
+  if (w.released.length) lines.push(`🚀 Released: ${w.released.map((r) => `${PLATFORM_META[r.platform].label} ${r.version}`).join(", ")}.`);
+  if (w.overdue.length) lines.push(`⏰ Overdue: ${w.overdue.length} — ${list(w.overdue, 3, true)}.`);
+  if (w.onHold.length) lines.push(`⏸️ On hold: ${w.onHold.length} — ${list(w.onHold, 3)}.`);
+  if (w.dueNext.length) lines.push(`📅 Due next week: ${w.dueNext.length} — ${list(w.dueNext, 4, true)}.`);
+  return lines.join("\n");
+}
+
+/** The T-numbers the message names (for task cards), most useful first, at most 20. */
+export function digestTaskNumbers(w: AppWeek): number[] {
+  const nums = [...w.overdue.slice(0, 3), ...w.onHold.slice(0, 3), ...w.done.slice(0, 5), ...w.dueNext.slice(0, 4)].map((t) => t.number);
+  return [...new Set(nums)].slice(0, 20);
+}
+
+/** Optional one-line summary on top (never blocks the digest: any failure → none). */
+async function aiSummary(w: AppWeek, deadline: number): Promise<string | null> {
+  if (!geminiConfigured() || deadline - Date.now() < 15_000) return null;
+  try {
+    const facts = composeDigest(w, { monday: "" }).split("\n").slice(1).join("\n");
+    const text = await generate([{ text: `App: ${w.app}\n${facts}` }], {
+      system: "Write ONE short sentence (at most 20 words) summing up this app team's week for the team chat: plain, friendly English, no emojis, no task numbers, no names, nothing that the facts don't say.",
+      temperature: 0.4,
+      maxOutputTokens: 120,
+      attemptMs: 12_000,
+      deadline,
+    });
+    const line = text.trim().split("\n")[0]?.replace(/^["'“]|["'”]$/g, "").trim();
+    return line && line.length <= 240 ? line : null;
+  } catch (e) {
+    console.error("[digest] AI summary:", e);
+    return null;
+  }
+}
+
+/** Every app's week (only apps with a live group chat). */
+export async function collectWeeks(win: DigestWindow): Promise<Map<string, AppWeek>> {
+  const sb = getSupabase();
+  const [apps, chats] = await Promise.all([sb.from("apps").select("id, name, status").neq("status", "archived"), sb.from("chats").select("app_id").not("app_id", "is", null).is("archived_at", null)]);
+  if (apps.error) throw apps.error;
+  if (chats.error) throw chats.error;
+  const withChat = new Set((chats.data || []).map((c) => c.app_id as string));
+  const out = new Map<string, AppWeek>();
+  for (const a of apps.data || []) {
+    if (withChat.has(a.id as string)) out.set(a.id as string, { app: a.name as string, done: [], released: [], overdue: [], onHold: [], dueNext: [], created: 0 });
+  }
+  const ids = [...out.keys()];
+  if (!ids.length) return out;
+  const [done, rels, open, created] = await Promise.all([
+    sb.from("tasks").select("number, title, app_ids, completed_at").eq("status", "done").gte("completed_at", win.weekStart).overlaps("app_ids", ids).order("completed_at", { ascending: false }).limit(2000),
+    sb.from("releases").select("app_id, platform, version_name, released_at").eq("status", "released").in("app_id", ids).or(`released_at.gte.${win.weekStart},marked_released_at.gte.${win.weekStart}`).order("released_at", { ascending: true }).limit(500),
+    sb.from("tasks").select("number, title, status, due_date, priority, app_ids").in("status", [...OPEN_STATUSES]).overlaps("app_ids", ids).or(`due_date.lte.${win.nextTo},status.eq.on_hold`).order("due_date", { ascending: true, nullsFirst: false }).limit(3000),
+    sb.from("tasks").select("app_ids").gte("created_at", win.weekStart).overlaps("app_ids", ids).limit(3000),
+  ]);
+  for (const r of [done, rels, open, created]) if (r.error) throw r.error;
+  const each = (ids: unknown, fn: (w: AppWeek) => void) => {
+    for (const id of (ids as string[] | null) || []) {
+      const w = out.get(id);
+      if (w) fn(w);
+    }
+  };
+  for (const t of done.data || []) each(t.app_ids, (w) => w.done.push({ number: t.number as number, title: t.title as string }));
+  for (const r of rels.data || []) out.get(r.app_id as string)?.released.push({ platform: r.platform as "android" | "ios", version: r.version_name as string });
+  const prio: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+  const openRows = [...(open.data || [])].sort((a, b) => (prio[a.priority as string] ?? 2) - (prio[b.priority as string] ?? 2));
+  for (const t of openRows) {
+    const task = { number: t.number as number, title: t.title as string, due_date: (t.due_date as string | null) ?? null };
+    const due = task.due_date;
+    each(t.app_ids, (w) => {
+      if (t.status === "on_hold") w.onHold.push(task);
+      else if (due && due < win.today) w.overdue.push(task);
+      else if (due && due >= win.nextFrom && due <= win.nextTo) w.dueNext.push(task);
+    });
+  }
+  // Overdue: the longest-late first; due next week: soonest first.
+  for (const w of out.values()) {
+    w.overdue.sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
+    w.dueNext.sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
+  }
+  for (const t of created.data || []) each(t.app_ids, (w) => (w.created += 1));
+  return out;
+}
+
+/** Claim this week's digest. true = this run posts it. Without 058: never (no double posts). */
+async function claimWeek(week: string): Promise<boolean> {
+  const { data, error } = await getSupabase().rpc("app_digest_claim", { p_week: week });
+  if (error) {
+    if ((error as { code?: string }).code !== "PGRST202") console.error("[digest] claim:", error);
+    return false;
+  }
+  return data === true;
+}
+
+export interface DigestResult {
+  week: string;
+  ran: boolean;
+  reason?: string;
+  posted: string[];
+  skipped: string[];
+  /** Dry run: the messages it would post. */
+  preview?: { app: string; body: string }[];
+}
+
+/**
+ * The cron's step: posts when due and not yet posted this week. `dryRun` claims and posts nothing
+ * and returns the messages (`force` previews on any day).
+ */
+export async function runWeeklyDigest(opts: { dryRun?: boolean; force?: boolean; now?: Date } = {}): Promise<DigestResult> {
+  const win = digestWindow(opts.now);
+  const res: DigestResult = { week: win.week, ran: false, posted: [], skipped: [] };
+  if (!win.due && !(opts.dryRun && opts.force)) return { ...res, reason: "not Friday evening" };
+  if ((await getSettings(true)).chat_access === "off") return { ...res, reason: "chat is off" };
+  if (!opts.dryRun && !(await claimWeek(win.week))) return { ...res, reason: "already posted this week" };
+  res.ran = true;
+  const weeks = await collectWeeks(win);
+  const active = [...weeks.entries()].filter(([, w]) => {
+    if (hasActivity(w)) return true;
+    res.skipped.push(w.app);
+    return false;
+  });
+  const deadline = Date.now() + 45_000;
+  const queue = [...active];
+  const preview: { app: string; body: string }[] = [];
+  const worker = async () => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      const [appId, w] = item;
+      const body = composeDigest(w, win, opts.dryRun ? null : await aiSummary(w, deadline));
+      if (opts.dryRun) preview.push({ app: w.app, body });
+      else if (await announceInAppChat(appId, body, { max: 2000, tasks: digestTaskNumbers(w) })) res.posted.push(w.app);
+      else res.skipped.push(w.app);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+  if (opts.dryRun) res.preview = preview;
+  return res;
+}

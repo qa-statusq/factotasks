@@ -12,12 +12,15 @@ export interface Settings {
   approval_policy: ApprovalPolicy;
   workspace_name: string;
   chat_access: ChatAccessSetting;
+  /** Working days a task may stay "In progress" with no change before its people get a check-in (1-30). */
+  stale_nudge_days: number;
 }
 
 const DEFAULTS: Settings = {
   approval_policy: { mode: "done_only" },
   workspace_name: "Mobile team",
   chat_access: "all",
+  stale_nudge_days: 3,
 };
 
 /** Instance-local cache: settings are read on nearly every task mutation and
@@ -35,19 +38,21 @@ export function invalidateSettingsCache() {
  * on the very next action on every instance. */
 export async function getSettings(fresh = false): Promise<Settings> {
   if (!fresh && cached && Date.now() - cached.at < SETTINGS_CACHE_MS) return cached.value;
-  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name", "chat_access"]);
+  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name", "chat_access", "stale_nudge_days"]);
   // A failed read falls back to defaults WITHOUT caching, so the next call retries.
   if (error) return DEFAULTS;
   const map = new Map((data || []).map((r) => [r.key as string, r.value as unknown]));
   const ap = map.get("approval_policy") as Partial<ApprovalPolicy> | undefined;
   const wn = map.get("workspace_name");
   const ca = map.get("chat_access");
+  const sd = Number(map.get("stale_nudge_days"));
   const value: Settings = {
     approval_policy: {
       mode: ap?.mode === "all" || ap?.mode === "none" ? ap.mode : "done_only",
     },
     workspace_name: typeof wn === "string" && wn.trim() ? wn.trim().slice(0, 60) : DEFAULTS.workspace_name,
     chat_access: ca === "admins" || ca === "off" ? ca : "all",
+    stale_nudge_days: Number.isInteger(sd) && sd >= 1 && sd <= 30 ? sd : DEFAULTS.stale_nudge_days,
   };
   cached = { at: Date.now(), value };
   return value;

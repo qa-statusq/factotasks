@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { fitTextarea } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/misc";
@@ -135,7 +136,7 @@ function EditableText({
         "w-full min-w-0 rounded border border-line bg-canvas px-1.5 py-1 text-[16px] outline-none focus:border-ink/40 sm:py-0.5 sm:text-[length:inherit]",
     };
     return multiline ? (
-      <textarea rows={2} {...common} />
+      <textarea rows={2} {...common} ref={fitTextarea} onInput={(e) => fitTextarea(e.currentTarget)} className={cn(common.className, "resize-none")} />
     ) : (
       <input {...common} />
     );

@@ -11,15 +11,19 @@ import { useSession } from "@/components/providers/session-provider";
 import { closeForNavigation, useModalChrome } from "@/components/ui/use-modal-chrome";
 import { useToast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/misc";
-import { IconApps, IconChat, IconFile, IconSearch, IconUser, IconUsers } from "@/components/ui/icons";
+import { IconApps, IconCalendar, IconChat, IconFile, IconSearch, IconSparkle, IconUser, IconUsers } from "@/components/ui/icons";
 import { prefetchChat, refreshList, searchFiles, searchMessages, useChatStore, type ChatFileHit } from "@/lib/chat/client";
 import { openInDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
-import type { UserBrief } from "@/lib/types";
+import type { TaskCard, UserBrief } from "@/lib/types";
+import { looksLikeQuestion, type AskMeeting, type AskMessage, type AskResult } from "@/lib/ask";
+import { PRIORITY_META, STATUS_META, taskRef } from "@/lib/domain";
+import { fmtDateTime, fmtYmd } from "@/lib/time";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
 import { Snippet } from "@/components/chat/conversation";
 
-type Filter = "all" | "dm" | "group" | "app" | "messages" | "files";
+type Filter = "all" | "ask" | "dm" | "group" | "app" | "messages" | "files";
+const ASK_FILTER = { value: "ask" as Filter, label: "Ask", icon: <IconSparkle size={16} /> };
 const FILTERS: { value: Filter; label: string; icon: React.ReactNode }[] = [
   { value: "all", label: "Everything", icon: <IconSearch size={16} /> },
   { value: "dm", label: "People", icon: <IconUser size={16} /> },
@@ -33,11 +37,18 @@ type Person = UserBrief & { title?: string | null };
 type Item =
   | { key: string; type: "chat"; chat: ChatSummary }
   | { key: string; type: "person"; user: Person }
-  | { key: string; type: "message"; m: ChatMessage }
-  | { key: string; type: "file"; f: ChatFileHit };
+  | { key: string; type: "message"; m: AskMessage }
+  | { key: string; type: "file"; f: ChatFileHit }
+  | { key: string; type: "ask" }
+  | { key: string; type: "task"; t: TaskCard }
+  | { key: string; type: "meeting"; mt: AskMeeting };
 type Section = { title: string; items: Item[]; loading?: boolean };
 
 const OPEN_EVENT = "ft:chat-search";
+
+const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "Overdue Android tasks", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
+
+type AskState = { q: string; loading: boolean; result?: AskResult; error?: string };
 
 /** Opens the chat search from anywhere (the quick chat's "Ctrl K" button), with text already typed. */
 export function openChatSearch(q = "") {
@@ -78,6 +89,12 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
   const { data } = useCachedFetch<{ users: Person[] }>("/api/users");
   const [q, setQ] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
+  // "Ask the panel": offered only when the server has the AI set up.
+  const { data: askInfo } = useCachedFetch<{ enabled: boolean }>("/api/ask");
+  const askOn = !!askInfo?.enabled;
+  const filters = useMemo(() => (askOn ? [FILTERS[0], ASK_FILTER, ...FILTERS.slice(1)] : FILTERS), [askOn]);
+  const [ask, setAsk] = useState<AskState | null>(null);
+  const askSeq = useRef(0);
   const [active, setActive] = useState(0);
   const panel = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -105,6 +122,20 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     return () => window.clearTimeout(t);
   }, [term, wantsFiles, files?.q]);
   const msgHits = msgs?.q === term ? msgs.items : undefined;
+  const askFor = ask?.q === term ? ask : null;
+
+  /** Asked on Enter only (never per keystroke): one question → one request. */
+  const runAsk = async (question: string) => {
+    const text = question.trim();
+    if (text.length < 3) return;
+    const seq = ++askSeq.current;
+    setAsk({ q: text, loading: true });
+    setActive(0);
+    const r = await postJson<AskResult & { error?: string }>("/api/ask", { q: text }, "POST", 45_000);
+    if (seq !== askSeq.current) return; // a newer question took over
+    if (r.ok && r.data?.answer) setAsk({ q: text, loading: false, result: r.data });
+    else setAsk({ q: text, loading: false, error: r.status === 0 ? "Couldn't reach the server — check your connection." : r.data?.error || "Couldn't answer that just now — try again." });
+  };
   const fileHits = files?.q === term ? files.items : undefined;
 
   const names = useMemo(() => new Map((data?.users ?? []).map((u) => [u.id, u.name])), [data]);
@@ -121,8 +152,15 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     const personItems: Item[] = people.map((u) => ({ key: `u-${u.id}`, type: "person", user: u }));
     const msgItems: Item[] = (msgHits ?? []).map((m) => ({ key: `m-${m.id}`, type: "message", m }));
     const fileItems: Item[] = (fileHits ?? []).filter((f) => f.seq !== null).map((f) => ({ key: `f-${f.id}`, type: "file", f }));
+    const res = askFor?.result;
+    const askItems: Item[] = [
+      ...(res?.tasks ?? []).map((t): Item => ({ key: `t-${t.id}`, type: "task", t })),
+      ...(res?.meetings ?? []).map((mt): Item => ({ key: `mt-${mt.id}`, type: "meeting", mt })),
+      ...(res?.messages ?? []).map((m): Item => ({ key: `am-${m.id}`, type: "message", m })),
+    ];
     const counts: Record<Filter, number | null> = {
       all: null as number | null,
+      ask: res ? askItems.length : null,
       dm: needle ? of("dm").length + people.length : null,
       group: needle ? of("group").length : null,
       app: needle ? of("app").length : null,
@@ -132,7 +170,11 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     if (needle) counts.all = [counts.dm, counts.group, counts.app, counts.messages, counts.files].reduce<number>((n, c) => n + (c ?? 0), 0);
     const s: Section[] = [];
     const cap = needle ? 6 : 8;
-    if (filter === "all") {
+    if (filter === "ask") {
+      const title = res?.target === "meetings" ? "Meetings" : res?.target === "messages" ? "Messages" : "Tasks";
+      s.push({ title, items: askItems });
+    } else if (filter === "all") {
+      if (askOn && looksLikeQuestion(term)) s.push({ title: "Ask", items: [{ key: "ask", type: "ask" }] });
       s.push({ title: needle ? "Chats" : "Recent chats", items: chatItems(recent.slice(0, cap)) });
       s.push({ title: "Start a chat", items: personItems.slice(0, 4) });
       if (term.length >= 2) {
@@ -149,7 +191,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
       s.push({ title: "Files", items: fileItems, loading: term.length >= 2 && fileHits === undefined });
     }
     return { sections: s.filter((x) => x.items.length || x.loading), counts };
-  }, [list, data, needle, term, me?.id, filter, msgHits, fileHits]);
+  }, [list, data, needle, term, me?.id, filter, msgHits, fileHits, askFor, askOn]);
 
   const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const indexOf = useMemo(() => new Map(flat.map((it, i) => [it.key, i])), [flat]);
@@ -187,7 +229,17 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
         router.push(`/chat/${chatId}?thread=${parent}`);
       } else openChat(chatId, seq);
     };
-    if (it.type === "chat") openChat(it.chat.id);
+    const openPage = (href: string) => {
+      closeForNavigation();
+      onClose();
+      router.push(href);
+    };
+    if (it.type === "ask") {
+      pickFilter("ask");
+      void runAsk(term);
+    } else if (it.type === "task") openPage(`/tasks/${it.t.id}`);
+    else if (it.type === "meeting") openPage(`/meetings/${it.mt.id}`);
+    else if (it.type === "chat") openChat(it.chat.id);
     else if (it.type === "message") openMessage(it.m.chat_id, it.m.seq, it.m.parent_id, !!it.m.also_in_chat);
     else if (it.type === "file") openMessage(it.f.chat_id, it.f.seq!, it.f.parent_id, it.f.also_in_chat);
     else {
@@ -201,6 +253,8 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
   const pickFilter = (v: Filter) => {
     setFilter(v);
     setActive(0);
+    // Keep typing where you were: a click on a scope must not take the cursor out of the box.
+    panel.current?.querySelector<HTMLInputElement>("input")?.focus();
   };
 
   return createPortal(
@@ -222,15 +276,18 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
                 setActive(flat.length ? (at + d + flat.length) % flat.length : 0);
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                void go(current, e.ctrlKey || e.metaKey);
+                // In Ask, Enter asks a new (or failed) question; once answered it opens the picked row.
+                if (filter === "ask" && (!askFor || askFor.error || !current)) {
+                  if (!askFor?.loading) void runAsk(term);
+                } else void go(current, e.ctrlKey || e.metaKey);
               } else if (e.key === "Tab") {
                 e.preventDefault();
-                const i = FILTERS.findIndex((f) => f.value === filter);
-                pickFilter(FILTERS[(i + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length].value);
+                const i = filters.findIndex((f) => f.value === filter);
+                pickFilter(filters[(i + (e.shiftKey ? -1 : 1) + filters.length) % filters.length].value);
               }
             }}
-            placeholder="Search chats, people, messages and files…"
-            aria-label="Search chats, people, messages and files"
+            placeholder={filter === "ask" ? "Ask about tasks, meetings or messages, then press Enter…" : "Search chats, people, messages and files…"}
+            aria-label={filter === "ask" ? "Ask a question" : "Search chats, people, messages and files"}
             className="min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-subtle"
           />
           <kbd className="rounded-md border border-line bg-canvas px-1.5 py-px text-[11px] font-medium text-ink-muted">Esc</kbd>
@@ -238,7 +295,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           {/* Where to search: a list on the left (a strip on phones). */}
           <nav aria-label="Search in" role="tablist" aria-orientation="vertical" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-canvas p-2 [scrollbar-width:none] sm:w-[184px] sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:p-2.5">
-            {FILTERS.map((f) => {
+            {filters.map((f) => {
               const on = filter === f.value;
               const n = counts[f.value];
               return (
@@ -265,7 +322,8 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
             </p>
           </nav>
           <div ref={listRef} role="listbox" aria-label="Results" className="scroll-quiet min-h-0 min-w-0 flex-1 overflow-y-auto p-1.5 lg:max-w-[340px] lg:flex-none lg:basis-[340px]">
-            {!list ? (
+            {filter === "ask" && <AskHeader state={askFor} term={term} onExample={(ex) => { setQ(ex); void runAsk(ex); }} />}
+            {filter === "ask" && !sections.length ? null : !list && filter !== "ask" ? (
               <div className="flex justify-center py-10 text-ink-subtle">
                 <Spinner />
               </div>
@@ -290,7 +348,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
                         onClick={() => void go(it)}
                         className={cn("flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left", i === at ? "bg-ink/[0.06]" : "")}
                       >
-                        <ResultRow it={it} chat={it.type === "message" ? chatById.get(it.m.chat_id) : it.type === "file" ? chatById.get(it.f.chat_id) : undefined} meId={me?.id ?? null} term={term} nameOf={nameOf} />
+                        <ResultRow it={it} chat={it.type === "message" ? chatById.get(it.m.chat_id) : it.type === "file" ? chatById.get(it.f.chat_id) : undefined} meId={me?.id ?? null} term={filter === "ask" ? "" : term} nameOf={nameOf} />
                         {i === at && <kbd className="hidden shrink-0 rounded border border-line bg-canvas px-1 text-[10.5px] text-ink-muted lg:inline">Enter</kbd>}
                       </button>
                     );
@@ -305,13 +363,19 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
             )}
           </div>
           <aside className="hidden min-w-0 flex-1 flex-col border-l border-line bg-canvas/70 p-4 lg:flex" aria-label="Preview">
-            {current ? <Preview it={current} chatById={chatById} meId={me?.id ?? null} nameOf={nameOf} term={term} toDock={toDock} onOpen={(full) => void go(current, full)} /> : <p className="m-auto text-[13px] text-ink-subtle">Pick a result to see it here.</p>}
+            {!current ? (
+              <p className="m-auto text-[13px] text-ink-subtle">{filter === "ask" ? "Results open here." : "Pick a result to see it here."}</p>
+            ) : current.type === "ask" || current.type === "task" || current.type === "meeting" ? (
+              <AskPreview it={current} term={term} onOpen={() => void go(current)} />
+            ) : (
+              <Preview it={current} chatById={chatById} meId={me?.id ?? null} nameOf={nameOf} term={filter === "ask" ? "" : term} toDock={toDock} onOpen={(full) => void go(current, full)} />
+            )}
           </aside>
         </div>
         <div className="hidden shrink-0 items-center gap-4 border-t border-line px-5 py-2.5 text-[11.5px] text-ink-muted lg:flex">
           <span><Key>↑</Key> <Key>↓</Key> move</span>
-          <span><Key>Enter</Key> {toDock ? "open in quick chat" : "open"}</span>
-          {toDock && <span><Key>Ctrl</Key>+<Key>Enter</Key> full page</span>}
+          <span><Key>Enter</Key> {filter === "ask" ? "ask / open" : toDock ? "open in quick chat" : "open"}</span>
+          {toDock && filter !== "ask" && <span><Key>Ctrl</Key>+<Key>Enter</Key> full page</span>}
           <span><Key>Tab</Key> next scope</span>
         </div>
       </div>
@@ -332,7 +396,98 @@ function PersonAvatar({ user, size }: { user: Person; size: number }) {
 
 const kindText = (c: ChatSummary) => (c.kind === "dm" ? "Person" : c.kind === "app" ? "App group" : `Group · ${c.member_count} members`);
 
+const firstNameOf = (u: UserBrief) => u.first_name || u.name.split(" ")[0];
+const appNames = (t: TaskCard) => (t.targets.length ? [...new Set(t.targets.map((x) => x.app.name))] : (t.general_apps ?? []).map((a) => a.name));
+
+/** The answer above the results, or what to do (examples, "press Enter", looking…, a friendly error). */
+function AskHeader({ state, term, onExample }: { state: AskState | null; term: string; onExample: (q: string) => void }) {
+  if (state?.loading)
+    return (
+      <div className="flex items-center gap-2.5 px-3 py-4 text-[13px] text-ink-muted">
+        <Spinner /> Looking…
+      </div>
+    );
+  if (state?.error)
+    return (
+      <div className="m-1.5 rounded-xl bg-canvas px-3 py-2.5 text-[13px] text-ink-muted ring-1 ring-line">
+        {state.error} <span className="text-ink-subtle">Press Enter to try again.</span>
+      </div>
+    );
+  if (state?.result)
+    return (
+      <div className="m-1.5 flex items-start gap-2.5 rounded-xl bg-canvas px-3 py-2.5 ring-1 ring-line">
+        <IconSparkle size={16} className="mt-0.5 text-ink-muted" />
+        <p className="min-w-0 text-[13.5px] font-medium leading-snug text-ink">{state.result.answer}</p>
+      </div>
+    );
+  if (term.length >= 3)
+    return (
+      <p className="px-3 py-4 text-[13px] text-ink-muted">
+        Press <Key>Enter</Key> to ask.
+      </p>
+    );
+  return (
+    <div className="px-2 py-2.5">
+      <p className="px-1 pb-2 text-[12.5px] text-ink-muted">Ask in plain words about tasks, meetings or chat messages. You only see what you can already open.</p>
+      {ASK_EXAMPLES.map((ex) => (
+        <button key={ex} type="button" onClick={() => onExample(ex)} className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[13px] text-ink hover:bg-ink/[0.05]">
+          <IconSparkle size={14} className="text-ink-subtle" />
+          <span className="truncate">{ex}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ResultRow({ it, chat, meId, term, nameOf }: { it: Item; chat?: ChatSummary; meId: string | null; term: string; nameOf: (id: string | null) => string }) {
+  if (it.type === "ask") {
+    return (
+      <>
+        <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-ink text-on-ink">
+          <IconSparkle size={17} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-ink">Ask the panel</span>
+          <span className="block truncate text-[12px] text-ink-muted">{term}</span>
+        </span>
+      </>
+    );
+  }
+  if (it.type === "task") {
+    const t = it.t;
+    const bits = [appNames(t).join(", "), t.assignees.map(firstNameOf).join(", "), t.due_date ? `due ${fmtYmd(t.due_date)}` : ""].filter(Boolean);
+    return (
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span className="shrink-0 text-[12px] font-medium tabular-nums text-ink-muted">{taskRef(t.number)}</span>
+          <span className="min-w-0 truncate text-[13.5px] font-semibold text-ink">{t.title}</span>
+        </span>
+        <span className="flex items-center gap-1.5 truncate text-[12px] text-ink-muted">
+          <span className={cn("h-2 w-2 shrink-0 rounded-full", STATUS_META[t.status].dot)} aria-hidden />
+          <span className="shrink-0">{STATUS_META[t.status].label}</span>
+          {bits.length > 0 && <span className="truncate">· {bits.join(" · ")}</span>}
+        </span>
+      </span>
+    );
+  }
+  if (it.type === "meeting") {
+    const m = it.mt;
+    return (
+      <>
+        <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-ink/[0.06] text-ink-muted">
+          <IconCalendar size={17} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-ink">{m.title}</span>
+          <span className="block truncate text-[12px] text-ink-muted">
+            {fmtDateTime(m.held_at)}
+            {m.series ? ` · ${m.series.name}` : ""}
+            {m.points.length ? ` · ${m.points.length} noted` : ""}
+          </span>
+        </span>
+      </>
+    );
+  }
   if (it.type === "chat") {
     const c = it.chat;
     return (
@@ -446,6 +601,89 @@ function Preview({ it, chatById, meId, nameOf, term, toDock, onOpen }: { it: Ite
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-ink-subtle">{label}</dt>
+      <dd className="min-w-0 break-words text-ink">{children}</dd>
+    </>
+  );
+}
+
+/** The right-hand preview for Ask: the question, a task, or a meeting. */
+function AskPreview({ it, term, onOpen }: { it: Extract<Item, { type: "ask" | "task" | "meeting" }>; term: string; onOpen: () => void }) {
+  if (it.type === "ask") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex items-center gap-2 text-[15px] font-bold text-ink">
+          <IconSparkle size={18} /> Ask the panel
+        </div>
+        <p className="rounded-xl bg-surface px-3 py-2.5 text-[13px] text-ink ring-1 ring-line">{term}</p>
+        <p className="text-[12.5px] text-ink-muted">Enter finds the matching tasks, meetings or messages — only ones you can already open.</p>
+      </div>
+    );
+  }
+  const button = (
+    <button type="button" onClick={onOpen} className="h-9 w-full shrink-0 rounded-[10px] bg-ink text-[13px] font-semibold text-on-ink hover:bg-ink-hover">
+      {it.type === "task" ? "Open task" : "Open meeting"}
+    </button>
+  );
+  if (it.type === "task") {
+    const t = it.t;
+    const apps = appNames(t);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="min-w-0">
+          <div className="text-[12px] font-medium tabular-nums text-ink-muted">{taskRef(t.number)}</div>
+          <div className="line-clamp-3 break-words text-[15px] font-bold text-ink">{t.title}</div>
+        </div>
+        <div className="scroll-quiet flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+          <dl className="grid grid-cols-[76px_1fr] gap-x-2 gap-y-1.5 text-[12.5px]">
+            <DetailRow label="Status">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={cn("h-2 w-2 rounded-full", STATUS_META[t.status].dot)} aria-hidden />
+                {STATUS_META[t.status].label}
+                {t.requested_status && <span className="text-ink-muted">· asked: {STATUS_META[t.requested_status].label}</span>}
+              </span>
+            </DetailRow>
+            <DetailRow label="Priority">{PRIORITY_META[t.priority].label}</DetailRow>
+            <DetailRow label={apps.length > 1 ? "Apps" : "App"}>{apps.length ? apps.join(", ") : "General"}</DetailRow>
+            <DetailRow label="Assigned">{t.assignees.length ? t.assignees.map((a) => a.name).join(", ") : "No one"}</DetailRow>
+            {t.due_date && <DetailRow label="Due">{fmtYmd(t.due_date, { year: true })}</DetailRow>}
+            {t.completed_at && <DetailRow label="Finished">{fmtDateTime(t.completed_at)}</DetailRow>}
+          </dl>
+          {t.description && <p className="line-clamp-[8] whitespace-pre-line break-words rounded-xl bg-surface px-3 py-2.5 text-[12.5px] text-ink ring-1 ring-line">{t.description}</p>}
+        </div>
+        {button}
+      </div>
+    );
+  }
+  const m = it.mt;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="min-w-0">
+        <div className="truncate text-[15px] font-bold text-ink">{m.title}</div>
+        <div className="truncate text-[12px] text-ink-muted">
+          {fmtDateTime(m.held_at)}
+          {m.series ? ` · ${m.series.name}` : " · One-time"}
+          {m.status === "open" ? " · Open" : " · Closed"}
+        </div>
+      </div>
+      <div className="scroll-quiet flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        {m.points.map((p, i) => (
+          <div key={i} className="rounded-xl bg-surface px-3 py-2 text-[12.5px] text-ink ring-1 ring-line">
+            <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-ink-muted">{p.kind === "decision" ? "Decision" : "Action"}</span>
+            <span className="break-words">{p.body}</span>
+          </div>
+        ))}
+        {m.notes && <p className="line-clamp-[10] whitespace-pre-line break-words rounded-xl bg-surface px-3 py-2.5 text-[12.5px] text-ink ring-1 ring-line">{m.notes}</p>}
+        {!m.points.length && !m.notes && <p className="text-[12.5px] text-ink-muted">No decisions or notes written down. The meeting page has its tasks and minutes.</p>}
+      </div>
+      {button}
     </div>
   );
 }

@@ -179,6 +179,7 @@ function GivenTasksCard({
   };
   const addTask = (prefill?: {
     title?: string;
+    description?: string | null;
     owner?: string | null;
     due?: string | null;
     fromItem?: boolean;
@@ -197,9 +198,8 @@ function GivenTasksCard({
       ...(prefill?.fromItem
         ? {
             assignee_ids: ownerIds(prefill.owner),
-            description: prefill.due
-              ? `Deadline said in the meeting: ${prefill.due}`
-              : undefined,
+            description:
+              [prefill.description, prefill.due ? `Deadline said in the meeting: ${prefill.due}` : ""].filter(Boolean).join(String.fromCharCode(10).repeat(2)) || undefined,
           }
         : {}),
       onCreated: () => {
@@ -474,7 +474,8 @@ function GivenTasksCard({
                               type="button"
                               onClick={() =>
                                 addTask({
-                                  title: it.text.slice(0, 200),
+                                  title: (it.title || it.text).slice(0, 200),
+                                  description: it.description ?? null,
                                   owner: it.owner,
                                   due: it.due,
                                   fromItem: true,

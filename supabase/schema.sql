@@ -2993,6 +2993,98 @@ grant execute on function chat_mark_delivered(uuid, uuid[], bigint[]) to service
 grant execute on function chat_message_receipts(uuid) to service_role;
 
 -- =====================================================================
+-- MY DAY + QUIET TASK CHECK-INS (056)
+-- =====================================================================
+-- 056: "My day" morning summary + stale task nudges. Re-runnable.
+--
+-- task_nudges: one row per task that the daily job has nudged ("Still working on T-123?").
+--   nudged_at  = when its assignees were last asked (at most once per N working days)
+--   touched_at = when someone answered "Still on it" (counts as activity, so the task is not
+--                asked about again for another N working days; nothing goes to the activity log)
+-- The morning summary needs no table: a person's "my.day" Inbox row for today is the marker
+-- that it was sent, so a second run of the daily job on the same day sends nothing twice.
+create table if not exists task_nudges (
+  task_id    uuid primary key references tasks(id) on delete cascade,
+  nudged_at  timestamptz,
+  touched_at timestamptz,
+  touched_by uuid references users(id) on delete set null
+);
+alter table task_nudges enable row level security;
+revoke all on table task_nudges from anon, authenticated;
+grant all on table task_nudges to service_role;
+
+-- How many working days an "In progress" task may go without a change or comment before its
+-- people are asked about it (1-30; the daily job falls back to 3 when it is missing or odd).
+insert into app_settings (key, value) values ('stale_nudge_days', '3'::jsonb) on conflict (key) do nothing;
+
+-- =====================================================================
+-- STORE RELEASE NOTES + WEEKLY APP DIGEST (058)
+-- =====================================================================
+-- 058: store "What's new" notes per release, and the weekly per-app digest guard.
+--
+-- releases.store_notes: short, store-ready bullet notes written from the version's done tasks
+-- (Gemini, or a plain list of task titles as a fallback). Generated once, then editable; included
+-- under the "is live" announcement in the app's group chat. Separate from `description` (the
+-- team's own "Release notes" field) and `notes` (internal notes).
+--
+-- app_digest_claim(week): the Friday digest posts in every app group once per ISO week. The claim
+-- is one atomic upsert on app_settings ('app_digest_week' = '2026-W50'); two overlapping cron
+-- runs cannot both win. Re-runnable.
+
+alter table releases add column if not exists store_notes    text;
+alter table releases add column if not exists store_notes_at timestamptz;
+alter table releases add column if not exists store_notes_by uuid references users(id) on delete set null;
+
+create or replace function app_digest_claim(p_week text)
+returns boolean
+language plpgsql
+set search_path = public
+as $$
+begin
+  insert into app_settings (key, value) values ('app_digest_week', to_jsonb(p_week))
+  on conflict (key) do update set value = excluded.value, updated_at = now()
+    where app_settings.value is distinct from excluded.value;
+  return found;
+end;
+$$;
+
+revoke all on function app_digest_claim(text) from public, anon, authenticated;
+grant execute on function app_digest_claim(text) to service_role;
+
+-- A line from the panel (like chat_system) that also records the T-numbers it names, so the chat
+-- can show their task cards (chat_messages.task_numbers). Used by the weekly digest.
+create or replace function chat_system_tasks(p_chat uuid, p_body text, p_tasks int[]) returns void language plpgsql as $$
+declare v_seq bigint;
+begin
+  update chats set last_seq = last_seq + 1, last_message_at = now() where id = p_chat returning last_seq into v_seq;
+  if v_seq is null then return; end if;
+  insert into chat_messages (chat_id, seq, kind, body, task_numbers)
+  values (p_chat, v_seq, 'system', left(p_body, 4000), coalesce((select array_agg(distinct x) from unnest(p_tasks[1:20]) x where x > 0), '{}'));
+end $$;
+
+revoke all on function chat_system_tasks(uuid, text, int[]) from public, anon, authenticated;
+grant execute on function chat_system_tasks(uuid, text, int[]) to service_role;
+
+-- =====================================================================
+-- CHAT QUICK REPLIES (059)
+-- =====================================================================
+-- 059: Quick replies in the chat composer. Each person's own list of short answers ("On it", "Done ✅"…),
+-- saved here so it follows them across devices. One row per person; no row = the built-in defaults.
+-- At most 20 replies of 200 characters (the API cleans the list too). Re-runnable.
+
+create table if not exists chat_quick_replies (
+  user_id    uuid primary key references users(id) on delete cascade,
+  replies    jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now(),
+  constraint chat_quick_replies_list check (jsonb_typeof(replies) = 'array' and jsonb_array_length(replies) <= 20)
+);
+
+-- Locked down like every table: only the server's role.
+alter table chat_quick_replies enable row level security;
+revoke all on table chat_quick_replies from anon, authenticated;
+grant all on table chat_quick_replies to service_role;
+
+-- =====================================================================
 -- LOCKDOWN — RLS on every table, no policies, PostgREST grants revoked.
 -- =====================================================================
 alter table users            enable row level security;

@@ -9,7 +9,9 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
 import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconDash, IconExternal, IconMore, IconSearch, IconX } from "@/components/ui/icons";
-import { CHAT_KEEP, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, holdOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { CHAT_KEEP, chatState, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, holdOpenChat, suggestTask, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { fallbackSuggestion } from "@/lib/chat/task-suggest";
+import { istToday } from "@/lib/ist";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
 import { ChatAvatar, agoText, dayLabel, isRunTail, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
@@ -321,6 +323,14 @@ export function Conversation({
       onEdit: (m) => setEditRequest({ m, at: Date.now() }),
       onOpenFile: (m: ChatMessage, a: ChatAttachment) => setViewer({ items: m.attachments.map((x) => ({ ...x, created_at: m.created_at, uploaded_by: null })), start: a.id }),
       onMakeTask: makeTask,
+      // "Create task?": the server reads the message (AI); offline or refused, the plain reading of it.
+      onSuggestTask: async (m) => {
+        const s = await suggestTask(chatId, m.id);
+        if (s) return makeTask(m, s);
+        const d = chatState().details[chatId];
+        const people = (d?.members ?? []).filter((x) => x.is_active !== false).map((x) => ({ id: x.id, first_name: x.first_name }));
+        makeTask(m, fallbackSuggestion(m, people, istToday(), d?.extras?.app?.id ?? null));
+      },
       onQuote: (m) => setReplyTo({ q: { id: m.id, seq: m.seq, sender_id: m.sender_id, body: m.body.slice(0, 160), deleted: !!m.deleted_at, files: m.attachments.length, mime: m.attachments[0]?.mime ?? null }, at: Date.now() }),
       onInfo: (m) => setInfoFor(m),
       onJumpTo: (seq) => void jumpTo(chatId, seq),

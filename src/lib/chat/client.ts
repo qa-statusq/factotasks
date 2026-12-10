@@ -5,6 +5,8 @@ import { RealtimeClient, type RealtimeChannel } from "@supabase/realtime-js";
 import { postJson, deleteJson } from "@/lib/http";
 import type { ChatAttachment, ChatEvent, ChatExtras, ChatMember, ChatMessage, ChatSummary, ChatQuote } from "@/lib/chat/types";
 import { reportClientError } from "@/components/error-reporter";
+import type { TaskSuggestion } from "@/lib/chat/task-suggest";
+import { cleanQuickReplies, DEFAULT_QUICK_REPLIES } from "@/lib/chat/quick-replies";
 
 /**
  * Chat in the browser: one store per tab. The server is the source of truth; the live channel only makes
@@ -962,4 +964,126 @@ export interface ChatFileHit {
 export async function searchFiles(q: string): Promise<ChatFileHit[] | null> {
   const r = await getJson<{ files: ChatFileHit[] }>(`/api/chats/search?files=1&q=${encodeURIComponent(q)}`);
   return r.ok ? r.data.files : null;
+}
+
+/* ---------------- "Create task?" suggestions ---------------- */
+
+/** The AI's (or the plain) reading of a message as a task: one server call when the chip is clicked. null = couldn't ask. */
+export async function suggestTask(chatId: string, messageId: string): Promise<TaskSuggestion | null> {
+  const r = await postJson<TaskSuggestion & { error?: string }>("/api/chat/suggest-task", { chat_id: chatId, message_id: messageId }, "POST", 25_000);
+  return r.ok && r.data && typeof r.data.title === "string" ? r.data : null;
+}
+
+/** Messages whose chip is gone on this device: dismissed, or a task was made from them. Newest kept. */
+const SUGGEST_KEY = "ft-chat-task-chips";
+const SUGGEST_MAX = 500;
+let chipsOff: Set<string> | null = null;
+const chipListeners = new Set<() => void>();
+function readChipsOff(): Set<string> {
+  if (chipsOff) return chipsOff;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SUGGEST_KEY) ?? "[]");
+    chipsOff = new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    chipsOff = new Set();
+  }
+  return chipsOff;
+}
+export function hideTaskChip(messageId: string) {
+  const next = new Set(readChipsOff());
+  next.add(messageId);
+  chipsOff = new Set([...next].slice(-SUGGEST_MAX));
+  try {
+    localStorage.setItem(SUGGEST_KEY, JSON.stringify([...chipsOff]));
+  } catch {
+    /* private mode */
+  }
+  chipListeners.forEach((l) => l());
+}
+const subscribeChips = (l: () => void) => {
+  chipListeners.add(l);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== SUGGEST_KEY) return;
+    chipsOff = null;
+    l();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    chipListeners.delete(l);
+    window.removeEventListener("storage", onStorage);
+  };
+};
+/** Is the chip under this message hidden (dismissed / already made into a task)? */
+export function useTaskChipHidden(messageId: string): boolean {
+  return useSyncExternalStore(subscribeChips, () => readChipsOff().has(messageId), () => true);
+}
+
+/* ---------------- quick replies ---------------- */
+
+/**
+ * My quick replies, shared by every composer of the tab. Loaded once from the server (059); without it
+ * (or offline) they live in this browser. Saves are the whole list, last one wins.
+ */
+type QuickState = { list: string[]; loaded: boolean; local: boolean };
+const QUICK_KEY = () => `ft-chat-quick-replies:${state.me ?? ""}`;
+let quick: QuickState = { list: [...DEFAULT_QUICK_REPLIES], loaded: false, local: false };
+let quickLoad: Promise<void> | null = null;
+const quickListeners = new Set<() => void>();
+function setQuick(next: QuickState) {
+  quick = next;
+  quickListeners.forEach((l) => l());
+}
+function readLocalQuick(): string[] | null {
+  try {
+    const raw = localStorage.getItem(QUICK_KEY());
+    return raw ? cleanQuickReplies(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+function writeLocalQuick(list: string[]) {
+  try {
+    localStorage.setItem(QUICK_KEY(), JSON.stringify(list));
+  } catch {
+    /* private mode */
+  }
+}
+export function loadQuickReplies(): Promise<void> {
+  if (quick.loaded) return Promise.resolve();
+  if (quickLoad) return quickLoad;
+  quickLoad = (async () => {
+    const r = await getJson<{ replies?: string[]; off?: boolean }>("/api/chat/quick-replies");
+    const local = readLocalQuick();
+    if (r.ok && !r.data.off) {
+      const list = cleanQuickReplies(r.data.replies) ?? [...DEFAULT_QUICK_REPLIES];
+      setQuick({ list, loaded: true, local: false });
+      writeLocalQuick(list);
+    } else setQuick({ list: local ?? [...DEFAULT_QUICK_REPLIES], loaded: r.ok, local: r.ok });
+  })().finally(() => {
+    quickLoad = null;
+  });
+  return quickLoad;
+}
+/** Save the whole list (add / edit / delete / reorder). The screen changes at once; a refusal rolls back. */
+export async function saveQuickReplies(list: string[]): Promise<Done> {
+  const clean = cleanQuickReplies(list) ?? [];
+  const before = quick;
+  setQuick({ ...quick, list: clean });
+  writeLocalQuick(clean);
+  if (quick.local) return { ok: true };
+  const r = await postJson<{ replies?: string[]; off?: boolean; error?: string }>("/api/chat/quick-replies", { replies: clean }, "PUT", 10_000);
+  if (r.ok) {
+    if (r.data?.off) setQuick({ ...quick, local: true });
+    return { ok: true };
+  }
+  setQuick(before);
+  writeLocalQuick(before.list);
+  return { ok: false, error: r.data?.error || "Couldn't save your quick replies — try again" };
+}
+const subscribeQuick = (l: () => void) => {
+  quickListeners.add(l);
+  return () => void quickListeners.delete(l);
+};
+export function useQuickReplies(): QuickState {
+  return useSyncExternalStore(subscribeQuick, () => quick, () => quick);
 }

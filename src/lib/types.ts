@@ -392,7 +392,7 @@ export interface Notification {
   read_at: string | null;
   created_at: string;
   actor: UserBrief | null;
-  task: { id: string; number: number; title: string } | null;
+  task: { id: string; number: number; title: string; status?: string } | null;
 }
 
 export interface Me {
@@ -420,7 +420,16 @@ export interface Me {
 export interface TranscriptActionItem {
   /** "task" (something to do) or "decision"; older items have none (a task). */
   kind?: "task" | "decision";
+  /** The point as one plain sentence (the list shown under a recording). */
   text: string;
+  /** Tasks: a short task title (imperative). Older items have none — use `text`. */
+  title?: string;
+  /** Tasks: 1–3 sentences of context (what exactly, where, details heard). Older items have none — "". */
+  description?: string;
+  /** Tasks: the task type the AI suggests. Older items have none. */
+  type?: TaskType;
+  /** Tasks: "app" = a change to the app itself (ships in its next release); "general" = everything else. */
+  scope?: "app" | "general";
   /** The one app the point is about, when it clearly is (always one of the meeting's apps); else null. */
   app?: string | null;
   owner: string | null;

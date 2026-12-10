@@ -266,6 +266,14 @@ function NotificationsCard() {
             <p className="mt-3 text-[12px] text-ink-subtle">Everything still appears in your Inbox; these only decide what reaches your devices.</p>
           </div>
         )}
+        {state !== "on" && (
+          // The morning summary also lands in the Inbox, so it can be switched off without push too.
+          <div className="mt-4 border-t border-line/70 pt-4">
+            {NOTIFY_CATEGORIES.filter((c) => c.key === "my_day").map((c) => (
+              <NotifyChoice key={c.key} cat={c} />
+            ))}
+          </div>
+        )}
       </CardBody>
     </Card>
   );

@@ -338,7 +338,7 @@ function ShareSheet({ r, cacheKey, onClose }: { r: Recording; cacheKey: string; 
         </label>
         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
           Message <span className="font-normal text-ink-subtle">(optional, goes in the e-mail)</span>
-          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} placeholder="Recording of this week's mobile apps meeting." className="text-[13px]" />
+          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} maxLength={1000} placeholder="Recording of this week's mobile apps meeting." className="text-[13px]" />
         </label>
         <div>
           <p className="mb-1 text-[12px] font-medium text-ink-muted">Has access</p>

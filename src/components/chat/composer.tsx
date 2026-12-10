@@ -5,13 +5,14 @@ import { cn } from "@/lib/cn";
 import { LIMITS } from "@/lib/domain";
 import { fmtBytes } from "@/lib/format";
 import { postWithProgress, uploadLarge, UploadCancelled } from "@/components/task-attachments";
-import { editMessage, sendMessage, sendTyping } from "@/lib/chat/client";
+import { editMessage, loadQuickReplies, sendMessage, sendTyping, useQuickReplies } from "@/lib/chat/client";
 import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
 import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconReply, IconSend, IconTrash, IconX } from "@/components/ui/icons";
 import { QuoteBlock } from "@/components/chat/message";
 import { canRecordVoice, useVoiceRecorder, VOICE_MAX_SECONDS, voiceTime } from "@/components/chat/voice-note";
 import { useToast } from "@/components/ui/toast";
 import { personName } from "@/components/chat/chat-ui";
+import { IconQuickReply, QuickReplyMenu } from "@/components/chat/quick-replies";
 
 interface Upload {
   key: string;
@@ -27,6 +28,8 @@ let uploadSeq = 0;
 const nextUploadKey = () => `up-${++uploadSeq}`;
 
 const draftKey = (chatId: string) => `ft-chat-draft:${chatId}`;
+/** "/" then a few words in an otherwise empty box: the quick replies, filtered by those words. */
+const SLASH = /^\/([^\n/]{0,40})$/;
 /** "@all" in the mention list. */
 const ALL: ChatMember = { id: "__all__", first_name: "all", last_name: null, color: "#0f172a", is_active: true, role: "member", last_read_seq: 0 };
 const readDraft = (chatId: string) => {
@@ -85,6 +88,43 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement | null>(null);
+  /* ---------- quick replies ---------- */
+  // Open from the button (the whole list) or by "/" in an empty box (filtered by what follows).
+  const [quick, setQuick] = useState<{ via: "button" | "slash"; index: number } | null>(null);
+  const quickBtn = useRef<HTMLButtonElement | null>(null);
+  const { list: quickList } = useQuickReplies();
+  useEffect(() => {
+    void loadQuickReplies();
+  }, []);
+  const quickQuery = quick?.via === "slash" ? (SLASH.exec(text)?.[1] ?? "") : "";
+  const quickItems = useMemo(() => {
+    if (!quick) return [];
+    const q = quickQuery.trim().toLowerCase();
+    return q ? quickList.filter((r) => r.toLowerCase().includes(q)) : quickList;
+  }, [quick, quickQuery, quickList]);
+  const closeQuick = () => setQuick(null);
+  const pickQuick = (reply: string) => {
+    const el = area.current;
+    let next: string;
+    let caret: number;
+    if (quick?.via === "slash" || !text.trim()) {
+      next = reply;
+      caret = reply.length;
+    } else {
+      // Into the text at the cursor, with a space before it when needed.
+      const at = el?.selectionStart ?? text.length;
+      const head = text.slice(0, at);
+      const gap = head && !/\s$/.test(head) ? " " : "";
+      next = `${head}${gap}${reply}${text.slice(at)}`;
+      caret = head.length + gap.length + reply.length;
+    }
+    setText(next);
+    setQuick(null);
+    requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(caret, caret);
+    });
+  };
   // Picking Reply puts the cursor in the box, ready to type.
   useEffect(() => {
     if (replyTo) area.current?.focus();
@@ -300,6 +340,25 @@ export function Composer({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (quick) {
+      if (quickItems.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        setQuick({ ...quick, index: (Math.min(quick.index, quickItems.length - 1) + d + quickItems.length) % quickItems.length });
+        return;
+      }
+      if (quickItems.length && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        pickQuick(quickItems[Math.min(quick.index, quickItems.length - 1)]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setQuick(null);
+        return;
+      }
+    }
     if (picker && candidates.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -361,6 +420,9 @@ export function Composer({
       }}
     >
       {typingLine && <p className="pointer-events-none absolute -top-6 left-4 right-4 truncate text-[12px] italic text-ink-muted sm:left-6" aria-live="polite">{typingLine}</p>}
+      {quick && !editing && (quick.via === "button" || quickItems.length > 0) && (
+        <QuickReplyMenu items={quickItems} index={Math.min(quick.index, Math.max(0, quickItems.length - 1))} query={quickQuery.trim()} onPick={pickQuick} onHover={(i) => setQuick({ ...quick, index: i })} onClose={closeQuick} ignore={quickBtn} />
+      )}
       {picker && candidates.length > 0 && (
         <ul role="listbox" aria-label="Mention someone" className="absolute bottom-full left-3 z-10 mb-1 w-64 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop sm:left-5">
           {candidates.map((m, i) => (
@@ -462,6 +524,22 @@ export function Composer({
         <button type="button" disabled={!!editing} onClick={() => fileInput.current?.click()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30" aria-label="Attach files" title="Attach files">
           <IconPaperclip size={18} />
         </button>
+        <button
+          ref={quickBtn}
+          type="button"
+          disabled={!!editing}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setQuick((q) => (q?.via === "button" ? null : { via: "button", index: 0 }));
+            area.current?.focus();
+          }}
+          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", quick?.via === "button" && "bg-ink/[0.06] text-ink")}
+          aria-label="Quick replies"
+          aria-expanded={quick?.via === "button"}
+          title="Quick replies (or type / in an empty box)"
+        >
+          <IconQuickReply size={18} />
+        </button>
         <input
           ref={fileInput}
           type="file"
@@ -478,8 +556,12 @@ export function Composer({
           rows={1}
           maxLength={CHAT_LIMITS.body + 200}
           onChange={(e) => {
-            setText(e.target.value);
-            syncPicker(e.target.value, e.target.selectionStart);
+            const value = e.target.value;
+            // "/" typed into an empty box opens the quick replies; leaving the "/word" form closes them.
+            if (!editing && SLASH.test(value) && (!text || quick?.via === "slash")) setQuick((q) => (q?.via === "slash" ? { ...q, index: 0 } : { via: "slash", index: 0 }));
+            else if (quick) setQuick(null);
+            setText(value);
+            syncPicker(value, e.target.selectionStart);
             if (!editing && e.target.value.trim()) sendTyping(chatId, parentId);
           }}
           onKeyDown={onKeyDown}

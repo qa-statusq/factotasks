@@ -1,0 +1,336 @@
+/**
+ * "Ask the panel" (Ctrl+K → Ask): a question in plain words → a STRUCTURED query (never SQL) → rows
+ * the asker may already see. This file is the pure half — shared types, the AI's answer schema, the
+ * check that turns the AI's answer into a safe plan (names → ids from the lists only, real dates,
+ * known statuses), and the one-line answer built from the rows. Safe to import in the browser.
+ * The server half (AI call, queries, visibility) is lib/ask-run.ts.
+ */
+import { PLATFORM_META, STATUS_META, TASK_STATUSES, TASK_TYPES, TYPE_META, type TaskStatus, type TaskType } from "@/lib/domain";
+import { isYmd, shiftYmd } from "@/lib/ist";
+import type { TaskCard } from "@/lib/types";
+
+export const ASK_MAX_CHARS = 300;
+
+/** Looks like a question (Everything offers "Ask the panel" for it). */
+export function looksLikeQuestion(q: string): boolean {
+  const t = q.trim().toLowerCase();
+  if (t.length < 6) return false;
+  if (t.endsWith("?")) return true;
+  return /^(what|which|who|whom|whose|when|where|why|how|show|list|find|give|tell|did|does|do|is|are|was|were|has|have|any|count|overdue|pending)\b/.test(t);
+}
+
+/* ---------------- Shapes ---------------- */
+
+export type AskTarget = "tasks" | "meetings" | "messages";
+
+export interface AskContext {
+  /** Today in India, YYYY-MM-DD. */
+  today: string;
+  meId: string;
+  /** Active people (any may be named). */
+  people: { id: string; name: string }[];
+  /** Apps the asker may see. */
+  apps: { id: string; name: string }[];
+  /** Meeting series the asker may see. */
+  series: { id: string; name: string }[];
+  /** (037) Meetings-only members can ask about meetings (and their chats) only. */
+  meetingsOnly?: boolean;
+}
+
+export interface AskPlan {
+  target: AskTarget;
+  personIds: string[];
+  /** For the answer line ("you" for the asker). */
+  personNames: string[];
+  appIds: string[];
+  appNames: string[];
+  seriesIds: string[];
+  seriesNames: string[];
+  statuses: TaskStatus[];
+  openOnly: boolean;
+  overdue: boolean;
+  doneFrom: string | null;
+  doneTo: string | null;
+  dueFrom: string | null;
+  dueTo: string | null;
+  /** Meetings: held between; messages: sent between. */
+  dateFrom: string | null;
+  dateTo: string | null;
+  type: TaskType | null;
+  platform: "android" | "ios" | null;
+  text: string;
+  about: "list" | "decisions";
+  sort: "recent" | "due" | "oldest";
+  limit: number;
+  /** Names the question used that match nobody here: nothing is searched then (never "everyone"). */
+  unknown: string[];
+}
+
+export interface AskMeeting {
+  id: string;
+  title: string;
+  held_at: string;
+  status: "open" | "finalized";
+  series: { id: string; name: string; color: string } | null;
+  notes: string | null;
+  points: { kind: "decision" | "action"; body: string }[];
+}
+
+/** The fields of a chat message the search shows (a ChatMessage fits). */
+export interface AskMessage {
+  id: string;
+  chat_id: string;
+  seq: number;
+  sender_id: string | null;
+  body: string;
+  created_at: string;
+  parent_id: string | null;
+  also_in_chat?: boolean | null;
+}
+
+export interface AskResult {
+  target: AskTarget;
+  answer: string;
+  tasks?: TaskCard[];
+  meetings?: AskMeeting[];
+  messages?: AskMessage[];
+}
+
+/* ---------------- What the AI answers ---------------- */
+
+export const ASK_SCHEMA = {
+  type: "object",
+  properties: {
+    target: { type: "string", enum: ["tasks", "meetings", "messages"] },
+    people: { type: "array", items: { type: "string" } },
+    apps: { type: "array", items: { type: "string" } },
+    series: { type: "array", items: { type: "string" } },
+    statuses: { type: "array", items: { type: "string", enum: [...TASK_STATUSES] } },
+    open_only: { type: "boolean" },
+    overdue: { type: "boolean" },
+    done_from: { type: "string" },
+    done_to: { type: "string" },
+    due_from: { type: "string" },
+    due_to: { type: "string" },
+    date_from: { type: "string" },
+    date_to: { type: "string" },
+    type: { type: "string", enum: ["any", ...TASK_TYPES] },
+    platform: { type: "string", enum: ["any", "android", "ios"] },
+    text: { type: "string" },
+    about: { type: "string", enum: ["list", "decisions"] },
+    sort: { type: "string", enum: ["recent", "due", "oldest"] },
+    limit: { type: "integer" },
+  },
+  required: ["target", "people", "apps", "series", "statuses", "open_only", "overdue", "done_from", "done_to", "due_from", "due_to", "date_from", "date_to", "type", "platform", "text", "about", "sort", "limit"],
+};
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const weekday = (ymd: string) => WEEKDAYS[new Date(`${ymd}T00:00:00Z`).getUTCDay()];
+
+/** Monday of the week holding `ymd`. */
+export function weekStart(ymd: string): string {
+  const d = new Date(`${ymd}T00:00:00Z`).getUTCDay();
+  return shiftYmd(ymd, -((d + 6) % 7));
+}
+
+export function askSystemPrompt(ctx: AskContext): string {
+  const list = (xs: { name: string }[], max: number) => xs.slice(0, max).map((x) => x.name).join("; ") || "(none)";
+  return [
+    "You turn a question about a mobile app team's task tracker into a search. You never answer the question yourself; you only fill in the search fields.",
+    `Today is ${weekday(ctx.today)} ${ctx.today} (India time). Weeks start on Monday (this week started ${weekStart(ctx.today)}).`,
+    "",
+    `People: ${list(ctx.people, 300)}`,
+    `Apps: ${list(ctx.apps, 200)}`,
+    `Meeting series: ${list(ctx.series, 50)}`,
+    `Task statuses: ${TASK_STATUSES.map((s) => `${s} (${STATUS_META[s].label}: ${STATUS_META[s].hint})`).join(", ")}`,
+    `Task types: ${TASK_TYPES.join(", ")}`,
+    "",
+    "Rules:",
+    "- target: tasks (work items, who did what, what is due or pending), meetings (what was said or decided in a meeting), messages (what someone wrote in chat).",
+    ...(ctx.meetingsOnly ? ["- This person can only search meetings and their own chat messages, so never choose tasks."] : []),
+    "- people / apps / series: copy names EXACTLY from the lists above. A name that is not in the list: copy it as written (it will be reported as unknown). Use \"me\" when the person means themselves (I, me, my, mine). Empty list when not mentioned.",
+    "- For tasks, people are the people the task is assigned to. For messages, the people who wrote them.",
+    "- statuses: only when the question names a state. \"blocked\" or \"stuck\" = on_hold. \"finished\" / \"completed\" = done. \"pending\" / \"open\" = set open_only true instead.",
+    "- done_from / done_to: when the question asks what was finished in a period (also set statuses to [\"done\"]). due_from / due_to: when it asks what is due in a period. date_from / date_to: when a meeting was held or a message was sent.",
+    "- Dates are YYYY-MM-DD; \"this week\" = Monday of this week to today; \"last week\" = Monday to Sunday of the week before; \"tomorrow\" = one day after today. Empty string when there is no date.",
+    "- overdue: true for overdue / late / past due tasks (open tasks whose due date has passed).",
+    "- type: a task type only when named (bug, feature, …); otherwise any. platform: android or ios only when named; otherwise any.",
+    "- text: words to look for in a task title, meeting title or message, only when the question asks about a topic that is not a person, app, status, date or type. Otherwise empty. For messages it is the words the message must contain.",
+    "- about: decisions when the question asks what was decided / agreed / the outcome of a meeting; otherwise list.",
+    "- sort: due for due-date questions, recent otherwise; oldest only when asked. \"the last meeting\" = meetings, sort recent, limit 1, date_to today.",
+    "- limit: how many results the question wants, 20 if not said (at most 50).",
+  ].join("\n");
+}
+
+/* ---------------- The AI's answer → a safe plan ---------------- */
+
+const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+const SELF = new Set(["me", "i", "my", "mine", "myself", "you", "self"]);
+
+/**
+ * A name from the question → the matching entries (ids). Exact name first, then the whole first word
+ * (a first name), then "starts with", then "contains": the first rule that finds anyone wins.
+ * Several people with that first name are all taken (at most 5).
+ */
+export function matchNames<T extends { id: string; name: string }>(raw: string, list: T[]): T[] {
+  const n = norm(raw);
+  if (!n) return [];
+  const rows = list.map((x) => ({ x, k: norm(x.name) }));
+  const rules: ((k: string) => boolean)[] = [(k) => k === n, (k) => k.split(" ")[0] === n || k.split(" ").includes(n), (k) => k.startsWith(n), (k) => n.length >= 3 && k.includes(n)];
+  for (const rule of rules) {
+    const hit = rows.filter((r) => rule(r.k)).map((r) => r.x);
+    if (hit.length) return hit.slice(0, 5);
+  }
+  return [];
+}
+
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const strList = (v: unknown, max = 8) => (Array.isArray(v) ? v.map((x) => str(x, 80)).filter(Boolean).slice(0, max) : []);
+const ymd = (v: unknown): string | null => {
+  const s = str(v, 10);
+  return s && isYmd(s) ? s : null;
+};
+/** Add an id (and its name for the answer) once. */
+const add = (ids: string[], names: string[], id: string, name: string) => {
+  if (ids.includes(id)) return;
+  ids.push(id);
+  names.push(name);
+};
+/** A from/to pair in the right order. */
+const pair = (a: string | null, b: string | null): [string | null, string | null] => (a && b && a > b ? [b, a] : [a, b]);
+
+/** The AI's answer, checked: names only from the lists, real dates, known statuses — whatever it says. */
+export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  let target: AskTarget = o.target === "meetings" || o.target === "messages" ? o.target : "tasks";
+  if (ctx.meetingsOnly && target === "tasks") target = "meetings";
+  const unknown: string[] = [];
+
+  const personIds: string[] = [];
+  const personNames: string[] = [];
+  for (const name of strList(o.people)) {
+    if (SELF.has(norm(name))) {
+      add(personIds, personNames, ctx.meId, "you");
+      continue;
+    }
+    const hit = matchNames(name, ctx.people);
+    if (!hit.length) unknown.push(name);
+    for (const p of hit) add(personIds, personNames, p.id, p.id === ctx.meId ? "you" : p.name);
+  }
+  const appIds: string[] = [];
+  const appNames: string[] = [];
+  for (const name of strList(o.apps)) {
+    const hit = matchNames(name, ctx.apps);
+    if (!hit.length) unknown.push(name);
+    for (const a of hit) add(appIds, appNames, a.id, a.name);
+  }
+  const seriesIds: string[] = [];
+  const seriesNames: string[] = [];
+  for (const name of strList(o.series)) {
+    // A series word the lists don't know ("weekly" when the series is "Weekly sync" is found; "the
+    // meeting" isn't) only narrows nothing: series are a hint, not a person or an app.
+    for (const s of matchNames(name, ctx.series)) add(seriesIds, seriesNames, s.id, s.name);
+  }
+
+  const statuses = (Array.isArray(o.statuses) ? o.statuses : []).filter((s): s is TaskStatus => typeof s === "string" && (TASK_STATUSES as readonly string[]).includes(s));
+  const [doneFrom, doneTo] = pair(ymd(o.done_from), ymd(o.done_to));
+  const [dueFrom, dueTo] = pair(ymd(o.due_from), ymd(o.due_to));
+  const [dateFrom, dateTo] = pair(ymd(o.date_from), ymd(o.date_to));
+  const type = typeof o.type === "string" && (TASK_TYPES as readonly string[]).includes(o.type) ? (o.type as TaskType) : null;
+  const platform = o.platform === "android" || o.platform === "ios" ? o.platform : null;
+  const lim = typeof o.limit === "number" && Number.isFinite(o.limit) ? Math.round(o.limit) : 20;
+  return {
+    target,
+    personIds,
+    personNames,
+    appIds,
+    appNames,
+    seriesIds,
+    seriesNames,
+    statuses: [...new Set(statuses)],
+    openOnly: o.open_only === true,
+    overdue: o.overdue === true,
+    doneFrom,
+    doneTo,
+    dueFrom,
+    dueTo,
+    dateFrom,
+    dateTo,
+    type,
+    platform,
+    text: str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim(),
+    about: o.about === "decisions" ? "decisions" : "list",
+    sort: o.sort === "due" || o.sort === "oldest" ? o.sort : "recent",
+    limit: Math.min(50, Math.max(1, lim)),
+    unknown,
+  };
+}
+
+/** The statuses a task search really uses (explicit > done period > overdue/open > any). */
+export function effectiveStatuses(p: AskPlan): TaskStatus[] | null {
+  if (p.statuses.length) return p.statuses;
+  if (p.doneFrom || p.doneTo) return ["done"];
+  if (p.overdue || p.openOnly) return ["todo", "in_progress", "in_review", "on_hold", "partial"];
+  return null;
+}
+
+/* ---------------- The one-line answer ---------------- */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const shortDate = (ymd: string) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1]}`;
+
+/** "today", "this week", "from 1 Dec to 7 Dec"… ("" when there is no range). */
+export function rangeLabel(from: string | null, to: string | null, today: string): string {
+  if (!from && !to) return "";
+  if (from && to && from === to) {
+    if (from === today) return "today";
+    if (from === shiftYmd(today, 1)) return "tomorrow";
+    if (from === shiftYmd(today, -1)) return "yesterday";
+    return `on ${shortDate(from)}`;
+  }
+  const mon = weekStart(today);
+  if (from === mon && (!to || to >= today) && (!to || to <= shiftYmd(mon, 6))) return "this week";
+  if (from === shiftYmd(mon, -7) && to === shiftYmd(mon, -1)) return "last week";
+  if (from === shiftYmd(mon, 7) && to === shiftYmd(mon, 13)) return "next week";
+  if (from === `${today.slice(0, 8)}01` && (!to || to >= today)) return "this month";
+  if (from && to) return `from ${shortDate(from)} to ${shortDate(to)}`;
+  return from ? `since ${shortDate(from)}` : `until ${shortDate(to!)}`;
+}
+
+const joinNames = (xs: string[]) => (xs.length <= 1 ? xs[0] ?? "" : xs.length === 2 ? `${xs[0]} and ${xs[1]}` : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const firstName = (s: string) => (s === "you" ? s : s.split(" ")[0]);
+
+/** "Kavy finished 4 tasks this week", "3 overdue Android tasks", "No SwapMyFace tasks on hold". */
+export function answerLine(p: AskPlan, count: number, today: string, extra: { decisions?: number; meetingTitle?: string } = {}): string {
+  if (p.unknown.length) return `Couldn't find ${joinNames(p.unknown.map((x) => `“${x}”`))} here — check the spelling.`;
+  const n = count;
+  const who = joinNames(p.personNames.map(firstName));
+  if (p.target === "meetings") {
+    if (p.about === "decisions" && n === 1 && extra.meetingTitle) {
+      const d = extra.decisions ?? 0;
+      return d ? `${d} ${plural(d, "decision or action", "decisions and actions")} noted in “${extra.meetingTitle}”.` : `Nothing was noted as decided in “${extra.meetingTitle}” — see its notes.`;
+    }
+    const when = rangeLabel(p.dateFrom, p.dateTo, today);
+    const what = `${joinNames(p.seriesNames)}${p.seriesNames.length ? " " : ""}${plural(n, "meeting")}`;
+    return n ? `${n} ${what}${when ? ` ${when}` : ""}.` : `No ${what}${when ? ` ${when}` : ""} found.`;
+  }
+  if (p.target === "messages") {
+    const when = rangeLabel(p.dateFrom, p.dateTo, today);
+    const base = `${plural(n, "message")}${who ? ` from ${who}` : ""}${p.text ? ` mentioning “${p.text}”` : ""}${when ? ` ${when}` : ""}`;
+    return n ? `${n}${n >= 50 ? "+" : ""} ${base}.` : `No ${base}.`;
+  }
+  const statuses = effectiveStatuses(p);
+  const pre = [p.overdue ? "overdue" : "", p.platform ? PLATFORM_META[p.platform].label : "", joinNames(p.appNames), p.type ? TYPE_META[p.type].label.toLowerCase() : ""].filter(Boolean).join(" ");
+  const thing = `${pre ? `${pre} ` : ""}${plural(n, "task")}${p.text ? ` about “${p.text}”` : ""}`;
+  const finished = p.doneFrom || p.doneTo || (statuses?.length === 1 && statuses[0] === "done");
+  if (finished) {
+    const when = rangeLabel(p.doneFrom, p.doneTo, today);
+    return `${who ? capital(who) : "The team"} finished ${n === 0 ? "no" : n} ${thing}${when ? ` ${when}` : ""}.`;
+  }
+  const state = statuses && !p.overdue && !(p.openOnly && !p.statuses.length) ? ` ${joinNames(statuses.map((s) => STATUS_META[s].label.toLowerCase()))}` : p.openOnly && !p.overdue ? " still open" : "";
+  const due = rangeLabel(p.dueFrom, p.dueTo, today);
+  const tail = `${state}${who ? ` for ${who}` : ""}${due ? ` due ${due}` : ""}`;
+  return n ? `${n} ${thing}${tail}.` : `No ${thing}${tail}.`;
+}

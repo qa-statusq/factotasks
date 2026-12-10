@@ -245,3 +245,145 @@ export async function polishTask(title: string, description: string): Promise<{ 
     type: isType(raw?.type) ? raw.type : null,
   };
 }
+
+/* ---------------- action items heard in a recording → drafts ---------------- */
+
+/** A draft made from a recording's action item; `ref` names the item (recording + place + wording). */
+export interface ActionDraft extends TaskDraft {
+  ref: string;
+}
+
+/** How titles are compared ("Add offline punching." = "add offline  punching"). */
+export const titleKey = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const addDays = (base: string, n: number) => ymd(new Date(Date.parse(`${base}T00:00:00Z`) + n * 86_400_000));
+const validDay = (y: number, m: number, d: number) => {
+  const dt = new Date(Date.UTC(y, m, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m && dt.getUTCDate() === d ? ymd(dt) : null;
+};
+const monthOf = (s: string) => {
+  const i = MONTHS.indexOf(s.slice(0, 3));
+  return i >= 0 && (s.length === 3 || s.startsWith(MONTHS[i]) || s === "sept") ? i : -1;
+};
+
+/**
+ * A deadline as it was SAID in the meeting ("Friday", "by 18 Dec", "tomorrow", "next week", "end of
+ * month") → a date, counted from the meeting's day `base` (YYYY-MM-DD). Anything vaguer ("next
+ * meeting", "soon") → null: the person sets it in the list.
+ */
+export function spokenDue(raw: string | null | undefined, base: string): string | null {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(base)) return null;
+  let s = raw.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  s = s.replace(/^(by|till|until|before|on|this|coming|the)\s+/, "").replace(/^(the|this|coming)\s+/, "").trim();
+  if (!s) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (iso) return validDay(+iso[1], +iso[2] - 1, +iso[3]);
+  const baseDay = new Date(`${base}T00:00:00Z`).getUTCDay();
+  if (/^(today|eod|end of (the )?day|aaje|aaj)$/.test(s)) return base;
+  if (/^(tomorrow|kale|kal)$/.test(s)) return addDays(base, 1);
+  if (/^(day after tomorrow|parmdivas|parso)$/.test(s)) return addDays(base, 2);
+  if (/^(end of (the )?week|week ?end|this week)$/.test(s)) return addDays(base, (5 - baseDay + 7) % 7);
+  if (/^(next week|aavta week|aavte week)$/.test(s)) return addDays(base, ((1 - baseDay + 7) % 7) || 7);
+  if (/^(end of (the )?month|month ?end)$/.test(s)) {
+    const d = new Date(`${base}T00:00:00Z`);
+    return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)));
+  }
+  const inN = /^(?:in )?(\d{1,2}) (day|days|week|weeks)$/.exec(s);
+  if (inN) return addDays(base, +inN[1] * (inN[2].startsWith("week") ? 7 : 1));
+  const wd = /^(next )?([a-z]+?)(day)?( sudhi)?$/.exec(s);
+  if (wd) {
+    const i = DAY_NAMES.indexOf(wd[2].slice(0, 3));
+    const name = `${wd[2]}${wd[3] ?? ""}`;
+    if (i >= 0 && /^(sun|mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur)(day)?$/.test(name)) return addDays(base, ((i - baseDay + 7) % 7) || 7);
+  }
+  // "18 Dec", "18th December 2026", "Dec 18", "18/12", "18/12/2026"
+  const year = +base.slice(0, 4);
+  const withYear = (m: number, d: number, y?: number) => {
+    if (y !== undefined) return validDay(y < 100 ? 2000 + y : y, m, d);
+    const day = validDay(year, m, d);
+    return day && day < base ? validDay(year + 1, m, d) : day;
+  };
+  const dm = /^(\d{1,2})(?:st|nd|rd|th)? (?:of )?([a-z]+)(?: (\d{2,4}))?$/.exec(s);
+  if (dm && monthOf(dm[2]) >= 0) return withYear(monthOf(dm[2]), +dm[1], dm[3] ? +dm[3] : undefined);
+  const md = /^([a-z]+) (\d{1,2})(?:st|nd|rd|th)?(?: (\d{2,4}))?$/.exec(s);
+  if (md && monthOf(md[1]) >= 0) return withYear(monthOf(md[1]), +md[2], md[3] ? +md[3] : undefined);
+  const num = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/.exec(s); // Indian order: day / month
+  if (num) return withYear(+num[2] - 1, +num[1], num[3] ? +num[3] : undefined);
+  return null;
+}
+
+/** A type for an item saved before the AI gave one: a guess from its words (the person can change it). */
+export function guessType(text: string): TaskType {
+  const s = ` ${text.toLowerCase()} `;
+  if (/\b(fix|bug|crash|crashes|issue|error|broken|not working|wrong)\b/.test(s)) return "bug";
+  if (/\b(test|testing|qa|verify|re-?check)\b/.test(s)) return "qa";
+  if (/\b(design|mockup|mock-up|figma|ui\/ux|wireframe)\b/.test(s)) return "design";
+  if (/\b(marketing|promo|promotion|post|posts|campaign|store listing|screenshots|video)\b/.test(s)) return "marketing";
+  if (/\b(release|publish|upload|build|go live)\b/.test(s)) return "release";
+  if (/\b(research|compare|explore|find out|decide|finalise|finalize|study|analy[sz]e|discuss)\b/.test(s)) return "research";
+  if (/\b(improve|optimi[sz]e|speed up|faster|change|update|rename|move)\b/.test(s)) return "improvement";
+  if (/\b(add|new|create|implement|show|support|allow|enable)\b/.test(s)) return "feature";
+  return "other";
+}
+
+function shortHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * A meeting's recording action items (tasks only) → drafts for the review list, checked exactly
+ * like voice drafts (owners and apps only from the lists, real future dates). `meetingDay` is the
+ * meeting's IST day (spoken deadlines count from it); items whose title already is a task of the
+ * meeting (`existing` titles) are left out, as are repeats. No AI call.
+ */
+export function actionItemDrafts(
+  items: { recording_id: string; index: number; kind?: string; text: string; title?: string; description?: string; type?: string; scope?: string; app?: string | null; owner?: string | null; due?: string | null }[],
+  ctx: DraftContext,
+  meetingDay: string,
+  existing: string[],
+  max = 100,
+): ActionDraft[] {
+  const taken = new Set(existing.map(titleKey).filter(Boolean));
+  const out: ActionDraft[] = [];
+  for (const it of items) {
+    if (out.length >= max) break;
+    if (it.kind === "decision" || typeof it.text !== "string" || !it.text.trim()) continue;
+    const text = it.text.replace(/\s+/g, " ").trim();
+    const title = (typeof it.title === "string" && it.title.trim()) || text;
+    if (taken.has(titleKey(title)) || taken.has(titleKey(text))) continue;
+    const dueSaid = typeof it.due === "string" ? it.due.trim() : "";
+    const type = isType(it.type) ? it.type : guessType(`${title} ${text}`);
+    const [d] = cleanDrafts(
+      {
+        tasks: [
+          {
+            title,
+            description: typeof it.description === "string" ? it.description : "",
+            // What the recording heard (the plain point), with the deadline as it was said.
+            heard: [titleKey(text) !== titleKey(title) ? text : "", dueSaid ? `due: ${dueSaid}` : ""].filter(Boolean).join(" · "),
+            owner: it.owner ?? null,
+            app: it.app ?? null,
+            due: spokenDue(dueSaid, meetingDay),
+            type,
+            kind: it.scope === "app" ? "app" : "general",
+          },
+        ],
+      },
+      ctx,
+    );
+    if (!d) continue;
+    taken.add(titleKey(d.title));
+    out.push({ ...d, ref: `${it.recording_id}:${it.index}:${shortHash(text)}` });
+  }
+  return out;
+}

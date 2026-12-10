@@ -14,6 +14,7 @@ import { canEdit, taskNumbersIn, QUICK_REACTIONS, type ChatAttachment, type Chat
 import { clock, isOnlyEmoji, personName, agoText } from "@/components/chat/chat-ui";
 import { TaskCards } from "@/components/chat/task-cards";
 import { VoiceNote, isVoiceNote } from "@/components/chat/voice-note";
+import { TaskSuggestChip } from "@/components/chat/task-suggest-chip";
 
 /** Bubbles: mine a calm blue-grey with dark text, theirs a raised white card — both stand clear of the chat backdrop. */
 const MINE_BUBBLE = "border border-chat-mine-line bg-chat-mine text-ink";
@@ -35,6 +36,8 @@ export interface MessageActions {
   onOpenFile: (m: ChatMessage, a: ChatAttachment) => void;
   /** "Make a task" from this message (task form filled from it). */
   onMakeTask?: (m: ChatMessage) => void;
+  /** "Create task?" chip under a message that reads like work: asks the server, then opens the filled form. */
+  onSuggestTask?: (m: ChatMessage) => Promise<void>;
   /** Reply quoting this message (the chat, not a thread). */
   onQuote?: (m: ChatMessage) => void;
   /** "Message info" for my message: sent / delivered / read times. */
@@ -126,9 +129,18 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const hintRef = useRef<HTMLSpanElement | null>(null);
   if (m.kind === "system") {
     return (
-      <p data-seq={m.seq} className="my-2 text-center text-[12px] text-ink-muted">
-        {m.body} · {clock(m.created_at)}
-      </p>
+      // Long panel posts (weekly digest, release notes) read as a card with their lines and task cards.
+      m.body.includes(String.fromCharCode(10)) || m.body.length > 140 ? (
+        <div data-seq={m.seq} className="mx-auto my-3 w-full max-w-[560px] rounded-xl border border-line bg-surface/90 px-4 py-3 text-[13px] leading-relaxed text-ink shadow-xs">
+          <p className="whitespace-pre-line break-words">{m.body}</p>
+          {m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={false} />}
+          <p className="mt-1.5 text-right text-[11px] text-ink-subtle">{clock(m.created_at)}</p>
+        </div>
+      ) : (
+        <p data-seq={m.seq} className="my-2 text-center text-[12px] text-ink-muted">
+          {m.body} · {clock(m.created_at)}
+        </p>
+      )
     );
   }
   const mine = m.sender_id === a.meId;
@@ -222,6 +234,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const after = (
     <>
       {!deleted && m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={mine} />}
+      {!deleted && !inThread && a.onSuggestTask && <TaskSuggestChip m={m} members={a.members} meId={a.meId} mine={mine} onSuggest={a.onSuggestTask} />}
       {m.reactions.length > 0 && <Reactions m={m} a={a} mine={mine} />}
       {!inThread && m.reply_count > 0 && a.onReply && (
         <button type="button" onClick={() => a.onReply?.(m)} className={cn("mt-1 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] font-semibold text-brand-700 hover:bg-surface", mine && "self-end")}>

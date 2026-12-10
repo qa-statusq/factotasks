@@ -10,6 +10,8 @@ import { createScheduledMeetings } from "@/lib/meeting-schedule";
 import { logError } from "@/lib/error-log";
 import { withErrors } from "@/lib/api";
 import { trimChat } from "@/lib/chat/trim";
+import { buildMyDay, sendMyDay } from "@/lib/my-day";
+import { staleDays, loadStaleTasks, nudgesDue, sendNudge } from "@/lib/stale-nudge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,6 +20,7 @@ export const maxDuration = 60;
  * Daily housekeeping, called by cron-job.org at 09:00 IST with `Authorization: Bearer
  * <CRON_SECRET>` (see DEPLOY.md). Idempotent for a given day:
  *  - "due tomorrow" / "overdue" reminders to assignees (one per task per day)
+ *  - weekdays: "My day" summary per person (lib/my-day) and stale-task nudges (lib/stale-nudge)
  *  - trims the activity log, notifications, old sign-ins and the error log (30 d)
  * Every step stands alone: one failing never stops the rest. Reminders stop at a time
  * budget so the run always answers before the platform cuts it off.
@@ -45,6 +48,27 @@ async function handleGET(req: NextRequest) {
     console.error("[cron] scheduled meetings:", e);
     return { created: [], skipped: [] };
   });
+
+  // Weekdays only (IST): the "My day" summary goes first — one per person, the most useful send of the run.
+  const weekday = ![0, 6].includes(new Date(`${today}T00:00:00Z`).getUTCDay());
+  let myDay = 0;
+  let staleN = 3;
+  let stale: Awaited<ReturnType<typeof loadStaleTasks>> | null = null;
+  if (weekday) {
+    staleN = await staleDays().catch(() => 3);
+    stale = await loadStaleTasks(staleN).catch((e) => {
+      console.error("[cron] stale tasks:", e);
+      void logError("server", { route: "cron daily", message: `stale tasks: ${e instanceof Error ? e.message : String(e)}` });
+      return null;
+    });
+    const summaries = await buildMyDay(today, { count: stale?.stale.length ?? 0, days: staleN }).catch((e) => {
+      console.error("[cron] my day:", e);
+      void logError("server", { route: "cron daily", message: `my day: ${e instanceof Error ? e.message : String(e)}`, stack: e instanceof Error ? e.stack : undefined });
+      return [];
+    });
+    myDay = await runJobs(summaries.map((m) => () => sendMyDay(m)), started);
+  }
+
   const tomorrow = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
 
   // Open tasks due tomorrow or already overdue, with their assignees.
@@ -82,33 +106,55 @@ async function handleGET(req: NextRequest) {
     const msg = due < today ? `${taskRef(t.number as number)} “${t.title}” is overdue (was due ${due})` : due === today ? `${taskRef(t.number as number)} “${t.title}” is due today` : `${taskRef(t.number as number)} “${t.title}” is due tomorrow`;
     jobs.push(() => notifyUsers({ userIds: assignees, kind: "task.due", taskId: t.id as string, message: msg }));
   }
-  let reminders = jobs.length;
+  const reminders = await runJobs(jobs, started);
+
+  // Weekdays only: quiet "In progress" tasks get a nudge (after the reminders — lowest priority).
+  let nudges = 0;
+  if (stale?.nudges && stale.stale.length) {
+    const { data: act } = await sb.from("users").select("id").eq("is_active", true).limit(1000);
+    const active = new Set((act || []).map((r) => r.id as string));
+    const due = nudgesDue(stale.stale, staleN, active);
+    nudges = await runJobs(
+      due.map((t) => async () => {
+        if (!(await sendNudge(t, staleN, active))) throw new Error("not sent");
+      }),
+      started
+    );
+  }
+
+  await trim();
+  // Chat health for the last day: send / live-delivery failures and reconnect storms logged by server and browsers.
+  const { count: chatErrors } = await getSupabase().from("app_errors").select("id", { count: "exact", head: true }).gte("at", new Date(Date.now() - 86_400_000).toISOString()).ilike("route", "%chat%");
+  await logActivity({ action: "cron.daily", actor: { email: "system" }, summary: `Daily job: ${reminders} due-date reminder(s), ${myDay} morning summary(ies), ${nudges} quiet-task nudge(s), old activity/notifications trimmed; chat problems in the last 24 h: ${chatErrors ?? "?"}`, metadata: { chat_errors_24h: chatErrors ?? null } });
+  return NextResponse.json({ ok: true, reminders, my_day: myDay, nudges, meetings_created: scheduled.created.length, chat_errors_24h: chatErrors ?? null });
+}
+
+/** Reminders stop after this much of the run, leaving room for the trims (maxDuration 60). */
+const REMINDER_BUDGET_MS = 40_000;
+
+/**
+ * Runs sends five at a time until the run's budget is spent; returns how many went out. Out of
+ * time: the rest are left for tomorrow (or a re-run today — each kind skips what it already sent).
+ */
+async function runJobs(jobs: (() => Promise<void>)[], started: number): Promise<number> {
+  let done = 0;
   const worker = async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()) {
-      // Out of time: the rest are left for tomorrow's run (their nag day is computed again then).
       if (Date.now() - started > REMINDER_BUDGET_MS) {
-        reminders -= 1 + jobs.length;
         jobs.length = 0;
         break;
       }
       try {
         await j();
+        done++;
       } catch {
-        reminders--;
+        /* counted as not sent */
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(5, jobs.length) }, worker));
-
-  await trim();
-  // Chat health for the last day: send / live-delivery failures and reconnect storms logged by server and browsers.
-  const { count: chatErrors } = await getSupabase().from("app_errors").select("id", { count: "exact", head: true }).gte("at", new Date(Date.now() - 86_400_000).toISOString()).ilike("route", "%chat%");
-  await logActivity({ action: "cron.daily", actor: { email: "system" }, summary: `Daily job: ${reminders} due-date reminder(s), old activity/notifications trimmed; chat problems in the last 24 h: ${chatErrors ?? "?"}`, metadata: { chat_errors_24h: chatErrors ?? null } });
-  return NextResponse.json({ ok: true, reminders, meetings_created: scheduled.created.length, chat_errors_24h: chatErrors ?? null });
+  return done;
 }
-
-/** Reminders stop after this much of the run, leaving room for the trims (maxDuration 60). */
-const REMINDER_BUDGET_MS = 40_000;
 
 /** Housekeeping deletes, each on its own: one failing (or a table not created yet) never stops the others. */
 async function trim() {

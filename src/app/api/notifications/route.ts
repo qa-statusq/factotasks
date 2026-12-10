@@ -21,7 +21,7 @@ async function handleGET(req: NextRequest) {
 
   let list = sb
     .from("notifications")
-    .select(`id, kind, task_id, message, read_at, created_at, actor:users!notifications_actor_id_fkey(${USER_BRIEF_COLS}), task:tasks(id, number, title)`)
+    .select(`id, kind, task_id, message, read_at, created_at, actor:users!notifications_actor_id_fkey(${USER_BRIEF_COLS}), task:tasks(id, number, title, status)`)
     .eq("user_id", u.uid)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })

@@ -51,18 +51,23 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const [mode, setMode] = useState(settings.approval_policy.mode);
   const [name, setName] = useState(settings.workspace_name);
   const [chat, setChat] = useState(settings.chat_access);
+  const [days, setDays] = useState(String(settings.stale_nudge_days));
   const [busy, setBusy] = useState(false);
   useOnChange(settings, () => {
     setMode(settings.approval_policy.mode);
     setName(settings.workspace_name);
     setChat(settings.chat_access);
+    setDays(String(settings.stale_nudge_days));
   });
-  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name || chat !== settings.chat_access;
+  const daysN = Number(days);
+  const daysOk = Number.isInteger(daysN) && daysN >= 1 && daysN <= 30;
+  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name || chat !== settings.chat_access || days !== String(settings.stale_nudge_days);
 
   async function save() {
     if (busy) return;
+    if (!daysOk) return toast("Check-in days must be between 1 and 30", "error");
     setBusy(true);
-    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name, chat_access: chat }, "PATCH");
+    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name, chat_access: chat, stale_nudge_days: daysN }, "PATCH");
     setBusy(false);
     if (ok) {
       toast("Settings saved");
@@ -86,6 +91,19 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </span>
             </label>
           ))}
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Tasks</CardTitle>
+        </CardHeader>
+        <CardBody>
+          <Field label="Check in on quiet tasks after" hint="A task left “In progress” with no change or comment for this many working days gets a “Still working on it?” check-in for its people (Still on it / Blocked / Done). 1–30 days.">
+            <div className="flex items-center gap-2.5">
+              <Input type="number" inputMode="numeric" min={1} max={30} step={1} value={days} onChange={(e) => setDays(e.target.value)} aria-invalid={!daysOk} aria-label="Working days before a check-in" className="max-w-[6rem] tabular-nums" />
+              <span className="text-sm text-ink-muted">working days</span>
+            </div>
+          </Field>
         </CardBody>
       </Card>
       <Card>

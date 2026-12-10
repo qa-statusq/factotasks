@@ -1,5 +1,7 @@
+"use client";
+
 import { cn } from "@/lib/cn";
-import { cloneElement, forwardRef, isValidElement, useId } from "react";
+import { cloneElement, forwardRef, isValidElement, useCallback, useId, useLayoutEffect, useRef } from "react";
 
 export function Field({
   label,
@@ -40,7 +42,43 @@ export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTML
 );
 Input.displayName = "Input";
 
-export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
-  ({ className, ...props }, ref) => <textarea ref={ref} className={cn(controlClass, "py-2.5 leading-relaxed", className)} {...props} />
+/** Grow a textarea to fit its text: never below its rows, at most about half the screen (then it scrolls). */
+export function fitTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  const max = Math.round(window.innerHeight * 0.5);
+  const h = Math.min(el.scrollHeight + 2, max);
+  el.style.height = `${h}px`;
+  el.style.overflowY = el.scrollHeight + 2 > max ? "auto" : "hidden";
+}
+
+/** Text area that grows with what is typed (its rows are the minimum). Pass grow={false} for a fixed one. */
+export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement> & { grow?: boolean }>(
+  ({ className, grow = true, onInput, ...props }, ref) => {
+    const own = useRef<HTMLTextAreaElement | null>(null);
+    const setRef = useCallback(
+      (el: HTMLTextAreaElement | null) => {
+        own.current = el;
+        if (typeof ref === "function") ref(el);
+        else if (ref) ref.current = el;
+      },
+      [ref],
+    );
+    // Also after a value set from outside (a reset, a prefill, an AI rewrite).
+    useLayoutEffect(() => {
+      if (grow) fitTextarea(own.current);
+    }, [grow, props.value]);
+    return (
+      <textarea
+        ref={setRef}
+        onInput={(e) => {
+          if (grow) fitTextarea(e.currentTarget);
+          onInput?.(e);
+        }}
+        className={cn(controlClass, "py-2.5 leading-relaxed", grow && "resize-none", className)}
+        {...props}
+      />
+    );
+  },
 );
 Textarea.displayName = "Textarea";

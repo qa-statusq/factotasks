@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { fallbackNotes, joinBullets, liveAnnouncement, isMissingSchema, PLAY_NOTES_MAX } from "@/lib/release-notes";
+import { composeDigest, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
+
+describe("release notes", () => {
+  it("strips task numbers, bullets and full stops; drops duplicates", () => {
+    expect(joinBullets(["- T-12: fix login crash.", "• Fix login crash", "(T-9) Add dark mode"])).toBe("• Fix login crash\n• Add dark mode");
+  });
+
+  it("keeps at most 8 bullets and fits the length cap with whole bullets", () => {
+    const many = Array.from({ length: 12 }, (_, i) => `Item number ${i}`);
+    expect(joinBullets(many).split("\n")).toHaveLength(8);
+    const long = Array.from({ length: 8 }, (_, i) => `${"x".repeat(100)} ${i}`);
+    const out = joinBullets(long, PLAY_NOTES_MAX);
+    expect(out.length).toBeLessThanOrEqual(PLAY_NOTES_MAX);
+    expect(out.split("\n").every((l) => l.startsWith("• "))).toBe(true);
+  });
+
+  it("falls back to titles, folding many bugs into one line", () => {
+    const t = (n: number, title: string, type = "feature") => ({ number: n, title, description: null, type });
+    expect(fallbackNotes([t(1, "Add dark mode"), t(2, "Fix crash", "bug")])).toBe("• Add dark mode\n• Fix crash");
+    const bugs = [1, 2, 3, 4].map((n) => t(n + 10, `Bug ${n}`, "bug"));
+    expect(fallbackNotes([t(1, "Add dark mode"), ...bugs])).toBe("• Add dark mode\n• Bug fixes and small improvements");
+  });
+
+  it("puts notes under the live line", () => {
+    expect(liveAnnouncement("InOut", "3.4.1", "android", null)).toBe("🚀 InOut 3.4.1 is live on Android");
+    expect(liveAnnouncement("InOut", "3.4.1", "ios", "• A")).toBe("🚀 InOut 3.4.1 is live on iOS\nWhat's new:\n• A");
+  });
+
+  it("recognises a missing migration", () => {
+    expect(isMissingSchema({ code: "42703" })).toBe(true);
+    expect(isMissingSchema({ code: "PGRST202" })).toBe(true);
+    expect(isMissingSchema({ code: "23505" })).toBe(false);
+  });
+});
+
+describe("weekly digest", () => {
+  it("is due Friday from 17:30 IST (and the weekend), not before", () => {
+    // Fri 11 Dec 2026, 17:29 IST = 11:59 UTC
+    expect(digestWindow(new Date("2026-12-11T11:59:00Z")).due).toBe(false);
+    const w = digestWindow(new Date("2026-12-11T12:00:00Z"));
+    expect(w.due).toBe(true);
+    expect(w.week).toBe("2026-W50");
+    expect(w.monday).toBe("2026-12-07");
+    expect(w.weekStart).toBe("2026-12-06T18:30:00.000Z");
+    expect(w.today).toBe("2026-12-11");
+    expect([w.nextFrom, w.nextTo]).toEqual(["2026-12-14", "2026-12-20"]);
+    expect(digestWindow(new Date("2026-12-12T10:00:00Z")).due).toBe(true); // Saturday catch-up
+    expect(digestWindow(new Date("2026-12-14T03:00:00Z")).due).toBe(false); // Monday
+  });
+
+  it("uses the ISO week across a year end", () => {
+    // Fri 1 Jan 2027 IST belongs to 2026-W53
+    expect(digestWindow(new Date("2027-01-01T13:00:00Z")).week).toBe("2026-W53");
+    expect(digestWindow(new Date("2027-01-08T13:00:00Z")).week).toBe("2027-W01");
+  });
+
+  const week: AppWeek = {
+    app: "InOut",
+    done: Array.from({ length: 7 }, (_, i) => ({ number: 100 + i, title: `Task ${i}` })),
+    released: [{ platform: "android", version: "3.4.1" }],
+    overdue: [{ number: 5, title: "Old one", due_date: "2026-12-01" }],
+    onHold: [{ number: 6, title: "Waiting on SDK" }],
+    dueNext: [],
+    created: 2,
+  };
+
+  it("composes a compact message with T-numbers", () => {
+    const body = composeDigest(week, { monday: "2026-12-07" }, "A busy week");
+    const lines = body.split("\n");
+    expect(lines[0]).toBe("📊 InOut — week of 7 Dec.");
+    expect(lines[1]).toBe("A busy week.");
+    expect(lines[2]).toBe("✅ Done: 7 — T-100 Task 0; T-101 Task 1; T-102 Task 2; T-103 Task 3; T-104 Task 4; +2 more.");
+    expect(body).toContain("🚀 Released: Android 3.4.1.");
+    expect(body).toContain("⏰ Overdue: 1 — T-5 Old one (due 1 Dec).");
+    expect(body).toContain("⏸️ On hold: 1 — T-6 Waiting on SDK.");
+    expect(body).not.toContain("Due next week");
+    expect(digestTaskNumbers(week).slice(0, 2)).toEqual([5, 6]);
+  });
+
+  it("skips an app with nothing done, released or created", () => {
+    expect(hasActivity(week)).toBe(true);
+    expect(hasActivity({ ...week, done: [], released: [], created: 0 })).toBe(false);
+  });
+});
