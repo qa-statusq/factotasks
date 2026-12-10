@@ -11,7 +11,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { closeForNavigation, useModalChrome } from "@/components/ui/use-modal-chrome";
 import { useToast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/misc";
-import { IconFile, IconSearch } from "@/components/ui/icons";
+import { IconApps, IconChat, IconFile, IconSearch, IconUser, IconUsers } from "@/components/ui/icons";
 import { prefetchChat, refreshList, searchFiles, searchMessages, useChatStore, type ChatFileHit } from "@/lib/chat/client";
 import { openInDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
@@ -20,13 +20,13 @@ import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
 import { Snippet } from "@/components/chat/conversation";
 
 type Filter = "all" | "dm" | "group" | "app" | "messages" | "files";
-const FILTERS: { value: Filter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "dm", label: "People" },
-  { value: "group", label: "Groups" },
-  { value: "app", label: "Apps" },
-  { value: "messages", label: "Messages" },
-  { value: "files", label: "Files" },
+const FILTERS: { value: Filter; label: string; icon: React.ReactNode }[] = [
+  { value: "all", label: "Everything", icon: <IconSearch size={16} /> },
+  { value: "dm", label: "People", icon: <IconUser size={16} /> },
+  { value: "group", label: "Groups", icon: <IconUsers size={16} /> },
+  { value: "app", label: "Apps", icon: <IconApps size={16} /> },
+  { value: "messages", label: "Messages", icon: <IconChat size={16} /> },
+  { value: "files", label: "Files", icon: <IconFile size={16} /> },
 ];
 
 type Person = UserBrief & { title?: string | null };
@@ -122,13 +122,14 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     const msgItems: Item[] = (msgHits ?? []).map((m) => ({ key: `m-${m.id}`, type: "message", m }));
     const fileItems: Item[] = (fileHits ?? []).filter((f) => f.seq !== null).map((f) => ({ key: `f-${f.id}`, type: "file", f }));
     const counts: Record<Filter, number | null> = {
-      all: null,
+      all: null as number | null,
       dm: needle ? of("dm").length + people.length : null,
       group: needle ? of("group").length : null,
       app: needle ? of("app").length : null,
       messages: term.length >= 2 && msgHits ? msgHits.length : null,
       files: term.length >= 2 && fileHits ? fileItems.length : null,
     };
+    if (needle) counts.all = [counts.dm, counts.group, counts.app, counts.messages, counts.files].reduce<number>((n, c) => n + (c ?? 0), 0);
     const s: Section[] = [];
     const cap = needle ? 6 : 8;
     if (filter === "all") {
@@ -197,10 +198,15 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     }
   };
 
+  const pickFilter = (v: Filter) => {
+    setFilter(v);
+    setActive(0);
+  };
+
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-ink/40 px-4 pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} role="dialog" aria-modal="true" aria-label="Search chats" className="flex max-h-[78vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop">
-        <label className="flex items-center gap-3 border-b border-line px-4 py-3.5 text-ink-subtle">
+    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-ink/40 px-3 pt-[8vh] animate-fade-in sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label="Search chats" className="flex h-[min(560px,84vh)] w-full max-w-[860px] animate-scale-in flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop motion-reduce:animate-none">
+        <label className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3.5 text-ink-subtle sm:px-5">
           <IconSearch size={18} />
           <input
             autoFocus
@@ -220,40 +226,45 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
               } else if (e.key === "Tab") {
                 e.preventDefault();
                 const i = FILTERS.findIndex((f) => f.value === filter);
-                setFilter(FILTERS[(i + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length].value);
-                setActive(0);
+                pickFilter(FILTERS[(i + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length].value);
               }
             }}
             placeholder="Search chats, people, messages and files…"
             aria-label="Search chats, people, messages and files"
-            className="min-w-0 flex-1 bg-transparent text-[15.5px] text-ink outline-none placeholder:text-ink-subtle"
+            className="min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-subtle"
           />
-          <kbd className="rounded-md border border-line bg-canvas px-1.5 text-[11px] text-ink-subtle">Esc</kbd>
+          <kbd className="rounded-md border border-line bg-canvas px-1.5 py-px text-[11px] font-medium text-ink-muted">Esc</kbd>
         </label>
-        <div role="tablist" aria-label="Filter results" className="flex gap-1.5 overflow-x-auto border-b border-line px-4 py-2.5 [scrollbar-width:none]">
-          {FILTERS.map((f) => {
-            const on = filter === f.value;
-            const n = counts[f.value];
-            return (
-              <button
-                key={f.value}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => {
-                  setFilter(f.value);
-                  setActive(0);
-                }}
-                className={cn("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors", on ? "bg-ink text-on-ink" : "bg-ink/[0.05] text-ink-muted hover:bg-ink/[0.08] hover:text-ink")}
-              >
-                {f.label}
-                {n !== null && <span className={cn("text-[11px] tabular-nums", on ? "text-on-ink/70" : "text-ink-subtle")}>{n}</span>}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex min-h-0 flex-1">
-          <div ref={listRef} role="listbox" aria-label="Results" className="scroll-quiet min-h-[260px] min-w-0 flex-1 overflow-y-auto p-1.5 lg:max-w-[440px] lg:border-r lg:border-line">
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          {/* Where to search: a list on the left (a strip on phones). */}
+          <nav aria-label="Search in" role="tablist" aria-orientation="vertical" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-canvas p-2 [scrollbar-width:none] sm:w-[184px] sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:p-2.5">
+            {FILTERS.map((f) => {
+              const on = filter === f.value;
+              const n = counts[f.value];
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => pickFilter(f.value)}
+                  className={cn(
+                    "flex h-9 shrink-0 items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[13px] transition-colors",
+                    on ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(15,15,14,0.08)] ring-1 ring-line" : "text-ink-muted hover:bg-ink/[0.04] hover:text-ink",
+                  )}
+                >
+                  <span className={on ? "text-ink" : "text-ink-subtle"}>{f.icon}</span>
+                  <span className="flex-1 whitespace-nowrap">{f.label}</span>
+                  {n !== null && <span className={cn("text-[11.5px] tabular-nums", on ? "text-ink-muted" : "text-ink-subtle")}>{n}</span>}
+                </button>
+              );
+            })}
+            <p className="mt-auto hidden px-2.5 pt-3 text-[11px] leading-[1.7] text-ink-subtle sm:block">
+              <span className="block"><Key>Tab</Key> next scope</span>
+              <span className="block"><Key>Shift</Key>+<Key>Tab</Key> back</span>
+            </p>
+          </nav>
+          <div ref={listRef} role="listbox" aria-label="Results" className="scroll-quiet min-h-0 min-w-0 flex-1 overflow-y-auto p-1.5 lg:max-w-[340px] lg:flex-none lg:basis-[340px]">
             {!list ? (
               <div className="flex justify-center py-10 text-ink-subtle">
                 <Spinner />
@@ -265,7 +276,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
             ) : (
               sections.map((s) => (
                 <Fragment key={s.title}>
-                  <div className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">{s.title}</div>
+                  <div className="px-2.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">{s.title}</div>
                   {s.items.map((it) => {
                     const i = indexOf.get(it.key) ?? 0;
                     return (
@@ -277,10 +288,10 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
                         data-row={i}
                         onMouseMove={() => i !== at && setActive(i)}
                         onClick={() => void go(it)}
-                        className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left", i === at ? "bg-ink/[0.06]" : "")}
+                        className={cn("flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left", i === at ? "bg-ink/[0.06]" : "")}
                       >
                         <ResultRow it={it} chat={it.type === "message" ? chatById.get(it.m.chat_id) : it.type === "file" ? chatById.get(it.f.chat_id) : undefined} meId={me?.id ?? null} term={term} nameOf={nameOf} />
-                        {i === at && <span className="shrink-0 text-[11px] text-ink-subtle">Enter ↵</span>}
+                        {i === at && <kbd className="hidden shrink-0 rounded border border-line bg-canvas px-1 text-[10.5px] text-ink-muted lg:inline">Enter</kbd>}
                       </button>
                     );
                   })}
@@ -293,21 +304,23 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
               ))
             )}
           </div>
-          <aside className="hidden min-w-0 flex-1 flex-col bg-canvas/60 p-4 lg:flex" aria-label="Preview">
+          <aside className="hidden min-w-0 flex-1 flex-col border-l border-line bg-canvas/70 p-4 lg:flex" aria-label="Preview">
             {current ? <Preview it={current} chatById={chatById} meId={me?.id ?? null} nameOf={nameOf} term={term} toDock={toDock} onOpen={(full) => void go(current, full)} /> : <p className="m-auto text-[13px] text-ink-subtle">Pick a result to see it here.</p>}
           </aside>
         </div>
-        <div className="hidden gap-4 border-t border-line px-4 py-2.5 text-[11.5px] text-ink-muted lg:flex">
-          <span>↑ ↓ move</span>
-          <span>Enter {toDock ? "open in quick chat" : "open"}</span>
-          {toDock && <span>Ctrl+Enter full page</span>}
-          <span>Tab next filter</span>
+        <div className="hidden shrink-0 items-center gap-4 border-t border-line px-5 py-2.5 text-[11.5px] text-ink-muted lg:flex">
+          <span><Key>↑</Key> <Key>↓</Key> move</span>
+          <span><Key>Enter</Key> {toDock ? "open in quick chat" : "open"}</span>
+          {toDock && <span><Key>Ctrl</Key>+<Key>Enter</Key> full page</span>}
+          <span><Key>Tab</Key> next scope</span>
         </div>
       </div>
     </div>,
     document.body,
   );
 }
+
+const Key = ({ children }: { children: React.ReactNode }) => <kbd className="rounded border border-line bg-canvas px-1 py-px text-[10.5px] font-medium text-ink-muted">{children}</kbd>;
 
 function PersonAvatar({ user, size }: { user: Person; size: number }) {
   return (

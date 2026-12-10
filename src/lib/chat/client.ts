@@ -73,10 +73,11 @@ interface State {
   presence: Record<string, Presence>;
   status: LiveStatus;
   /** The chat open in front (visible tab), if any. */
-  open: string | null;
+  /** Chats on screen in front (the Chat page's, the quick chat windows'). */
+  open: string[];
 }
 
-const EMPTY: State = { me: null, list: null, listError: false, threads: {}, replies: {}, pending: {}, details: {}, typing: {}, presence: {}, status: "off", open: null };
+const EMPTY: State = { me: null, list: null, listError: false, threads: {}, replies: {}, pending: {}, details: {}, typing: {}, presence: {}, status: "off", open: [] };
 let state: State = EMPTY;
 const listeners = new Set<() => void>();
 function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
@@ -650,7 +651,7 @@ function received(m: ChatMessage) {
   } else if (t) patchThread(m.chat_id, (cur) => ({ lastSeq: Math.max(cur.lastSeq, m.seq) }));
   const known = state.list?.some((c) => c.id === m.chat_id);
   if (!known) return void refreshList();
-  const reading = state.open === m.chat_id && document.visibilityState === "visible" && !t?.hasNewer;
+  const reading = state.open.includes(m.chat_id) && document.visibilityState === "visible" && !t?.hasNewer;
   patchSummary(m.chat_id, (c) => ({
     ...c,
     last_seq: Math.max(c.last_seq, m.seq),
@@ -696,7 +697,7 @@ function onEvent(e: ChatEvent) {
       return;
     case "chat":
       void refreshList();
-      if (state.details[e.chat_id] || state.open === e.chat_id) void loadDetails(e.chat_id);
+      if (state.details[e.chat_id] || state.open.includes(e.chat_id)) void loadDetails(e.chat_id);
       if (state.threads[e.chat_id]) void catchUp(e.chat_id);
       return;
     case "removed":
@@ -818,8 +819,10 @@ let hiddenSince = 0;
  */
 function resync(full = false) {
   void refreshList();
-  const open = state.open;
-  if (!open) return;
+  for (const open of state.open) void catchUpOpen(open, full);
+}
+
+function catchUpOpen(open: string, full: boolean) {
   void catchUp(open).then(async () => {
     if (!full) return;
     const t = state.threads[open];
@@ -871,7 +874,7 @@ export function startChat(me: string) {
   // Closing the tab (or leaving the site): say so at once instead of leaving the server to notice later.
   window.addEventListener("pagehide", (e) => {
     // The chat on screen stops counting as "open" (no push for 45 s otherwise): sent even as the tab goes.
-    if (state.open) navigator.sendBeacon?.(`/api/chats/${state.open}/viewing`, new Blob([JSON.stringify({ on: false })], { type: "application/json" }));
+    for (const id of state.open) navigator.sendBeacon?.(`/api/chats/${id}/viewing`, new Blob([JSON.stringify({ on: false })], { type: "application/json" }));
     if (e.persisted) return;
     void presenceChannel?.untrack();
     client?.disconnect();
@@ -904,21 +907,34 @@ export function stopChat() {
 
 /* ---------------- the chat open in front ---------------- */
 
-let viewingTimer: number | null = null;
-/** The chat on screen (null when none): read marks, no push for it while it's in front. */
-export function setOpenChat(chatId: string | null) {
-  if (state.open === chatId) return;
-  const prev = state.open;
-  set({ open: chatId });
-  if (viewingTimer) window.clearInterval(viewingTimer);
-  viewingTimer = null;
-  if (prev) void postJson(`/api/chats/${prev}/viewing`, { on: false });
-  if (!chatId) return;
-  const ping = () => {
-    if (document.visibilityState === "visible" && document.hasFocus()) void postJson(`/api/chats/${chatId}/viewing`, { on: true });
+const openHolds = new Map<string, { n: number; timer: number }>();
+/**
+ * A chat is on screen in front (the Chat page, a quick chat window): read marks, no push for it while it
+ * is. Several can be at once; each holder calls the returned release when it closes or goes to the back.
+ */
+export function holdOpenChat(chatId: string): () => void {
+  const held = openHolds.get(chatId);
+  if (held) held.n += 1;
+  else {
+    const ping = () => {
+      if (document.visibilityState === "visible" && document.hasFocus()) void postJson(`/api/chats/${chatId}/viewing`, { on: true });
+    };
+    ping();
+    openHolds.set(chatId, { n: 1, timer: window.setInterval(ping, 30_000) });
+    set({ open: [...state.open, chatId] });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const h = openHolds.get(chatId);
+    if (!h) return;
+    if (--h.n > 0) return;
+    window.clearInterval(h.timer);
+    openHolds.delete(chatId);
+    set({ open: state.open.filter((id) => id !== chatId) });
+    void postJson(`/api/chats/${chatId}/viewing`, { on: false });
   };
-  ping();
-  viewingTimer = window.setInterval(ping, 30_000);
 }
 
 /* ---------------- search ---------------- */

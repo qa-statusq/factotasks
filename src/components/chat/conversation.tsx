@@ -9,7 +9,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { AttachmentViewer } from "@/components/attachment-viewer-lazy";
 import { IconBack, IconCalendar, IconChevronDown, IconChevronRight, IconDash, IconExternal, IconMore, IconSearch, IconX } from "@/components/ui/icons";
-import { CHAT_KEEP, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, setOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
+import { CHAT_KEEP, consumeFocus, jumpTo, trimThread, loadChat, loadDetails, loadNewer, loadOlder, markRead, searchMessages, holdOpenChat, useChatStore, type PendingMessage } from "@/lib/chat/client";
 import { chatTitle, CHAT_LIMITS, type ChatAttachment, type ChatExtras, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
 import type { TaskAttachment } from "@/lib/types";
 import { ChatAvatar, agoText, dayLabel, isRunTail, istDay, lastSeenText, personName, sameAuthorRun, whenText, useMemberMap } from "@/components/chat/chat-ui";
@@ -81,10 +81,7 @@ export function Conversation({
     void loadDetails(chatId);
   }, [chatId]);
   // This chat is the one on screen while the tab is in front (read marks, no push for it).
-  useEffect(() => {
-    setOpenChat(inFront ? chatId : null);
-  }, [chatId, inFront]);
-  useEffect(() => () => setOpenChat(null), []);
+  useEffect(() => (inFront ? holdOpenChat(chatId) : undefined), [chatId, inFront]);
 
   // Where "New messages" goes: what was unread when the chat opened (kept while it stays open).
   const [unreadFrom, setUnreadFrom] = useState<number | null>(() => (summary ? summary.last_read_seq : null));
@@ -371,23 +368,23 @@ export function Conversation({
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       {dock ? (
-        <header className="flex h-[52px] shrink-0 items-center gap-2.5 bg-ink pl-3 pr-1.5 text-on-ink">
-          {summary && <ChatAvatar chat={summary} size={30} online={otherLive} />}
+        <header className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-line bg-surface pl-3 pr-1.5">
+          {summary && <ChatAvatar chat={summary} size={32} online={otherLive} />}
           <button type="button" onClick={dock.onOpenFull} className="min-w-0 flex-1 text-left" aria-label={`${title} — open in Chat`} title="Open in Chat">
-            <span className="block truncate text-[13.5px] font-semibold">{title}</span>
+            <span className="block truncate text-[13.5px] font-semibold text-ink">{title}</span>
             {typingIds.length ? (
-              <span className="block truncate text-[11.5px] text-emerald-300">typing…</span>
+              <span className="block truncate text-[11.5px] font-medium text-emerald-700">typing…</span>
             ) : (
-              subtitle && <span className={cn("block truncate text-[11.5px]", otherLive === "online" ? "text-emerald-300" : "text-on-ink/70")}>{subtitle}</span>
+              subtitle && <span className={cn("block truncate text-[11.5px]", otherLive === "online" ? "font-medium text-emerald-700" : "text-ink-muted")}>{subtitle}</span>
             )}
           </button>
-          <button type="button" onClick={dock.onOpenFull} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Open in Chat" title="Open in Chat">
+          <button type="button" onClick={dock.onOpenFull} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Open in Chat" title="Open in Chat">
             <IconExternal size={15} />
           </button>
-          <button type="button" onClick={dock.onMinimise} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Minimise" title="Minimise">
+          <button type="button" onClick={dock.onMinimise} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Minimise" title="Minimise">
             <IconDash size={16} />
           </button>
-          <button type="button" onClick={dock.onClose} className="grid h-8 w-8 place-items-center rounded-lg text-on-ink/75 hover:bg-on-ink/10 hover:text-on-ink" aria-label="Close" title="Close">
+          <button type="button" onClick={dock.onClose} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Close" title="Close">
             <IconX size={15} />
           </button>
         </header>

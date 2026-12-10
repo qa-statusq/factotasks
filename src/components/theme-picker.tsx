@@ -13,7 +13,7 @@ const OPTIONS: { value: Theme; label: string; hint: string; icon: typeof IconSun
 /** A miniature of the panel in one palette — fixed colours, so each tile shows its theme whatever is active. */
 function Preview({ dark }: { dark: boolean }) {
   const c = dark
-    ? { canvas: "#0e0f11", surface: "#17181b", line: "#2a2c31", ink: "#ededef", muted: "#45484f", chip: "color-mix(in oklab, #10b981 22%, #17181b)", chipInk: "#6ee7b7" }
+    ? { canvas: "#202124", surface: "#26272a", line: "#383b3f", ink: "#dcdcdc", muted: "#4e5156", chip: "color-mix(in oklab, #10b981 22%, #26272a)", chipInk: "#6ee7b7" }
     : { canvas: "#f7f7f5", surface: "#ffffff", line: "#e7e6e2", ink: "#1c1c1a", muted: "#d3d3cc", chip: "#ecfdf5", chipInk: "#047857" };
   return (
     <div className="flex h-full w-full gap-1.5 p-2" style={{ background: c.canvas }}>

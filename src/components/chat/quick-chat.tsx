@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
@@ -8,7 +8,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { Spinner } from "@/components/ui/misc";
 import { IconApps, IconBellOff, IconChat, IconChevronDown, IconCircleDot, IconExternal, IconPin, IconPlus, IconSearch, IconUser, IconUsers, IconX } from "@/components/ui/icons";
 import { chatIsMuted, prefetchChat, refreshList, unreadTotal, useChatStore } from "@/lib/chat/client";
-import { clearDockJump, closeDockChat, minimiseDockChat, openInDock, pruneDock, setDockPanel, toggleDockPanel, useDock } from "@/lib/chat/dock";
+import { clearDockJump, closeDockChat, openInDock, pruneDock, setDockMin, setDockPanel, useDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatSummary } from "@/lib/chat/types";
 import type { UserBrief } from "@/lib/types";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
@@ -26,11 +26,18 @@ const FILTERS: { value: Filter; label: string; icon: React.ReactNode }[] = [
 ];
 
 const counts = (c: ChatSummary) => c.unread > 0 && (!chatIsMuted(c) || c.mentioned);
-const shell = "pointer-events-auto rounded-t-2xl bg-surface shadow-[0_10px_40px_rgba(15,15,14,0.18)] ring-1 ring-ink/[0.08]";
+const shell = "pointer-events-auto rounded-t-2xl bg-surface shadow-[0_12px_40px_rgba(15,15,14,0.16)] ring-1 ring-ink/[0.08]";
+const WIN_W = 340;
+const MIN_W = 228;
+const GAP = 10;
+const OUT_MS = 130;
+// Full-screen pages (the meeting deck, print views) never show the dock.
+const NO_DOCK = /^\/chat(\/|$)|\/(present|print)(\/|$)/;
 
 /**
- * Quick chat (desktop, every page but /chat): a bar in the bottom-right corner that opens the chat list,
- * one chat in a small window beside it and minimised chats as tabs. Alt+Q opens / closes the list.
+ * Quick chat (desktop, every page but /chat): a bar in the bottom-right corner opens the chat list; chats
+ * open side by side beside it (up to three — a fourth closes the one used least recently), each can fold
+ * down to its title bar. What doesn't fit the screen folds (oldest first). Alt+Q opens / closes the list.
  */
 export function QuickChatDock() {
   const pathname = usePathname();
@@ -39,55 +46,102 @@ export function QuickChatDock() {
   const dock = useDock();
   const list = useChatStore((s) => s.list);
   const [newOpen, setNewOpen] = useState(false);
-  const hidden = !me || me.chat === false || pathname === "/chat" || pathname.startsWith("/chat/");
+  const [closing, setClosing] = useState(false);
+  const [vw, setVw] = useState(1440);
+  const rightRef = useRef<HTMLDivElement | null>(null);
+  const hidden = !me || me.chat === false || NO_DOCK.test(pathname);
 
-  // Chats I left or that were removed drop out of the dock.
   useEffect(() => {
     if (list) pruneDock(new Set(list.map((c) => c.id)));
   }, [list]);
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+
+  // The list sinks away before it goes (the bar then rises in its place).
+  const closePanel = useCallback(() => {
+    setClosing(true);
+    window.setTimeout(() => {
+      setDockPanel(false);
+      setClosing(false);
+    }, OUT_MS);
+  }, []);
 
   useEffect(() => {
     if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyQ") {
         e.preventDefault();
-        toggleDockPanel();
+        if (dockPanelOpen()) closePanel();
+        else setDockPanel(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hidden]);
+  }, [hidden, closePanel]);
+
+  // The page's floating buttons (scroll to top) sit above whatever is in the corner.
+  useEffect(() => {
+    const root = document.documentElement;
+    const el = rightRef.current;
+    if (hidden || !el) {
+      root.style.removeProperty("--dock-h");
+      return;
+    }
+    const ro = new ResizeObserver(() => root.style.setProperty("--dock-h", `${Math.round(el.getBoundingClientRect().height) + 8}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--dock-h");
+    };
+  }, [hidden, dock.panel]);
+
+  // Room beside the list: newest windows stay open, older ones fold to their title bar, the rest wait off screen.
+  const layout = useMemo(() => {
+    let room = vw - 256 - 40 - (dock.panel ? 380 : 264);
+    const out = new Map<string, "open" | "min" | "off">();
+    for (const w of [...dock.wins].reverse()) {
+      if (!w.min && room >= WIN_W + GAP) {
+        out.set(w.id, "open");
+        room -= WIN_W + GAP;
+      } else if (room >= MIN_W + GAP) {
+        out.set(w.id, "min");
+        room -= MIN_W + GAP;
+      } else out.set(w.id, "off");
+    }
+    return out;
+  }, [dock.wins, dock.panel, vw]);
 
   if (hidden) return null;
-  const openFull = (id: string) => {
+  const openFull = (id: string, q = "") => {
     closeDockChat(id);
-    router.push(`/chat/${id}`);
+    router.push(`/chat/${id}${q}`);
   };
 
   return (
-    <div className="pointer-events-none fixed bottom-0 right-5 z-40 hidden items-end gap-2.5 lg:flex">
-      {dock.open && (
-        <section aria-label="Quick chat window" className={cn(shell, "flex h-[min(520px,calc(100dvh-96px))] w-[360px] flex-col overflow-hidden")}>
-          <Conversation
-            key={dock.open}
-            chatId={dock.open}
-            jumpSeq={dock.jump?.chatId === dock.open ? dock.jump.seq : null}
-            onJumped={clearDockJump}
-            onBack={minimiseDockChat}
-            onDetails={() => openFull(dock.open!)}
-            onOpenThread={(root) => {
-              const id = dock.open!;
-              closeDockChat(id);
-              router.push(`/chat/${id}?thread=${root}`);
-            }}
-            dock={{ onOpenFull: () => openFull(dock.open!), onMinimise: minimiseDockChat, onClose: () => closeDockChat(dock.open!) }}
+    <div className="pointer-events-none fixed bottom-0 right-5 z-40 hidden items-end gap-2.5 print:hidden lg:flex">
+      {dock.wins.map((w) => {
+        const shown = layout.get(w.id);
+        if (shown === "off") return null;
+        const chat = list?.find((c) => c.id === w.id) ?? null;
+        return (
+          <DockWindowFrame
+            key={w.id}
+            id={w.id}
+            chat={chat}
+            folded={shown === "min"}
+            focusAt={dock.focus?.chatId === w.id ? dock.focus.at : 0}
+            jumpSeq={dock.jump?.chatId === w.id ? dock.jump.seq : null}
+            onOpenFull={(q) => openFull(w.id, q)}
           />
-        </section>
-      )}
-      {dock.tabs.map((id) => (
-        <DockTab key={id} chat={list?.find((c) => c.id === id) ?? null} id={id} />
-      ))}
-      {dock.panel ? <DockPanel onNew={() => setNewOpen(true)} activeId={dock.open} /> : <DockBar />}
+        );
+      })}
+      <div ref={rightRef} className="pointer-events-auto">
+        {dock.panel ? <DockPanel onNew={() => setNewOpen(true)} onClose={closePanel} closing={closing} /> : <DockBar />}
+      </div>
       {newOpen && (
         <div className="pointer-events-auto">
           <NewChat onClose={() => setNewOpen(false)} onOpened={(id) => openInDock(id)} />
@@ -97,7 +151,9 @@ export function QuickChatDock() {
   );
 }
 
-/** Closed: one slim bar with who's online and the unread count. */
+const dockPanelOpen = () => document.querySelector('section[aria-label="Quick chat"]') !== null;
+
+/** Closed: one quiet bar with who's online and the unread count. */
 function DockBar() {
   const { me } = useSession();
   const list = useChatStore((s) => s.list);
@@ -113,45 +169,94 @@ function DockBar() {
       onClick={() => setDockPanel(true)}
       title="Quick chat (Alt+Q)"
       aria-label={unread ? `Quick chat, ${unread} unread` : "Quick chat"}
-      className="pointer-events-auto flex h-[50px] w-[300px] items-center gap-2.5 rounded-t-2xl bg-ink px-4 text-on-ink shadow-[0_10px_30px_rgba(15,15,14,0.25)] transition-transform hover:-translate-y-0.5"
+      className={cn(shell, "flex h-12 w-[264px] animate-dock-in items-center gap-2.5 px-3.5 text-ink group transition-[background-color,box-shadow] duration-150 hover:bg-canvas hover:shadow-[0_10px_32px_rgba(15,15,14,0.16)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink/30 motion-reduce:animate-none")}
     >
-      <IconChat size={19} />
-      <span className="flex-1 text-left text-[14px] font-semibold">Quick chat</span>
+      <span className="grid h-7 w-7 place-items-center rounded-full bg-ink/[0.06] text-ink-muted transition-colors group-hover:bg-ink/[0.1] group-hover:text-ink">
+        <IconChat size={16} />
+      </span>
+      <span className="flex-1 text-left text-[13.5px] font-semibold">Quick chat</span>
       {online.length > 0 && (
         <span className="flex" aria-label={`${online.length} online`}>
           {online.map((c, i) => (
-            <span key={c.id} className={cn("rounded-full ring-2 ring-ink", i > 0 && "-ml-2")}>
-              <ChatAvatar chat={c} size={24} />
+            <span key={c.id} className={cn("rounded-full ring-2 ring-surface", i > 0 && "-ml-2")}>
+              <ChatAvatar chat={c} size={22} />
             </span>
           ))}
         </span>
       )}
-      {unread > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold tabular-nums text-white">{unread > 99 ? "99+" : unread}</span>}
+      {unread > 0 && (
+        <span key={unread} className="grid h-5 min-w-5 animate-bump place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold tabular-nums text-white">
+          {unread > 99 ? "99+" : unread}
+        </span>
+      )}
     </button>
   );
 }
 
-/** A minimised chat: click to open it again, × to drop it. */
-function DockTab({ id, chat }: { id: string; chat: ChatSummary | null }) {
+/** One chat beside the list: the whole conversation, or folded down to its title bar. */
+function DockWindowFrame({ id, chat, folded, focusAt, jumpSeq, onOpenFull }: { id: string; chat: ChatSummary | null; folded: boolean; focusAt: number; jumpSeq: number | null; onOpenFull: (q?: string) => void }) {
   const { me } = useSession();
-  if (!chat) return null;
-  const title = chatTitle(chat, me?.id);
+  const [leaving, setLeaving] = useState(false);
+  const box = useRef<HTMLElement | null>(null);
+  const close = () => {
+    setLeaving(true);
+    window.setTimeout(() => closeDockChat(id), OUT_MS);
+  };
+  // Opened (or picked again from the list): its message box takes the focus, and an already open one glows once.
+  useEffect(() => {
+    if (!focusAt || folded) return;
+    const t = window.setTimeout(() => box.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true }), 60);
+    // A short glow (Web Animations: no re-render, transform-free, ends by itself).
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      box.current?.animate([{ outline: "3px solid color-mix(in srgb, var(--color-ink) 22%, transparent)" }, { outline: "3px solid transparent" }], { duration: 700, easing: "ease-out" });
+    return () => window.clearTimeout(t);
+  }, [focusAt, folded]);
+  const title = chat ? chatTitle(chat, me?.id) : "Chat";
+
+  if (folded) {
+    return (
+      <div className={cn(shell, "group flex h-12 w-[228px] items-center rounded-t-xl", leaving ? "animate-dock-out" : "animate-dock-in", "motion-reduce:animate-none")}>
+        <button type="button" onClick={() => setDockMin(id, false)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 pr-1 text-left" title={`Open ${title}`}>
+          {chat && <ChatAvatar chat={chat} size={28} />}
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{title}</span>
+          {chat && counts(chat) && (
+            <span key={chat.unread} className="grid h-[18px] min-w-[18px] animate-bump place-items-center rounded-full bg-red-600 px-1 text-[10.5px] font-bold text-white">
+              {chat.unread > 99 ? "99+" : chat.unread}
+            </span>
+          )}
+        </button>
+        <button type="button" onClick={close} aria-label={`Close ${title}`} className="mr-1.5 grid h-7 w-7 place-items-center rounded-md text-ink-subtle hover:bg-canvas hover:text-ink">
+          <IconX size={13} />
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className={cn(shell, "group flex h-[42px] max-w-[200px] items-center rounded-t-xl")}>
-      <button type="button" onClick={() => openInDock(id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-1.5 pr-1 text-left" title={title}>
-        <ChatAvatar chat={chat} size={28} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{title}</span>
-        {counts(chat) && <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-600 px-1 text-[10.5px] font-bold text-white">{chat.unread > 99 ? "99+" : chat.unread}</span>}
-      </button>
-      <button type="button" onClick={() => closeDockChat(id)} aria-label={`Close ${title}`} className="mr-1 grid h-7 w-7 place-items-center rounded-md text-ink-subtle opacity-0 hover:bg-canvas hover:text-ink focus-visible:opacity-100 group-hover:opacity-100">
-        <IconX size={13} />
-      </button>
-    </div>
+    <section
+      ref={box}
+      aria-label={`Chat with ${title}`}
+      className={cn(
+        shell,
+        "flex h-[min(520px,calc(100dvh-96px))] w-[340px] flex-col overflow-hidden",
+        leaving ? "animate-dock-out" : "animate-dock-in",
+        "motion-reduce:animate-none",
+      )}
+    >
+      <Conversation
+        chatId={id}
+        jumpSeq={jumpSeq}
+        onJumped={clearDockJump}
+        onBack={() => setDockMin(id, true)}
+        onDetails={() => onOpenFull()}
+        onOpenThread={(root) => onOpenFull(`?thread=${root}`)}
+        dock={{ onOpenFull: () => onOpenFull(), onMinimise: () => setDockMin(id, true), onClose: close }}
+      />
+    </section>
   );
 }
 
 /** Open: the chat list with a search box and one filter (All / Unread / People / Groups / Apps). */
-function DockPanel({ onNew, activeId }: { onNew: () => void; activeId: string | null }) {
+function DockPanel({ onNew, onClose, closing }: { onNew: () => void; onClose: () => void; closing: boolean }) {
   const router = useRouter();
   const { me } = useSession();
   const list = useChatStore((s) => s.list);
@@ -186,10 +291,10 @@ function DockPanel({ onNew, activeId }: { onNew: () => void; activeId: string | 
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();
-          setDockPanel(false);
+          onClose();
         }
       }}
-      className={cn(shell, "flex h-[min(600px,calc(100dvh-80px))] w-[380px] flex-col overflow-hidden")}
+      className={cn(shell, "flex h-[min(600px,calc(100dvh-80px))] w-[380px] flex-col overflow-hidden motion-reduce:animate-none", closing ? "animate-dock-out" : "animate-dock-in")}
     >
       <header className="flex items-center gap-1 pb-2.5 pl-4 pr-2 pt-3">
         <h2 className="flex-1 text-[16.5px] font-bold text-ink">Quick chat</h2>
@@ -199,7 +304,7 @@ function DockPanel({ onNew, activeId }: { onNew: () => void; activeId: string | 
         <button type="button" onClick={() => router.push("/chat")} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Open Chat" title="Open Chat">
           <IconExternal size={15} />
         </button>
-        <button type="button" onClick={() => setDockPanel(false)} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Close quick chat" title="Close (Alt+Q)">
+        <button type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Close quick chat" title="Close (Alt+Q)">
           <IconChevronDown size={17} />
         </button>
       </header>
@@ -283,11 +388,11 @@ function DockPanel({ onNew, activeId }: { onNew: () => void; activeId: string | 
           <>
             {pinned.length > 0 && <Heading>Pinned</Heading>}
             {pinned.map((c) => (
-              <DockRow key={c.id} chat={c} active={c.id === activeId} meId={me?.id ?? null} nameOf={nameOf} />
+              <DockRow key={c.id} chat={c} meId={me?.id ?? null} nameOf={nameOf} />
             ))}
             {pinned.length > 0 && recent.length > 0 && <Heading>Recent</Heading>}
             {recent.map((c) => (
-              <DockRow key={c.id} chat={c} active={c.id === activeId} meId={me?.id ?? null} nameOf={nameOf} />
+              <DockRow key={c.id} chat={c} meId={me?.id ?? null} nameOf={nameOf} />
             ))}
           </>
         )}
@@ -300,7 +405,7 @@ const Heading = ({ children }: { children: React.ReactNode }) => <div className=
 
 let hoverTimer = 0;
 
-function DockRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: boolean; meId: string | null; nameOf: (id: string | null) => string }) {
+function DockRow({ chat, meId, nameOf }: { chat: ChatSummary; meId: string | null; nameOf: (id: string | null) => string }) {
   const muted = chatIsMuted(chat);
   const bold = counts(chat);
   const title = chatTitle(chat, meId ?? undefined);
@@ -317,7 +422,7 @@ function DockRow({ chat, active, meId, nameOf }: { chat: ChatSummary; active: bo
       onMouseLeave={() => window.clearTimeout(hoverTimer)}
       onFocus={() => prefetchChat(chat.id)}
       aria-label={`${title}${live === "online" ? ", online" : ""}${chat.unread ? `, ${chat.unread} unread` : ""}`}
-      className={cn("flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors", active ? "bg-brand-50 dark:bg-ink/[0.08]" : "hover:bg-ink/[0.04]")}
+      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-ink/[0.04] active:bg-ink/[0.07]"
     >
       <ChatAvatar chat={chat} size={38} online={live === "online" ? "online" : undefined} />
       <span className="min-w-0 flex-1">

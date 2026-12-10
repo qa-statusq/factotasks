@@ -147,11 +147,16 @@ T-n"; app groups show the next
   "Seen by". Quote replies: `chat_messages.reply_to` (Reply in hover toolbar / menu, swipe right on phones; tap a quote to jump).
   Without 054 everything falls back quietly (presence-guess ticks, quote dropped). A jump (`thread.focus` / `?m=`) is one-shot:
   `consumeFocus` after the flash and the page drops `?m=`.
-- Quick chat (desktop, every page but /chat; `components/chat/quick-chat.tsx`, state in `lib/chat/dock.ts`, localStorage
-  `ft_quick_chat`): bar bottom-right -> panel with one segmented filter (All/Unread/People/Groups/Apps) -> one chat in a
-  360 px window (`Conversation` with `dock` = compact header) + up to 3 minimised tabs; Alt+Q. Ctrl/⌘+K is global
-  (`ChatSearchHost` in the app shell): chats, people, messages, files (`/api/chats/search?files=1`, file names) with filters
-  and a preview; Enter opens in the dock on desktop pages, Ctrl+Enter / on /chat the full page.
+- Quick chat (desktop, every page but /chat, /present, /print; `components/chat/quick-chat.tsx`, state in `lib/chat/dock.ts`,
+  localStorage `ft_quick_chat` = {panel, wins:[{id,min,used}]}): a quiet bar bottom-right -> list with one segmented filter
+  (All/Unread/People/Groups/Apps; open chats are NOT highlighted) -> up to 3 chats side by side (340 px windows; a 4th closes the
+  least recently used; narrow screens fold the older ones to title bars); open/close animate (`dock-in`/`dock-out`); Alt+Q.
+  Each open window holds the chat "viewing" via `holdOpenChat` (client.ts; `state.open` is a list). The dock publishes its
+  height as `--dock-h` so the scroll-to-top button sits above it. Ctrl/⌘+K is global (`ChatSearchHost` in the app shell):
+  scopes on the left (Everything/People/Groups/Apps/Messages/Files with counts, Tab cycles), results, preview on the right;
+  files = `/api/chats/search?files=1`; Enter opens in the dock on desktop pages, Ctrl+Enter / on /chat the full page.
+- Dark theme (`scripts/gen-dark-theme.mjs` -> `theme-dark.css`) uses Zoho-like neutral greys: page #202124, cards #26272a,
+  lines #383b3f, text #dcdcdc / #b4b4b4 / #919296.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.
 - Recording starts behind a check dialog (`components/record-check.tsx`): screen preview, mic level, system audio

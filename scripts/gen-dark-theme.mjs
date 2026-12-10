@@ -5,40 +5,42 @@ const theme = readFileSync(new URL("../node_modules/tailwindcss/theme.css", impo
 const val = (hue, s) => theme.match(new RegExp(`--color-${hue}-${s}:\s*([^;]+);`))[1].trim();
 const NL = String.fromCharCode(10), BS = String.fromCharCode(92);
 const HUES = ["red", "amber", "emerald", "sky", "blue", "violet", "indigo", "orange", "teal", "rose", "slate", "green", "yellow", "purple", "pink", "cyan", "lime"];
-const BASE = "#17181b"; // the dark surface the tints sit on (Graphite)
+const BASE = "#26272a"; // the dark surface the tints sit on
+// Soft dark (like Zoho's): a grey page, slightly lifted cards, visible lines and off-white text — no pure
+// black or white, so long reading doesn't glare. Muted / subtle text still pass 4.5:1 on the cards.
 const tokens = `
   color-scheme: dark;
-  --color-canvas: #0e0f11;
-  --color-surface: #17181b;
-  --color-line: #2a2c31;
-  --color-ink: #ededef;
-  --color-ink-muted: #a3a6ad;
-  --color-ink-subtle: #7b7f87;
-  --color-on-ink: #0e0f11;
-  --color-ink-hover: #d6d7db;
-  --color-toast: #26282d;
-  --color-chrome: rgba(14, 15, 17, 0.96);
-  --color-select: rgba(237, 237, 239, 0.18);
-  --color-scroll: #3a3d43;
-  --color-scroll-hover: #4d5057;
-  --color-chat-bg: #0e0f11;
-  --color-chat-in: #1c1d21;
-  --color-chat-mine: #1f3354;
-  --color-chat-mine-line: #2c4673;
-  --color-chat-doodle: #1b1d21;
-  --color-brand-50: #1f2125;
-  --color-brand-100: #25272c;
-  --color-brand-200: #31343a;
-  --color-brand-300: #45484f;
-  --color-brand-400: #7b7f87;
-  --color-brand-500: #a3a6ad;
-  --color-brand-600: #ededef;
-  --color-brand-700: #f5f5f6;
-  --color-brand-800: #fafafa;
-  --color-brand-900: #ededef;
-  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
-  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --shadow-pop: 0 28px 64px -20px rgba(0, 0, 0, 0.75), 0 10px 24px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --color-canvas: #202124;
+  --color-surface: #26272a;
+  --color-line: #383b3f;
+  --color-ink: #dcdcdc;
+  --color-ink-muted: #b4b4b4;
+  --color-ink-subtle: #919296;
+  --color-on-ink: #202124;
+  --color-ink-hover: #c8c8c8;
+  --color-toast: #303236;
+  --color-chrome: rgba(32, 33, 36, 0.96);
+  --color-select: rgba(220, 220, 220, 0.16);
+  --color-scroll: #45484c;
+  --color-scroll-hover: #56595e;
+  --color-chat-bg: #1e1f22;
+  --color-chat-in: #2c2e31;
+  --color-chat-mine: #283a58;
+  --color-chat-mine-line: #34496f;
+  --color-chat-doodle: #27292c;
+  --color-brand-50: #2b2d30;
+  --color-brand-100: #313337;
+  --color-brand-200: #3b3e42;
+  --color-brand-300: #4e5156;
+  --color-brand-400: #919296;
+  --color-brand-500: #b4b4b4;
+  --color-brand-600: #dcdcdc;
+  --color-brand-700: #e6e6e6;
+  --color-brand-800: #eeeeee;
+  --color-brand-900: #dcdcdc;
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 28px 64px -20px rgba(0, 0, 0, 0.6), 0 10px 24px -10px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.07);
 ` + HUES.map((h) => {
   const c500 = val(h, 500);
   return [
