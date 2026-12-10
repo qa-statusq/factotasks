@@ -80,7 +80,10 @@ const list = (ts: DigestTask[], n: number, due = false) => {
 
 /** Anything happened to this app this week? (Overdue / on-hold alone don't make a digest.) */
 export function hasActivity(w: AppWeek): boolean {
-  return w.done.length > 0 || w.released.length > 0 || w.created > 0;
+  // Something happened this week AND there is something worth saying (a new task alone isn't a post).
+  const moved = w.done.length > 0 || w.released.length > 0 || w.created > 0;
+  const toSay = w.done.length > 0 || w.released.length > 0 || w.overdue.length > 0 || w.onHold.length > 0 || w.dueNext.length > 0;
+  return moved && toSay;
 }
 
 /**
@@ -90,7 +93,7 @@ export function hasActivity(w: AppWeek): boolean {
 export function composeDigest(w: AppWeek, win: Pick<DigestWindow, "monday">, summary?: string | null): string {
   const lines = [`📊 ${w.app} — week of ${fmtYmd(win.monday)}.`];
   if (summary?.trim()) lines.push(summary.trim().replace(/\s+/g, " ").slice(0, 200).replace(/([^.!?])$/, "$1."));
-  lines.push(w.done.length ? `✅ Done: ${w.done.length} — ${list(w.done, 5)}.` : "✅ Done: none this week.");
+  if (w.done.length) lines.push(`✅ Done: ${w.done.length} — ${list(w.done, 5)}.`);
   if (w.released.length) lines.push(`🚀 Released: ${w.released.map((r) => `${PLATFORM_META[r.platform].label} ${r.version}`).join(", ")}.`);
   if (w.overdue.length) lines.push(`⏰ Overdue: ${w.overdue.length} — ${list(w.overdue, 3, true)}.`);
   if (w.onHold.length) lines.push(`⏸️ On hold: ${w.onHold.length} — ${list(w.onHold, 3)}.`);

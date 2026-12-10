@@ -82,5 +82,7 @@ describe("weekly digest", () => {
   it("skips an app with nothing done, released or created", () => {
     expect(hasActivity(week)).toBe(true);
     expect(hasActivity({ ...week, done: [], released: [], created: 0 })).toBe(false);
+    // A new task but nothing to report: no post.
+    expect(hasActivity({ ...week, done: [], released: [], overdue: [], onHold: [], dueNext: [], created: 3 })).toBe(false);
   });
 });
