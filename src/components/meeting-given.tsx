@@ -26,6 +26,7 @@ import type { MomView } from "@/lib/mom";
 import type { TaskCard } from "@/lib/types";
 import { MomCard } from "@/components/meeting-mom";
 import { SectionBoundary } from "@/components/section-boundary";
+import { splitNames } from "@/lib/person-match";
 
 // The MOM mail (render + editor) lives in ./meeting-mom; re-exported for existing imports.
 export { renderMom } from "@/components/meeting-mom";
@@ -164,16 +165,15 @@ function GivenTasksCard({
 
   // An action item's owner (a name from the meeting's people) becomes the assignee; none named = nobody yet
   // (never the admin who happens to click). Its spoken deadline goes into the description.
+  // "Sanket Santoki, Kashish Shah" (an action item given to several people) → every one of them.
   const ownerIds = (owner?: string | null) => {
-    if (!owner) return [];
-    const n = owner.trim().toLowerCase();
-    const p = data.people.find(
-      (x) =>
-        x.name.trim().toLowerCase() === n ||
-        [x.first_name, x.last_name].filter(Boolean).join(" ").toLowerCase() ===
-          n,
-    );
-    return p ? [p.id] : [];
+    const out: string[] = [];
+    for (const name of splitNames(owner ?? "")) {
+      const n = name.toLowerCase();
+      const p = data.people.find((x) => x.name.trim().toLowerCase() === n || [x.first_name, x.last_name].filter(Boolean).join(" ").toLowerCase() === n);
+      if (p && !out.includes(p.id)) out.push(p.id);
+    }
+    return out;
   };
   const addTask = (prefill?: {
     title?: string;

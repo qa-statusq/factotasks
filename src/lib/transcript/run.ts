@@ -6,6 +6,7 @@ import type { RecordingTopic, RecordingTranscript, TranscriptActionItem } from "
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { LANGUAGE } from "./language";
+import { matchPeople, matchPerson } from "@/lib/person-match";
 import { safeText } from "@/lib/safe-text";
 import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 
@@ -276,7 +277,7 @@ const RULES = [
   "Give each point enough context to be understood in ONE read by someone who was not in the meeting: WHAT exactly, WHERE (which screen, report, module or app), and the condition, reason or expected result when it was said. Slightly detailed, never padded.",
   'One point = one thing to do or one decision. Specific and complete: start a task with a verb ("Add Gujarati and Hindi translations to the Play Store listing of InOut"); state a decision plainly with its reason when one was given ("Rotational shift will not be added for now, as no client has asked for it").',
   'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name or a person\'s name.',
-  "owner: ONLY when the meeting clearly says who will do it — the person is named or directly addressed for that task — AND that person is in the meeting's people list below; write the name exactly as in the list. If it isn't clear, or the person isn't in the list, null. Never guess an owner.",
+  "owner: ONLY when the meeting clearly says who will do it — named or directly addressed for that task — AND they are in the meeting's people list below; write each name exactly as in the list. When the task is given to SEVERAL people, write ALL of them, comma-separated (\"Sanket Santoki, Kashish Shah\"). If it isn't clear, or a person isn't in the list, leave that person out (null when nobody is left). Never guess an owner.",
   "app: ONLY when the point is clearly about one specific app that was named for it, and that app is in the meeting's app list below; write it exactly as in the list. A point about several apps, the team, marketing in general, or anything unclear: null. Never put an app on every point.",
   'due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
@@ -357,7 +358,7 @@ const ITEM_PROPS = {
   kind: { type: "STRING", enum: ["task", "decision"] },
   text: { type: "STRING", description: "One simple English sentence with its context (what, where)." },
   app: { type: "STRING", nullable: true, description: "Exactly one app name from the list, or null." },
-  owner: { type: "STRING", nullable: true, description: "Exactly one person's name from the list, or null." },
+  owner: { type: "STRING", nullable: true, description: "The name(s) from the list, comma-separated when several people were given the task, or null." },
   due: { type: "STRING", nullable: true, description: 'The deadline as said, e.g. "Friday", or null.' },
   title: { type: "STRING", description: "Tasks: a short task title starting with a verb. Decisions: empty." },
   description: { type: "STRING", description: "Tasks: 1-3 sentences of details heard, or empty. Decisions: empty." },
@@ -406,28 +407,6 @@ const ITEMS_SCHEMA = {
 };
 
 const EMPTY = /^(null|none|unknown|n\/a|-|team|everyone|all)$/i;
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^\p{L}\s]/gu, " ")
-    .replace(/\b(bhai|ben|sir|madam|mam|ji)\b/g, " ")
-    .replace(/(bhai|ben)$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-/** A name the AI gave → one of the meeting's people, or null (never a person outside the meeting). */
-function matchPerson(raw: string, people: string[]): string | null {
-  const n = norm(raw);
-  if (!n) return null;
-  const exact = people.find((p) => norm(p) === n);
-  if (exact) return exact;
-  // "Kishan" / "Kishanbhai" → the only person whose first name is Kishan.
-  const first = n.split(" ")[0];
-  const byFirst = people.filter((p) => norm(p).split(" ")[0] === first);
-  if (byFirst.length === 1 && (n === first || norm(byFirst[0]).startsWith(n))) return byFirst[0];
-  return null;
-}
 function matchApp(raw: string, apps: string[]): string | null {
   const n = raw.trim().toLowerCase();
   return apps.find((a) => a.toLowerCase() === n) ?? null;
@@ -460,7 +439,8 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const ownerRaw = a?.owner ? String(a.owner).trim() : "";
-    const owner = ownerRaw && !EMPTY.test(ownerRaw) ? matchPerson(ownerRaw, info.people) : null;
+    // One or several people ("Sanket, Kashish"): each must be one of the meeting's people; kept as "A, B".
+    const owner = ownerRaw && !EMPTY.test(ownerRaw) ? matchPeople(ownerRaw, info.people).join(", ") || null : null;
     const dueRaw = a?.due ? String(a.due).trim().slice(0, 40) : "";
     const kind = a?.kind === "decision" ? "decision" : "task";
     const item: Item = { kind, text, app, owner, due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null };

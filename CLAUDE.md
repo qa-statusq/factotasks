@@ -97,7 +97,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   Driven in the background by `components/transcript-runner` (any open tab, one per browser) and by the store-check cron
   (`advanceIdle`) when no tab is open. `lib/gemini.ts`: minimal thinking; a busy/slow model hands over to the next at once; 429 rotates keys.
 - Voice tasks (`components/meeting-voice-tasks`, `lib/task-drafts.ts`, `/api/meetings/[id]/task-drafts`): admins and MOM editors
-  speak (up to 10 min, WebM rewrapped to Ogg) or paste notes -> Gemini drafts (title, description, heard, owner/app only from the
+  speak (up to 10 min, WebM rewrapped to Ogg) or paste notes -> Gemini drafts (title, description, heard, owners — every person named, e.g. "… - Sanket, Kashish" at a line end; app only from the
   lists, due as a date) -> review list (people, app, due per task; kept in localStorage) -> created one by one via POST /api/tasks
   (a created row locks, so a retry never duplicates). Each draft: General task (app only as topic -> general_app_ids) or App task
   (targets on the chosen platforms, release-tracked), and a type — both suggested by the AI. "Fix wording" in the task form

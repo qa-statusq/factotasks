@@ -58,12 +58,12 @@ describe("actionItemDrafts", () => {
   it("maps tasks to checked drafts, skips decisions, made tasks and repeats", () => {
     const out = actionItemDrafts(items, ctx, "2026-12-02", ["Share the store listing text"]);
     expect(out).toHaveLength(2);
-    expect(out[0]).toMatchObject({ title: "Add offline punching", description: "Punches sync when the phone is online.", owner: "Yash Parmar", app: "InOut", due: "2026-12-04", type: "feature", kind: "app" });
+    expect(out[0]).toMatchObject({ title: "Add offline punching", description: "Punches sync when the phone is online.", owners: ["Yash Parmar"], app: "InOut", due: "2026-12-04", type: "feature", kind: "app" });
     expect(out[0].heard).toContain("Yash will add offline punching");
     expect(out[0].heard).toContain("due: Friday");
     expect(out[0].ref).toMatch(/^r1:0:/);
     // Old item: title falls back to the text, description empty, type guessed, general, owner matched, vague due dropped.
-    expect(out[1]).toMatchObject({ title: "Fix the crash on the ESS login screen", description: "", owner: "Kishan Vekariya", app: null, due: null, type: "bug", kind: "general" });
+    expect(out[1]).toMatchObject({ title: "Fix the crash on the ESS login screen", description: "", owners: ["Kishan Vekariya"], app: null, due: null, type: "bug", kind: "general" });
     expect(out[1].heard).toBe("due: next meeting");
   });
 

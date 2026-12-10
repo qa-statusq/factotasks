@@ -177,12 +177,16 @@ export function VoiceTasksSheet({
   const [notes, setNotes] = useState("");
   const [creating, setCreating] = useState<null | { done: number; total: number }>(null);
 
-  const nameToId = useCallback(
-    (name: string | null) => {
-      if (!name) return [];
-      const n = name.trim().toLowerCase();
-      const u = allUsers.find((x) => [x.first_name, x.last_name].filter(Boolean).join(" ").toLowerCase() === n || (x.name ?? "").toLowerCase() === n);
-      return u ? [u.id] : [];
+  // Names (exactly as the server's people list writes them) → user ids, each once.
+  const namesToIds = useCallback(
+    (names: string[] | undefined) => {
+      const out: string[] = [];
+      for (const name of names ?? []) {
+        const n = name.trim().toLowerCase();
+        const u = allUsers.find((x) => [x.first_name, x.last_name].filter(Boolean).join(" ").toLowerCase() === n || (x.name ?? "").toLowerCase() === n || x.email?.split("@")[0].toLowerCase() === n);
+        if (u && !out.includes(u.id)) out.push(u.id);
+      }
+      return out;
     },
     [allUsers],
   );
@@ -193,7 +197,8 @@ export function VoiceTasksSheet({
     return a ? [...(a.has_android ? (["android"] as const) : []), ...(a.has_ios ? (["ios"] as const) : [])] : [];
   }, [apps]);
 
-  // Who can be assigned on an app: its members (the server refuses others); a general task: anyone.
+  // Who can be assigned on an app task: the app's members (the server refuses others). A general task
+  // (even one about an app) takes anyone — pass "" for it.
   const eligible = useCallback(
     (appId: string) => {
       if (!appId) return allUsers;
@@ -207,11 +212,14 @@ export function VoiceTasksSheet({
   const toRow = useCallback(
     (d: TaskDraft & { ref?: string }): Row => {
       const app_id = appToId(d.app);
-      const ok = new Set(eligible(app_id).map((u) => u.id));
-      const scope: Row["scope"] = d.kind === "app" && app_id ? "app" : "general";
-      return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: nameToId(d.owner).filter((id) => ok.has(id)), due: d.due ?? "", ...(d.ref ? { ref: d.ref } : {}) };
+      const people = namesToIds(d.owners);
+      // Everyone named stays on the task: an app task needs its people to be the app's members, so when
+      // someone named isn't, the task becomes a general task about that app instead of losing them.
+      const members = new Set(eligible(app_id).map((u) => u.id));
+      const scope: Row["scope"] = d.kind === "app" && app_id && people.every((id) => members.has(id)) ? "app" : "general";
+      return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: people, due: d.due ?? "", ...(d.ref ? { ref: d.ref } : {}) };
     },
-    [appToId, eligible, nameToId, platformsOf],
+    [appToId, eligible, namesToIds, platformsOf],
   );
 
   function addDrafts(drafts: TaskDraft[]) {
@@ -478,7 +486,7 @@ export function VoiceTasksSheet({
         {rows.length > 0 && (
           <ol className="flex flex-col gap-3">
             {rows.map((r, i) => (
-              <DraftCard key={r.key} n={i + 1} row={r} heardLabel={fromActions ? "What the recording heard" : "What was said for this task"} apps={apps} platformsOf={platformsOf} users={eligible(r.app_id)} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
+              <DraftCard key={r.key} n={i + 1} row={r} heardLabel={fromActions ? "What the recording heard" : "What was said for this task"} apps={apps} platformsOf={platformsOf} users={eligible(r.scope === "app" ? r.app_id : "")} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
             ))}
           </ol>
         )}
@@ -659,16 +667,22 @@ function TaskKind({
 }) {
   const app = apps.find((a) => a.id === row.app_id);
   const onPlatforms = platformsOf(row.app_id);
-  // People who can't work on the new app drop out (the server refuses them).
-  const setApp = (id: string, extra: Partial<Row> = {}) => {
+  // On an APP task, people who can't work on the app drop out (the server refuses them); a general
+  // task (even about an app) keeps everyone.
+  const keepFor = (scope: Row["scope"], id: string) => {
+    if (scope !== "app") return row.assignee_ids;
     const ok = new Set(eligible(id).map((u) => u.id));
-    onChange({ app_id: id, platforms: platformsOf(id), assignee_ids: row.assignee_ids.filter((x) => ok.has(x)), ...extra });
+    return row.assignee_ids.filter((x) => ok.has(x));
+  };
+  const setApp = (id: string, extra: Partial<Row> = {}) => {
+    const scope = extra.scope ?? row.scope;
+    onChange({ app_id: id, platforms: platformsOf(id), assignee_ids: keepFor(scope, id), ...extra });
   };
   const setScope = (s: Row["scope"]) => {
     if (s === row.scope) return;
     // An app task needs an app: keep the one chosen, or the only one there is.
     if (s === "app" && !row.app_id && apps.length === 1) return setApp(apps[0].id, { scope: s });
-    onChange({ scope: s, platforms: platformsOf(row.app_id) });
+    onChange({ scope: s, platforms: platformsOf(row.app_id), assignee_ids: keepFor(s, row.app_id) });
   };
   const togglePlatform = (p: Platform) => onChange({ platforms: row.platforms.includes(p) ? row.platforms.filter((x) => x !== p) : [...row.platforms, p] });
   const chip = (on: boolean, off: boolean) =>

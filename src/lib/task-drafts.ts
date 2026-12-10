@@ -3,6 +3,8 @@ import { LANGUAGE } from "@/lib/transcript/language";
 import { parseHead, extractOpus } from "@/lib/transcript/webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "@/lib/transcript/ogg";
 import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
+import { matchPeople, trailingOwners } from "@/lib/person-match";
+import { likelyTask } from "@/lib/action-match";
 
 /**
  * Tasks spoken (or pasted as rough notes) inside a meeting, turned into clean task drafts for the
@@ -15,8 +17,8 @@ export interface TaskDraft {
   description: string;
   /** What was said for this task, in the speaker's own words (to check the meaning wasn't lost). */
   heard: string;
-  /** A name exactly from the people list, when the task was clearly given to someone. */
-  owner: string | null;
+  /** Everyone the task was clearly given to — names exactly from the people list (often several). */
+  owners: string[];
   /** An app name exactly from the app list, when the task is clearly about one app. */
   app: string | null;
   /** YYYY-MM-DD when a deadline was said. */
@@ -70,13 +72,13 @@ const SCHEMA = {
           title: { type: "string" },
           description: { type: "string" },
           heard: { type: "string" },
-          owner: { type: "string", nullable: true },
+          owners: { type: "array", items: { type: "string" } },
           app: { type: "string", nullable: true },
           due: { type: "string", nullable: true },
           type: { type: "string", enum: [...TASK_TYPES] },
           kind: { type: "string", enum: ["app", "general"] },
         },
-        required: ["title", "description", "heard", "owner", "app", "due", "type", "kind"],
+        required: ["title", "description", "heard", "owners", "app", "due", "type", "kind"],
       },
     },
   },
@@ -97,14 +99,14 @@ function system(ctx: DraftContext, from: "audio" | "notes"): string {
     "- Keep who does what exactly as said: an instruction for everyone meanwhile (\"abhi default values thi chalavanu\") stays separate from the job one person does in parallel.",
     ...WORDING.map((r) => `- ${r}`),
     `- heard: what was said for this task, in the ${from === "audio" ? "speaker's" : "notes'"} own words and language (Gujarati in Latin letters is fine), shortened to at most 200 characters.`,
-    `- owner: ONLY when the task is clearly given to someone (named or addressed: "Yashbhai, tame…", "Kishan karshe") AND that person is in the people list below; write the name exactly as in the list. "bhai", "ben", "sir" are not part of the name. Unclear, or not in the list: null. Never guess.`,
+    `- owners: EVERY person the task is clearly given to (named or addressed: "Yashbhai, tame…", "Kishan karshe", "Riya ane Jay joi lejo"), each written exactly as in the people list below. Names listed after the task — "Fix the login crash - Sanket, Kashish, Neel Pandya", "… → Riya, Jay", "(Kishan)" — mean ALL of them. "bhai", "ben", "sir" are not part of a name. Someone unclear or not in the list is left out; nobody given: an empty list. Never guess.`,
     "- app: ONLY when the task is clearly about one app named for it and that app is in the app list below; write it exactly as in the list. Otherwise null.",
     `- ${TYPE_RULE}`,
     "- kind: \"app\" ONLY when app is set AND the work changes that app itself so it ships in the app's next release (a feature, fix or change in the app, or its build). \"general\" for everything else — research, comparing, testing, design, documents, data, server or panel work, follow-ups, decisions to take — even when it is about one app.",
     `- due: ONLY when a deadline was said, as a date YYYY-MM-DD. Today is ${wd}, ${ctx.today} (India). "kale" = tomorrow, "parmdivas" = the day after, "Friday sudhi" = the coming Friday (next week's if today is Friday), "aavta week" = next Monday, "aavti meeting" / "next meeting" = null. Otherwise null.`,
     `- At most ${MAX_DRAFTS} tasks. Nothing to do was said: an empty list.`,
     "",
-    ctx.people.length ? `People (the ONLY possible owners): ${ctx.people.join(", ")}.` : "No people list: owner is always null.",
+    ctx.people.length ? `People (the ONLY possible owners): ${ctx.people.join(", ")}.` : "No people list: owners is always empty.",
     ctx.apps.length ? `Apps (the ONLY possible apps): ${ctx.apps.join(", ")}.` : "No app list: app is always null.",
   ].join("\n");
 }
@@ -131,7 +133,8 @@ export function cleanDrafts(raw: unknown, ctx: DraftContext): TaskDraft[] {
       title: title.charAt(0).toUpperCase() + title.slice(1),
       description: para(t.description, 2000),
       heard: oneLine(t.heard, 240),
-      owner: pick(t.owner, ctx.people),
+      // Several people, or one; a single "owner" string (older answers, recording action items) may hold "A, B".
+      owners: matchPeople(Array.isArray(t.owners) ? t.owners : t.owner, ctx.people),
       app,
       due,
       type: isType(t.type) ? t.type : "feature",
@@ -174,7 +177,24 @@ export async function draftTasks(input: { audio: GeminiPart } | { notes: string 
     attemptMs: 60_000,
     deadline: Date.now() + 100_000,
   });
-  return cleanDrafts(raw, ctx);
+  const drafts = cleanDrafts(raw, ctx);
+  return "notes" in input ? withTrailingOwners(drafts, input.notes, ctx.people) : drafts;
+}
+
+/**
+ * Notes often name the people at the end of a task's line ("… - Sanket, Kashish, Neel Pandya"). The AI
+ * is told so, but this makes sure: each such line's people are added to the draft made from that line.
+ */
+export function withTrailingOwners(drafts: TaskDraft[], notes: string, people: string[]): TaskDraft[] {
+  if (!drafts.length || !people.length) return drafts;
+  for (const line of notes.split("\n")) {
+    const names = trailingOwners(line, people);
+    if (!names.length) continue;
+    const text = line.replace(/\s[-–—:]\s*[^-–—:]+$/, "").trim();
+    const d = drafts.length === 1 ? drafts[0] : likelyTask({ text }, drafts);
+    if (d) d.owners = [...new Set([...d.owners, ...names])];
+  }
+  return drafts;
 }
 
 /* ---------------- Fix wording (one typed task) ---------------- */
@@ -371,7 +391,7 @@ export function actionItemDrafts(
             description: typeof it.description === "string" ? it.description : "",
             // What the recording heard (the plain point), with the deadline as it was said.
             heard: [titleKey(text) !== titleKey(title) ? text : "", dueSaid ? `due: ${dueSaid}` : ""].filter(Boolean).join(" · "),
-            owner: it.owner ?? null,
+            owners: it.owner ? [it.owner] : [],
             app: it.app ?? null,
             due: spokenDue(dueSaid, meetingDay),
             type,
