@@ -322,7 +322,7 @@ export function RecordCheck({ mode, title, onCancel, onStart }: { mode: RecordMo
   const what = !screen ? "Sound only" : !display ? "Nothing yet" : surface === "browser" ? "A browser tab" : surface === "window" ? "A window" : "Entire screen";
   const guide = soundGuide(platform, surface);
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/50 backdrop-blur-[2px] sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4">
       <div
         ref={panelRef}
         tabIndex={-1}

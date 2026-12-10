@@ -266,7 +266,7 @@ function SeriesForm({ series, apps, users, canDelete, onSaved, onDeleted }: { se
                 className={cn("tap flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors", momTemplate === f.value ? "border-ink bg-canvas ring-[3px] ring-ink/10" : "border-line hover:bg-canvas")}
               >
                 <span className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-                  <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", momTemplate === f.value ? "border-ink bg-ink text-surface" : "border-line")}>{momTemplate === f.value && <IconCheck size={10} />}</span>
+                  <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", momTemplate === f.value ? "border-ink bg-ink text-on-ink" : "border-line")}>{momTemplate === f.value && <IconCheck size={10} />}</span>
                   {f.label}
                 </span>
                 <span className="text-[12px] text-ink-subtle">{f.hint}</span>

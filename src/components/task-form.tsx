@@ -639,7 +639,7 @@ function FixWording({ title, description, type, onUse }: { title: string; descri
         title={empty ? "Write the task first" : split ? "Make a short title and a description from what you typed — you choose whether to use it" : "Rewrite the title and description in clear, simple English — you choose whether to use it"}
         className={cn(
           "tap inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 disabled:hover:bg-transparent",
-          split ? "bg-ink text-white hover:bg-ink/90" : "text-ink-muted hover:bg-canvas hover:text-ink",
+          split ? "bg-ink text-on-ink hover:bg-ink-hover" : "text-ink-muted hover:bg-canvas hover:text-ink",
         )}
       >
         {busy ? <Spinner /> : <IconSparkle size={13} />} {busy ? (split ? "Making…" : "Fixing…") : split ? "Make title & details" : "Fix wording"}

@@ -543,7 +543,7 @@ function Toolbar({ m, a, inThread, menu, setMenu, side }: { m: ChatMessage; a: M
 function ActionSheet({ react, items, onClose }: { react: (e: string) => void; items: ReturnType<typeof useActions>["items"]; onClose: () => void }) {
   const [more, setMore] = useState(false);
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-end bg-ink/40" onClick={onClose} role="dialog" aria-modal="true" aria-label="Message actions">
+    <div className="fixed inset-0 z-[120] flex items-end bg-black/40" onClick={onClose} role="dialog" aria-modal="true" aria-label="Message actions">
       <div className="w-full rounded-t-2xl bg-surface p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
         <div className="flex justify-between gap-1 pb-2">

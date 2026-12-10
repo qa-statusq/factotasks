@@ -265,7 +265,7 @@ function MobileDrawer({ onClose, children }: { onClose: () => void; children: Re
   useModalChrome(onClose);
   return (
     <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
-      <div className="absolute inset-0 bg-ink/55" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/55" onClick={onClose} />
       <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-slide-in-left rounded-r-2xl border-r border-line/80 bg-surface shadow-pop ring-1 ring-ink/5">{children}</aside>
     </div>
   );

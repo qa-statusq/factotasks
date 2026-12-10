@@ -204,7 +204,7 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-ink/40 px-3 pt-[8vh] animate-fade-in sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-black/40 px-3 pt-[8vh] animate-fade-in sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} role="dialog" aria-modal="true" aria-label="Search chats" className="flex h-[min(560px,84vh)] w-full max-w-[860px] animate-scale-in flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop motion-reduce:animate-none">
         <label className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3.5 text-ink-subtle sm:px-5">
           <IconSearch size={18} />

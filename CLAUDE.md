@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-054
+supabase/migrations/     numbered incremental migrations 001-055
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -126,8 +126,9 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   and a comment links back to `/chat/<id>?m=<seq>`); "Share in chat" on a task page posts "note
 T-n"; app groups show the next
   version per platform under the header and get "🚀 App 1.2 is live on Android" (`announceInAppChat` from `applyReleased`);
-  "Discuss in chat" on a meeting = one group per meeting (`chats.meeting_id`, `chat_meeting_group`, caller owns it, meeting's
-  people added; later callers join); voice notes (mic in the composer, up to 2 min, `.weba`/`.m4a`/`.ogg` stored as audio/*).
+  "Discuss in chat" on a meeting = ONE group per meeting SERIES (055 `chats.series_id`, `chat_series_group`, titled with
+  the series name, its people; the first call adopts the newest date-wise 052 group) and one per ONE-TIME meeting (`chats.meeting_id`,
+  `chat_meeting_group`); caller owns a new group, later callers join; without 055 the route falls back to per-meeting; voice notes (mic in the composer, up to 2 min, `.weba`/`.m4a`/`.ogg` stored as audio/*).
   Chat details: my settings (notify / mute / pin) apply at once via `updateChatSettings` (saved one at a time per chat, last
   choice wins, rolled back on failure); Pinned / Files / Links load together and stay cached per chat.
 - Chat phase 4: message rows are `memo`ised (stable `actions`, `useMemberMap` ignores read-mark changes); a chat keeps

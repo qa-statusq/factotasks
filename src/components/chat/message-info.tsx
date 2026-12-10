@@ -82,7 +82,7 @@ export function MessageInfo({ chatId, m, members, kind, onClose }: { chatId: str
     );
 
   return createPortal(
-    <div className="fixed inset-0 z-[115] flex items-end justify-center bg-ink/40 sm:items-center sm:px-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[115] flex items-end justify-center bg-black/40 sm:items-center sm:px-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} role="dialog" aria-modal="true" aria-label="Message info" className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-pop sm:rounded-2xl">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           <p className="min-w-0 flex-1 text-[15px] font-semibold text-ink">Message info</p>

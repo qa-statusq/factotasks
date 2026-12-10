@@ -114,7 +114,7 @@ function ShareDialog({ taskId, number, title, onClose }: { taskId: string; numbe
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/40 sm:items-start sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/40 sm:items-start sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} role="dialog" aria-modal="true" aria-label={`Share T-${number} in a chat`} className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-pop sm:rounded-2xl">
         <div className="flex items-start gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0 flex-1">

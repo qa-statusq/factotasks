@@ -40,7 +40,7 @@ export function Sheet({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-end bg-ink/50 sm:items-stretch"
+      className="fixed inset-0 z-[100] flex items-end justify-end bg-black/50 sm:items-stretch"
       {...backdrop}
     >
       <div

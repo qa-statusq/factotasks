@@ -349,7 +349,7 @@ function DockPanel({ onNew, onClose, closing }: { onNew: () => void; onClose: ()
                 <span className="relative flex">
                   {f.icon}
                   {f.value === "unread" && unreadChats > 0 && (
-                    <span className={cn("absolute -top-1.5 left-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-brand-600 px-1 text-[9.5px] font-bold text-white ring-2", on ? "ring-surface" : "ring-[color-mix(in_srgb,var(--color-surface)_95%,var(--color-ink))]")}>
+                    <span className={cn("absolute -top-1.5 left-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[9.5px] font-bold text-on-ink ring-2", on ? "ring-surface" : "ring-[color-mix(in_srgb,var(--color-surface)_95%,var(--color-ink))]")}>
                       {unreadChats > 99 ? "99+" : unreadChats}
                     </span>
                   )}
@@ -438,7 +438,7 @@ function DockRow({ chat, meId, nameOf }: { chat: ChatSummary; meId: string | nul
           {muted && <IconBellOff size={12} className="text-ink-subtle" aria-label="Muted" />}
           {chat.mentioned && <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-white" aria-label="Mentions you">@</span>}
           {chat.unread > 0 && (
-            <span className={cn("grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums", bold ? "bg-brand-600 text-white" : "bg-brand-200 text-ink-muted")}>{chat.unread >= 99 ? "99+" : chat.unread}</span>
+            <span className={cn("grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums", bold ? "bg-ink text-on-ink" : "bg-brand-200 text-ink-muted")}>{chat.unread >= 99 ? "99+" : chat.unread}</span>
           )}
         </span>
       </span>

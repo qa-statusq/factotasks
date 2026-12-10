@@ -669,8 +669,8 @@ function Recorder({ busy, onDone }: { busy: boolean; onDone: (b: Blob) => void }
             disabled={state === "starting"}
             aria-label={recording ? "Stop and read the tasks" : "Start speaking"}
             className={cn(
-              "relative grid size-16 place-items-center rounded-full text-white shadow-sm transition-transform active:scale-95 disabled:opacity-60",
-              recording ? "bg-red-600 hover:bg-red-700" : "bg-ink hover:bg-ink/90",
+              "relative grid size-16 place-items-center rounded-full shadow-sm transition-[transform,background-color] active:scale-95 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink/40",
+              recording ? "bg-red-600 text-white hover:bg-red-700" : "bg-ink text-on-ink hover:bg-ink-hover",
             )}
           >
             {recording && <span className="absolute inset-0 animate-ping rounded-full bg-red-500/30" aria-hidden />}
