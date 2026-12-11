@@ -150,12 +150,12 @@ function releasedLine(d: ReleaseMailData): string {
 
 /** Task tags: Feature / Fix / Improvement in colour, every other kind in grey. */
 const TAGS: Record<string, { label: string; color: string; bg: string }> = {
-  feature: { label: "Feature", color: "#137333", bg: "#e6f4ea" },
-  bug: { label: "Fix", color: "#a50e0e", bg: "#fce8e6" },
-  improvement: { label: "Improvement", color: "#174ea6", bg: "#e8f0fe" },
+  feature: { label: "Feature", color: "#137333", bg: "#ceead6" },
+  bug: { label: "Fix", color: "#a50e0e", bg: "#fad2cf" },
+  improvement: { label: "Improvement", color: "#174ea6", bg: "#d2e3fc" },
 };
 const OTHER_TAG: Record<string, string> = { design: "Design", qa: "QA", release: "Release", research: "Research", marketing: "Marketing", other: "Other" };
-const tagOf = (type: string) => TAGS[type] ?? { label: OTHER_TAG[type] ?? "Other", color: "#3c4043", bg: "#f1f3f4" };
+const tagOf = (type: string) => TAGS[type] ?? { label: OTHER_TAG[type] ?? "Other", color: "#3c4043", bg: "#e3e6ea" };
 const TYPE_ORDER = ["feature", "bug", "improvement"];
 
 /** The tasks in one list: features, fixes, improvements, then other work; by number within each. */
@@ -208,7 +208,8 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
   // "Mark these done in Zoho": one row per Zoho ID, only tasks that carry one.
   const zohoRows = tasks.flatMap((t) => (t.zoho ?? []).map((z) => ({ z, t })));
   const st = stats(d);
-  const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
+  // Google Sans where the mail app has it (Gmail), then each system's own UI font.
+  const font = "'Google Sans',Roboto,-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif";
   const h2 = (s: string, extra = "") => `<div style="font-size:16px;line-height:1.4;font-weight:600;color:#202124">${esc(s)}${extra}</div>`;
   const notesTag = d.notesAi ? "AI summary" : d.notesReviewedBy ? `Reviewed by ${d.notesReviewedBy}` : "";
   const tag = (type: string) => {
@@ -216,43 +217,43 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
     return `<span style="display:inline-block;font-size:11.5px;font-weight:600;line-height:18px;border-radius:4px;padding:0 7px;color:${t.color};background:${t.bg};white-space:nowrap">${t.label}</span>`;
   };
   const cell = ([k, v]: [string, string]) =>
-    `<div style="background:#f8f9fa;border-radius:10px;padding:11px 13px"><div style="font-size:12px;line-height:1.4;color:#5f6368">${esc(k)}</div><div style="margin-top:3px;font-size:16px;line-height:1.35;font-weight:600;color:#202124">${esc(v)}</div></div>`;
+    `<div style="background:#f1f3f4;border:1px solid #d5d9de;border-radius:10px;padding:10px 12px"><div style="font-size:12px;line-height:1.4;color:#5f6368">${esc(k)}</div><div style="margin-top:3px;font-size:16px;line-height:1.35;font-weight:600;color:#202124">${esc(v)}</div></div>`;
   // Four boxes, each half the width (2 × 2) — a phone gets that with no CSS; the wide-screen query makes
   // them a quarter each (4 across) and moves the gaps. Gaps are margins on the inner box, so no box-sizing.
   const box = (kv: [string, string], i: number) =>
     `<div class="ftd-q ftd-q${i}" style="display:inline-block;width:50%;vertical-align:top;font-size:14px;line-height:normal"><div class="ftd-qi${i}" style="margin:${["0 4px 8px 0", "0 0 8px 4px", "0 4px 0 0", "0 0 0 4px"][i]}">${cell(kv)}</div></div>`;
   const notesTagHtml = notesTag
-    ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:17px;color:#5f6368;border:1px solid #dadce0;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(notesTag)}</span>`
+    ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:17px;color:#5f6368;border:1px solid #bdc1c6;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(notesTag)}</span>`
     : "";
 
   const taskRowsDesk = tasks
     .map(
       (t) =>
-        `<tr><td width="46" style="width:46px;padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.5;color:#80868b;white-space:nowrap;vertical-align:middle">T-${t.number}</td><td style="padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.5;color:#202124;vertical-align:middle">${esc(t.title)}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #e8eaed;vertical-align:middle;white-space:nowrap">${tag(t.type)}</td></tr>`,
+        `<tr><td width="46" style="width:46px;padding:10px 14px 10px 0;border-bottom:1px solid #dadce0;font-size:14px;line-height:1.5;color:#5f6368;white-space:nowrap;vertical-align:middle">T-${t.number}</td><td style="padding:10px 14px 10px 0;border-bottom:1px solid #dadce0;font-size:14px;line-height:1.5;color:#202124;vertical-align:middle">${esc(t.title)}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #dadce0;vertical-align:middle;white-space:nowrap">${tag(t.type)}</td></tr>`,
     )
     .join("");
   const taskRowsPhone = tasks
     .map(
       (t) =>
-        `<div style="padding:11px 0;border-bottom:1px solid #e8eaed"><div style="font-size:12.5px;line-height:18px;color:#80868b">T-${t.number}&nbsp;&nbsp;${tag(t.type)}</div><div style="margin-top:4px;font-size:15px;line-height:1.45;color:#202124">${esc(t.title)}</div></div>`,
+        `<div style="padding:11px 0;border-bottom:1px solid #dadce0"><div style="font-size:12.5px;line-height:18px;color:#5f6368">T-${t.number}&nbsp;&nbsp;${tag(t.type)}</div><div style="margin-top:4px;font-size:15px;line-height:1.45;color:#202124">${esc(t.title)}</div></div>`,
     )
     .join("");
   const tasksHtml = tasks.length
-    ? `<div class="ftd-d" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;border-top:1px solid #e8eaed;mso-hide:all">${taskRowsDesk}</table></div><div class="ftd-m" style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsPhone}</div>`
+    ? `<div class="ftd-d" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;border-top:1px solid #dadce0;mso-hide:all">${taskRowsDesk}</table></div><div class="ftd-m" style="margin-top:6px;border-top:1px solid #dadce0">${taskRowsPhone}</div>`
     : `<div style="margin-top:10px;font-size:14px;color:#5f6368">No tasks were linked to this version.</div>`;
   const zohoHtml = zohoRows.length
-    ? `<tr><td style="padding-top:30px">${h2("Mark these done in Zoho")}<div style="margin-top:10px;background:#f8f9fa;border-radius:10px;padding:4px 14px">${zohoRows
+    ? `<tr><td style="padding-top:30px">${h2("Mark these done in Zoho")}<div style="margin-top:10px;background:#f1f3f4;border:1px solid #d5d9de;border-radius:10px;padding:4px 14px">${zohoRows
         .map(
           ({ z, t }, i) =>
-            `<div style="padding:10px 0;${i < zohoRows.length - 1 ? "border-bottom:1px solid #e8eaed;" : ""}font-size:0;line-height:0"><div style="display:inline-block;width:90px;vertical-align:top;font-size:14px;line-height:1.45;font-weight:700;color:#202124;white-space:nowrap">${esc(z)}</div><div style="display:inline-block;width:100%;max-width:440px;vertical-align:top;font-size:14px;line-height:1.45;color:#3c4043"><span style="color:#80868b">T-${t.number}</span>&nbsp;&nbsp;${esc(t.title)}</div></div>`,
+            `<div style="padding:10px 0;${i < zohoRows.length - 1 ? "border-bottom:1px solid #dadce0;" : ""}font-size:0;line-height:0"><div style="display:inline-block;width:90px;vertical-align:top;font-size:14px;line-height:1.45;font-weight:700;color:#202124;white-space:nowrap">${esc(z)}</div><div style="display:inline-block;width:100%;max-width:440px;vertical-align:top;font-size:14px;line-height:1.45;color:#3c4043"><span style="color:#5f6368">T-${t.number}</span>&nbsp;&nbsp;${esc(t.title)}</div></div>`,
         )
         .join("")}</div></td></tr>`
     : "";
   const buttonHtml = d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a class="ftd-btn" href="${esc(d.storeUrl)}" style="display:block;text-align:center;background:#202124;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;line-height:20px;padding:14px 20px;border-radius:10px">Open in ${storeName}<img src="${SITE}/brand/mail-arrow.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;margin-left:8px;border:0;vertical-align:-3px"></a></td></tr>`
+    ? `<tr><td style="padding-top:30px"><a class="ftd-btn" href="${esc(d.storeUrl)}" style="display:block;text-align:center;background:#188038;border:1px solid #188038;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;line-height:20px;padding:14px 20px;border-radius:10px">Open in ${storeName}<img src="${SITE}/brand/mail-arrow.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;margin-left:8px;border:0;vertical-align:-3px"></a></td></tr>`
     : "";
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="x-apple-disable-message-reformatting"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><meta name="x-apple-disable-message-reformatting"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))}. ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" class="ftd-pad" style="padding:20px 20px 28px">
@@ -269,7 +270,7 @@ ${d.notes.length ? `<tr><td style="padding-top:30px">${h2("What's new", notesTag
 <tr><td style="padding-top:30px">${h2("Included tasks", ` <span style="font-weight:400;color:#5f6368">${d.tasks.length}</span>`)}${tasksHtml}</td></tr>
 ${zohoHtml}
 ${buttonHtml}
-<tr><td style="padding-top:34px"><div style="padding-top:16px;border-top:1px solid #e8eaed;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</div></td></tr>
+<tr><td style="padding-top:34px"><div style="padding-top:16px;border-top:1px solid #dadce0;font-size:12px;line-height:1.6;color:#5f6368">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</div></td></tr>
 </table></td></tr></table></body></html>`;
 
   const text = [
@@ -288,7 +289,12 @@ ${buttonHtml}
     `You are receiving this as part of the ${d.app} release list.`,
     "Version Systems Pvt Ltd",
   ].join("\n");
-  return { subject, html, text };
+  return { subject, html: withFont(html, font), text };
+}
+
+/** Puts the font on every styled element: mail apps that don't inherit it from the table (Outlook, some phone apps) fall back to Times / Arial. */
+function withFont(html: string, font: string): string {
+  return html.replace(/<(?!img\b)([a-z][a-z0-9]*)([^>]*?) style="(?!font-family)/g, `<$1$2 style="font-family:${font};`);
 }
 
 /** The app's list as sent: exactly its addresses (cleaned, no repeats) — nobody added, nobody dropped. */

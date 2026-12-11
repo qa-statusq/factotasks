@@ -67,7 +67,8 @@ describe("renderReleaseMail", () => {
 
   it("plain header: logo, title with the green store line, time; only the logo and the button arrow load, no animation, no SVG", () => {
     const { html } = renderReleaseMail(base);
-    expect(html).toContain("<span style=\"color:#1e8e3e\">is live on Google Play</span>");
+    expect(html).toContain("color:#1e8e3e\">is live on Google Play</span>");
+    expect(html).not.toMatch(/<(td|div|span|a|li|ul)\b[^>]* style="(?!font-family)/); // the font is on every element
     expect(html).not.toMatch(/\.gif|@keyframes|animation:|<svg/);
     expect(html.match(/<img /g)?.length).toBe(2);
     expect(html).toContain("/brand/mail-arrow.png");
