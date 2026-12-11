@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fallbackNotes, joinBullets, liveAnnouncement, isMissingSchema, PLAY_NOTES_MAX, GENERIC_NOTE } from "@/lib/release-notes";
-import { composeDigest, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
+import { composeDigest, digestPush, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
 
 describe("release notes", () => {
   it("strips task numbers, bullets and full stops; drops duplicates", () => {
@@ -72,17 +72,42 @@ describe("weekly digest", () => {
     created: 2,
   };
 
-  it("composes a compact message with T-numbers", () => {
+  it("composes a scannable message: title, summary, a section per part, one task per line", () => {
     const body = composeDigest(week, { monday: "2026-12-07" }, "A busy week");
-    const lines = body.split("\n");
-    expect(lines[0]).toBe("📊 InOut — week of 7 Dec.");
-    expect(lines[1]).toBe("A busy week.");
-    expect(lines[2]).toBe("✅ Done: 7 — T-100 Task 0; T-101 Task 1; T-102 Task 2; T-103 Task 3; T-104 Task 4; +2 more.");
-    expect(body).toContain("🚀 Released: Android 3.4.1.");
-    expect(body).toContain("⏰ Overdue: 1 — T-5 Old one (due 1 Dec).");
-    expect(body).toContain("⏸️ On hold: 1 — T-6 Waiting on SDK.");
+    expect(body.split("\n")).toEqual([
+      "📊 InOut · Week of 7 Dec",
+      "A busy week.",
+      "",
+      "✅ Done · 7",
+      "• T-100 Task 0",
+      "• T-101 Task 1",
+      "• T-102 Task 2",
+      "• T-103 Task 3",
+      "• T-104 Task 4",
+      "• T-105 Task 5",
+      "• +1 more",
+      "",
+      "🚀 Released · 1",
+      "• Android 3.4.1",
+      "",
+      "⏰ Overdue · 1",
+      "• T-5 Old one · due 1 Dec",
+      "",
+      "⏸️ On hold · 1",
+      "• T-6 Waiting on SDK",
+    ]);
     expect(body).not.toContain("Due next week");
     expect(digestTaskNumbers(week).slice(0, 2)).toEqual([5, 6]);
+  });
+
+  it("pushes the summary with the counts (or just the counts)", () => {
+    expect(digestPush(week, "A busy week.")).toEqual({ title: "📊 InOut · weekly digest", body: "A busy week. (7 done · 1 released · 1 overdue · 1 on hold)" });
+    expect(digestPush({ ...week, released: [], overdue: [] }, null).body).toBe("7 done · 1 on hold");
+  });
+
+  it("cuts long titles at a word-safe length with an ellipsis", () => {
+    const body = composeDigest({ ...week, done: [{ number: 1, title: "x".repeat(120) }], released: [], overdue: [], onHold: [] }, { monday: "2026-12-07" });
+    expect(body.split("\n")[3]).toBe(`• T-1 ${"x".repeat(79)}…`);
   });
 
   it("skips an app with nothing done, released or created", () => {

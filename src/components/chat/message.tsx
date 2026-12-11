@@ -120,6 +120,50 @@ export const MessageRow = memo(
   (p, n) => p.m === n.m && p.grouped === n.grouped && p.tail === n.tail && p.receipt === n.receipt && p.flash === n.flash && p.inThread === n.inThread && p.a === n.a && p.seen?.label === n.seen?.label && p.seen?.title === n.seen?.title && (p.seen?.waiting?.length ?? 0) === (n.seen?.waiting?.length ?? 0),
 );
 
+/** A panel post written as a list (weekly digest, "is live" with its notes): one "• " line or more. */
+const isListPost = (body: string) => /(^|\n)• /.test(body);
+
+/**
+ * A panel post as a card: the first line is the title; a short line followed by "• " lines is a
+ * section heading ("✅ Done · 5", "What's new:"); "• " lines are a list (T-numbers open the task);
+ * blank lines are breathing room; anything else is a plain paragraph.
+ */
+function PanelPost({ body }: { body: string }) {
+  const lines = body.split("\n");
+  const [title, ...rest] = lines;
+  const blocks: ({ kind: "head"; text: string } | { kind: "text"; text: string } | { kind: "list"; items: string[] })[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const line = rest[i].trim();
+    if (!line) continue;
+    if (line.startsWith("• ")) {
+      const last = blocks[blocks.length - 1];
+      if (last?.kind === "list") last.items.push(line.slice(2));
+      else blocks.push({ kind: "list", items: [line.slice(2)] });
+    } else if (line.length <= 60 && rest[i + 1]?.trim().startsWith("• ")) blocks.push({ kind: "head", text: line });
+    else blocks.push({ kind: "text", text: line });
+  }
+  return (
+    <div className="flex flex-col gap-1.5 break-words">
+      <p className="text-[14px] font-semibold leading-snug text-ink">{title}</p>
+      {blocks.map((b, i) =>
+        b.kind === "head" ? (
+          <p key={i} className="mt-1.5 text-[12.5px] font-semibold text-ink">{b.text}</p>
+        ) : b.kind === "text" ? (
+          <RichText key={i} text={b.text} className="text-[13px] leading-relaxed text-ink-muted" />
+        ) : (
+          <ul key={i} className="flex flex-col gap-1 border-l-2 border-line pl-3">
+            {b.items.map((it, k) => (
+              <li key={k} className="text-[13px] leading-snug text-ink">
+                <RichText text={it} className={/^\+\d+ more$/.test(it) ? "text-[12px] text-ink-subtle" : "text-[13px] leading-snug"} />
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+    </div>
+  );
+}
+
 function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }: { m: ChatMessage; grouped: boolean; tail?: boolean; receipt?: Receipt; flash?: boolean; seen?: SeenInfo | null; inThread?: boolean; a: MessageActions }) {
   const [menu, setMenu] = useState<null | "more" | "emoji" | "sheet">(null);
   const press = useRef<number | null>(null);
@@ -132,8 +176,15 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
       // Long panel posts (weekly digest, release notes) read as a card with their lines and task cards.
       m.body.includes(String.fromCharCode(10)) || m.body.length > 140 ? (
         <div data-seq={m.seq} className="mx-auto my-3 w-full max-w-[560px] rounded-xl border border-line bg-surface/90 px-4 py-3 text-[13px] leading-relaxed text-ink shadow-xs">
-          <p className="whitespace-pre-line break-words">{m.body}</p>
-          {m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={false} />}
+          {isListPost(m.body) ? (
+            // Lists name every task already (linked): no cards under it.
+            <PanelPost body={m.body} />
+          ) : (
+            <>
+              <p className="whitespace-pre-line break-words">{m.body}</p>
+              {m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={false} />}
+            </>
+          )}
           <p className="mt-1.5 text-right text-[11px] text-ink-subtle">{clock(m.created_at)}</p>
         </div>
       ) : (

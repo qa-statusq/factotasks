@@ -62,6 +62,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
         userIds: [cur.requested_by as string, ...(members || []).map((m) => m.user_id as string)],
         kind: "release.released",
         actorId: u.uid,
+        tag: `release:${id}`,
         message: `${actor} approved ${label} as released${result.closed.length ? ` — ${result.closed.map((t) => taskRef(t.number)).join(", ")} marked done` : ""}`,
       });
     });

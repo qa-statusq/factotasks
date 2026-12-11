@@ -72,10 +72,11 @@ export interface AppWeek {
   created: number;
 }
 
-const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-const list = (ts: DigestTask[], n: number, due = false) => {
-  const shown = ts.slice(0, n).map((t) => `${taskRef(t.number)} ${short(t.title)}${due && t.due_date ? ` (due ${fmtYmd(t.due_date)})` : ""}`);
-  return shown.join("; ") + (ts.length > n ? `; +${ts.length - n} more` : "");
+const short = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+/** One task per line ("• T-125 Title · due 3 Dec"); past `n`, one "+k more" line. */
+const bullets = (ts: DigestTask[], n: number, due = false) => {
+  const shown = ts.slice(0, n).map((t) => `• ${taskRef(t.number)} ${short(t.title)}${due && t.due_date ? ` · due ${fmtYmd(t.due_date)}` : ""}`);
+  return ts.length > n ? [...shown, `• +${ts.length - n} more`] : shown;
 };
 
 /** Anything happened to this app this week? (Overdue / on-hold alone don't make a digest.) */
@@ -87,18 +88,26 @@ export function hasActivity(w: AppWeek): boolean {
 }
 
 /**
- * The message: one line per part, each a sentence, so it reads well both as separate lines and
- * run together (the chat shows panel lines as one paragraph). T-numbers let it show task cards.
+ * The message, built to scan on a phone: a title, the one-line summary, then a section per part
+ * ("✅ Done · 5") with one task per line. The chat shows panel posts like this as a card (a bold
+ * title, headed sections, a list); T-numbers open the task.
  */
 export function composeDigest(w: AppWeek, win: Pick<DigestWindow, "monday">, summary?: string | null): string {
-  const lines = [`📊 ${w.app} — week of ${fmtYmd(win.monday)}.`];
-  if (summary?.trim()) lines.push(summary.trim().replace(/\s+/g, " ").slice(0, 200).replace(/([^.!?])$/, "$1."));
-  if (w.done.length) lines.push(`✅ Done: ${w.done.length} — ${list(w.done, 5)}.`);
-  if (w.released.length) lines.push(`🚀 Released: ${w.released.map((r) => `${PLATFORM_META[r.platform].label} ${r.version}`).join(", ")}.`);
-  if (w.overdue.length) lines.push(`⏰ Overdue: ${w.overdue.length} — ${list(w.overdue, 3, true)}.`);
-  if (w.onHold.length) lines.push(`⏸️ On hold: ${w.onHold.length} — ${list(w.onHold, 3)}.`);
-  if (w.dueNext.length) lines.push(`📅 Due next week: ${w.dueNext.length} — ${list(w.dueNext, 4, true)}.`);
-  return lines.join("\n");
+  const out = [`📊 ${w.app} · Week of ${fmtYmd(win.monday)}`];
+  if (summary?.trim()) out.push(summary.trim().replace(/\s+/g, " ").slice(0, 200).replace(/([^.!?])$/, "$1."));
+  const section = (head: string, lines: string[]) => out.push("", head, ...lines);
+  if (w.done.length) section(`✅ Done · ${w.done.length}`, bullets(w.done, 6));
+  if (w.released.length) section(`🚀 Released · ${w.released.length}`, w.released.map((r) => `• ${PLATFORM_META[r.platform].label} ${r.version}`));
+  if (w.overdue.length) section(`⏰ Overdue · ${w.overdue.length}`, bullets(w.overdue, 5, true));
+  if (w.onHold.length) section(`⏸️ On hold · ${w.onHold.length}`, bullets(w.onHold, 4));
+  if (w.dueNext.length) section(`📅 Due next week · ${w.dueNext.length}`, bullets(w.dueNext, 5, true));
+  return out.join("\n");
+}
+
+/** The push for a digest: the summary, or the counts when there is none. */
+export function digestPush(w: AppWeek, summary?: string | null): { title: string; body: string } {
+  const counts = [w.done.length ? `${w.done.length} done` : "", w.released.length ? `${w.released.length} released` : "", w.overdue.length ? `${w.overdue.length} overdue` : "", w.onHold.length ? `${w.onHold.length} on hold` : "", w.dueNext.length ? `${w.dueNext.length} due next week` : ""].filter(Boolean).join(" · ");
+  return { title: `📊 ${w.app} · weekly digest`, body: summary?.trim() ? `${summary.trim()} (${counts})` : counts };
 }
 
 /** The T-numbers the message names (for task cards), most useful first, at most 20. */
@@ -111,7 +120,7 @@ export function digestTaskNumbers(w: AppWeek): number[] {
 async function aiSummary(w: AppWeek, deadline: number): Promise<string | null> {
   if (!geminiConfigured() || deadline - Date.now() < 15_000) return null;
   try {
-    const facts = composeDigest(w, { monday: "" }).split("\n").slice(1).join("\n");
+    const facts = composeDigest(w, { monday: "" }).split("\n").slice(1).filter(Boolean).join("\n");
     const text = await generate([{ text: `App: ${w.app}\n${facts}` }], {
       system: "Write ONE short sentence (at most 20 words) summing up this app team's week for the team chat: plain, friendly English, no emojis, no task numbers, no names, nothing that the facts don't say.",
       temperature: 0.4,
@@ -229,9 +238,11 @@ export async function runWeeklyDigest(opts: { dryRun?: boolean; force?: boolean;
   const worker = async () => {
     for (let item = queue.shift(); item; item = queue.shift()) {
       const [appId, w] = item;
-      const body = composeDigest(w, win, opts.dryRun ? null : await aiSummary(w, deadline));
+      const summary = opts.dryRun ? null : await aiSummary(w, deadline);
+      const body = composeDigest(w, win, summary);
       if (opts.dryRun) preview.push({ app: w.app, body });
-      else if (await announceInAppChat(appId, body, { max: 2000, tasks: digestTaskNumbers(w) })) res.posted.push(w.app);
+      // Everyone in the app's group hears about it (their chat settings decide: muted, mentions only, open).
+      else if (await announceInAppChat(appId, body, { max: 4000, tasks: digestTaskNumbers(w), push: { ...digestPush(w, summary), tag: `digest:${appId}` } })) res.posted.push(w.app);
       else res.skipped.push(w.app);
     }
   };

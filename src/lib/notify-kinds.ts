@@ -13,6 +13,7 @@ export const NOTIFY_CATEGORIES = [
   { key: "my_day", label: "My day summary", hint: "Each weekday morning: what's due, overdue, waiting on you and today's meetings. Off also leaves it out of your Inbox", kinds: ["my.day"], urgent: false },
   { key: "status", label: "Status changes on my tasks", hint: "Someone else moves or removes a task you are on", kinds: ["task.status", "task.deleted"], urgent: false },
   { key: "releases", label: "Releases of my apps", hint: "A version of an app you work on ships, or the store has one that isn't logged yet", kinds: ["release.released", "release.store_ahead"], urgent: false },
+  { key: "storage", label: "Storage cleanup", hint: "A week before an old recording's video (yours, or any for admins) or a large file of a long-closed task is removed", kinds: ["storage.cleanup"], urgent: true },
 ] as const;
 
 const BY_KIND = new Map<string, (typeof NOTIFY_CATEGORIES)[number]>();

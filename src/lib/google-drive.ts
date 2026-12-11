@@ -155,6 +155,54 @@ export async function ensureFolder(name: string): Promise<string> {
   return id;
 }
 
+/** The id of a folder at the Shared Drive's root, or null when there is none (never creates one). */
+export async function findFolder(name: string): Promise<string | null> {
+  const parent = driveId();
+  if (!parent) throw new Error("Recording storage is not configured");
+  const cached = folderCache.get(name);
+  if (cached) return cached;
+  const q = `name = '${name.replace(/'/g, "\\'")}' and '${parent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const r = await gfetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(parent)}&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id)`, { headers: await authHeaders() }, T_SMALL, { retry: true });
+  if (!r.ok) throw await driveErr(r, "Looking up the folder");
+  return ((await r.json()) as { files?: { id: string }[] }).files?.[0]?.id ?? null;
+}
+
+/** The Shared Drive's own id (its root folder), or null when it isn't configured. */
+export function driveRootId(): string | null {
+  return driveId();
+}
+
+export interface ListedFile {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  createdTime: string;
+  /** The last change was made by the panel's robot (a file a person touched never counts). */
+  byPanel: boolean;
+}
+
+/**
+ * Every file (not folders, not binned) directly inside one folder of the Shared Drive, page by page.
+ * Stops at `max` files: a shorter list only ever means fewer files considered, never a wrong one.
+ */
+export async function listFolder(parentId: string, max = 50_000): Promise<ListedFile[]> {
+  const drive = driveId();
+  if (!drive) throw new Error("Recording storage is not configured");
+  const q = `'${parentId.replace(/'/g, "")}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
+  const out: ListedFile[] = [];
+  let page: string | undefined;
+  do {
+    const url = `${DRIVE}/files?q=${encodeURIComponent(q)}&corpora=drive&driveId=${encodeURIComponent(drive)}&includeItemsFromAllDrives=true&supportsAllDrives=true&pageSize=1000&fields=${encodeURIComponent("nextPageToken,files(id,name,size,mimeType,createdTime,lastModifyingUser(me))")}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`;
+    const r = await gfetch(url, { headers: await authHeaders() }, T_SMALL, { retry: true });
+    if (!r.ok) throw await driveErr(r, "Listing the files");
+    const j = (await r.json()) as { nextPageToken?: string; files?: { id: string; name: string; size?: string; mimeType: string; createdTime: string; lastModifyingUser?: { me?: boolean } }[] };
+    for (const f of j.files ?? []) out.push({ id: f.id, name: f.name, size: Number(f.size ?? 0), mimeType: f.mimeType, createdTime: f.createdTime, byPanel: f.lastModifyingUser?.me === true });
+    page = j.nextPageToken;
+  } while (page && out.length < max);
+  return out;
+}
+
 /** Upload a whole small file (≤ a few tens of MB) in one multipart request; returns the file id. */
 export async function uploadBytes(name: string, mime: string, bytes: Uint8Array, parentId: string): Promise<string> {
   const boundary = `ft${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;

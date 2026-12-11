@@ -65,7 +65,8 @@ export async function purgeOldActivity(days = 14): Promise<void> {
         // sign-in, but failed-only keys linger forever. Anything untouched for
         // the full window is dead weight — the fail counter decays after 24h and
         // locks cap at 6h, so a week-stale row can never hold an active lock.
-        await sb.from("auth_throttle").delete().lt("updated_at", cutoff);
+        // A week, whatever the activity window is (it was tied to it: 90 days of dead rows).
+        await sb.from("auth_throttle").delete().lt("updated_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString());
       })(),
     ]);
   } catch (e) {

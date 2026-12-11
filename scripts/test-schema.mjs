@@ -404,8 +404,10 @@ console.log("\n— migrations match schema.sql —");
     const out = new Map();
     const re = /create or replace function\s+([a-z_][a-z0-9_]*)\s*\(/gi;
     for (let m; (m = re.exec(sql)); ) {
-      const end = sql.indexOf("\n$$;", m.index);
-      if (end > 0) out.set(m[1].toLowerCase(), norm(sql.slice(m.index, end + 4)));
+      // The body runs from its opening $$ to the next $$ ("end $$;" on one line or $$; on its own).
+      const open = sql.indexOf("$$", m.index);
+      const close = open > 0 ? sql.indexOf("$$", open + 2) : -1;
+      if (close > 0) out.set(m[1].toLowerCase(), norm(sql.slice(m.index, close + 2)));
     }
     return out;
   };
@@ -617,8 +619,9 @@ await (async () => {
   await pg.exec(mig);
   compare("043 migration on the old schema", before, await snap());
   await pg.exec(schema);
-  // Fields added to task_card AFTER 043 (empty on these old rows) are left out of the comparison.
-  const LATER = [/"zoho_ids": \[\], /g, /, "zoho_ids": \[\]/g];
+  // Fields added AFTER 043 (empty / default on these old rows) are left out of the comparison:
+  // task_card zoho_ids (063); a recording row's keep / cleanup_warned_at / video_removed_at (065).
+  const LATER = [/"zoho_ids": \[\], /g, /, "zoho_ids": \[\]/g, /"keep": false, /g, /, "keep": false/g, /"cleanup_warned_at": null, /g, /, "cleanup_warned_at": null/g, /"video_removed_at": null, /g, /, "video_removed_at": null/g];
   const later = (m) => new Map([...m].map(([k, v]) => [k, LATER.reduce((x, re) => x.replace(re, ""), v ?? "")]));
   compare("schema.sql re-run on top", before, later(await snap()));
   await pg.exec("commit");
@@ -924,6 +927,23 @@ console.log("\n— read marks, read-only chats, trim (064) —");
   code = null;
   try { await db.query("insert into chat_attachments (chat_id, uploaded_by, file_name, mime, size_bytes, drive_file_id) values ($1,$2,'a.png','image/png',1,'drive-064')", [att.chat, att.by]); } catch (e) { code = e.code; }
   assert(code === "23505", "one attachment row per stored file (064)");
+}
+
+console.log("\n— storage cleanup (065) —");
+{
+  const st = await one("select value from app_settings where key = 'storage_cleanup'");
+  assert(st.value.enabled === false && st.value.video_months === 6, "cleanup starts switched off, 6-month videos (065)");
+  const c1 = await one("select storage_claim('storage_cleanup_day', '2026-12-11') ok");
+  const c2 = await one("select storage_claim('storage_cleanup_day', '2026-12-11') ok");
+  const c3 = await one("select storage_claim('storage_cleanup_day', '2026-12-12') ok");
+  assert(c1.ok === true && c2.ok === false && c3.ok === true, "the nightly run is claimed once per day (065)");
+  let code = null;
+  try { await one("select storage_claim('approval_policy', 'x') ok"); } catch (e) { code = e.code; }
+  assert(code === "P0001", "the claim can't overwrite other settings (065)");
+  const cols = await one("select count(*)::int n from information_schema.columns where table_name = 'meeting_recordings' and column_name in ('keep','cleanup_warned_at','video_removed_at')");
+  assert(cols.n === 3, "recordings carry keep / notice / removed (065)");
+  const t = await one("select count(*)::int n from information_schema.columns where table_name = 'task_removed_files'");
+  assert(t.n >= 7, "removed task files are remembered (065)");
 }
 
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");

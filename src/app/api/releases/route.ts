@@ -112,7 +112,7 @@ async function handlePOST(req: NextRequest) {
       await notifyUsers({ userIds: await adminIds(), kind: "release.requested", actorId: u.uid, message: `${actor} wants ${label} marked released — ${rel.task_count ?? 0} linked task${(rel.task_count ?? 0) === 1 ? "" : "s"} would be closed. Needs your approval` });
     } else if (mode === "applied") {
       const { data: members } = await sb.from("app_members").select("user_id").eq("app_id", rel.app_id);
-      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, message: `${actor} marked ${label} as released` });
+      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, tag: `release:${created.id}`, message: `${actor} marked ${label} as released` });
     }
   });
   return memberJson(u, { release: rel, mode, closed });

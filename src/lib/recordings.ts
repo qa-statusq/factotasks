@@ -69,6 +69,21 @@ export function publicRecording(r: RecordingRow): Recording {
   return rest;
 }
 
+/**
+ * (065) The storage-cleanup state of listed recordings: kept, the notice's day, the video removed.
+ * Read on its own and allowed to fail, so the lists work before migration 065 is run.
+ */
+export async function withCleanupState<T extends Recording>(recs: T[]): Promise<T[]> {
+  if (!recs.length) return recs;
+  const { data, error } = await getSupabase().from("meeting_recordings").select("id, keep, cleanup_warned_at, video_removed_at").in("id", recs.map((r) => r.id));
+  if (error || !data) return recs;
+  const by = new Map(data.map((r) => [r.id as string, r]));
+  return recs.map((r) => {
+    const c = by.get(r.id);
+    return c ? { ...r, keep: !!c.keep, cleanup_warned_at: (c.cleanup_warned_at as string | null) ?? null, video_removed_at: (c.video_removed_at as string | null) ?? null } : r;
+  });
+}
+
 export async function loadRecording(id: string): Promise<RecordingRow | null> {
   const { data } = await getSupabase().from("meeting_recordings").select(RECORDING_SELECT).eq("id", id).maybeSingle();
   return data ? shapeRecording(data as unknown as Record<string, unknown>) : null;

@@ -7,7 +7,7 @@ import { cleanLine, isUuid, parseNumber } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
 import { rateLimited } from "@/lib/rate-limit";
 import { createUploadSession, driveConfigured, DRIVE_CHUNK_BYTES } from "@/lib/google-drive";
-import { RECORDING_SELECT, shapeRecording, publicRecording, notConfigured, recordingFileName } from "@/lib/recordings";
+import { RECORDING_SELECT, shapeRecording, publicRecording, notConfigured, recordingFileName, withCleanupState } from "@/lib/recordings";
 import { expireStaleUploads } from "@/lib/recording-uploads";
 import { canAccessMeeting } from "@/lib/series-access";
 
@@ -29,7 +29,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   after(() => expireStaleUploads());
   const { data, error } = await getSupabase().from("meeting_recordings").select(RECORDING_SELECT).eq("meeting_id", id).order("created_at", { ascending: false });
   if (error) return serverError(error);
-  return memberJson(u, { recordings: ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => publicRecording(shapeRecording(r))), enabled: driveConfigured(), chunk_bytes: DRIVE_CHUNK_BYTES });
+  return memberJson(u, { recordings: await withCleanupState(((data ?? []) as unknown as Record<string, unknown>[]).map((r) => publicRecording(shapeRecording(r)))), enabled: driveConfigured(), chunk_bytes: DRIVE_CHUNK_BYTES });
 }
 
 /**

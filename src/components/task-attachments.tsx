@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { istDate } from "@/lib/time";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/misc";
@@ -374,6 +375,7 @@ export function TaskAttachments({ task, cacheKey }: { task: TaskDetail; cacheKey
       }
       limitText={`A task can hold up to ${LIMITS.attachmentsPerTask} attachments`}
       emptyHint="Screenshots, screen recordings, logs, designs, builds"
+      removed={task.removed_files}
     />
   );
 }
@@ -383,7 +385,7 @@ export function TaskAttachments({ task, cacheKey }: { task: TaskDetail; cacheKey
  * progress per file, pictures as a grid and other files as a list, the
  * full-screen viewer, download and remove.
  */
-export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitText, emptyHint, title = "Attachments", disabledText, compact }: {
+export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitText, emptyHint, title = "Attachments", disabledText, compact, removed }: {
   base: string;
   items: TaskAttachment[];
   max: number;
@@ -397,6 +399,8 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
   disabledText?: string;
   /** A narrow column (the meeting page's side): fewer picture columns. */
   compact?: boolean;
+  /** (065) Files the storage cleanup removed: shown by name, nothing to open. */
+  removed?: { id: string; file_name: string; size_bytes: number; removed_at: string }[];
 }) {
   const hasItems = items.length > 0;
   // The viewer's code is fetched in idle time once there is something to open.
@@ -539,6 +543,24 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
               </li>
             );
           })}
+        </ul>
+      )}
+
+      {!!removed?.length && (
+        <ul className={cn("divide-y divide-line/80", (images.length > 0 || files.length > 0) && "border-t border-line/80")}>
+          {removed.map((a) => (
+            <li key={a.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5" title="Removed by the storage cleanup to save space, long after the task was closed">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas text-ink-subtle/70 ring-1 ring-inset ring-line">
+                <IconFile size={16} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-2 break-words text-sm text-ink-muted line-through decoration-ink-subtle/50">{a.file_name}</p>
+                <p className="text-[11px] text-ink-subtle">
+                  {fmtBytes(a.size_bytes)} · removed {istDate(a.removed_at)} to save space (task closed long ago)
+                </p>
+              </div>
+            </li>
+          ))}
         </ul>
       )}
 

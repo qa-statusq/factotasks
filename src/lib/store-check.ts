@@ -98,6 +98,7 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
         await notifyUsers({
           userIds: [...(members || []).map((m) => m.user_id as string), ...(await adminIds())],
           kind: "release.released",
+          tag: `release:${match.id}`,
           message: `${label} is live on ${STORE_NAME[platform]} — marked released${done}`,
         });
       } catch (e) {

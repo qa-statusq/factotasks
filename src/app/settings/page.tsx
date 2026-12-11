@@ -14,6 +14,7 @@ import { postJson } from "@/lib/http";
 import { useOnChange } from "@/lib/use-on-change";
 import { cn } from "@/lib/cn";
 import type { Settings } from "@/lib/settings";
+import { StorageSettings } from "@/components/storage-settings";
 
 const POLICIES: { value: Settings["approval_policy"]["mode"]; label: string; hint: string }[] = [
   { value: "done_only", label: "Review completions only", hint: "Members move tasks freely; marking Done or Cancelled waits for an admin. The default — low friction, with a check where it matters." },
@@ -42,6 +43,7 @@ export default function SettingsPage() {
     <div className="flex flex-col gap-6 animate-fade-in">
       <PageHeader title="Settings" description="Workspace-wide rules. Changes apply immediately for everyone." />
       {loading || sessionLoading ? <PanelSkeleton /> : error && !data ? <LoadError onRetry={refresh} /> : data ? <SettingsForm settings={data.settings} /> : null}
+      {isAdmin && <StorageSettings />}
     </div>
   );
 }

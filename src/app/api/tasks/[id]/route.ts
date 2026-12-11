@@ -48,7 +48,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const meetingsVisible = isAdmin || (seriesIds?.length ?? 0) > 0 || (oneTimeIds?.length ?? 0) > 0;
   // A meeting this person may see: one of their series', or a one-time meeting they were added to.
   const inSeries = (sid: unknown, mid?: unknown) => isAdmin || (typeof sid === "string" ? !!seriesIds?.includes(sid) : typeof mid === "string" && !!oneTimeIds?.includes(mid));
-  const [main, log, comments, attachments, notes, pins, visible, origin] = await Promise.all([
+  const [main, log, comments, attachments, notes, pins, visible, origin, removedFiles] = await Promise.all([
     sb.from("tasks").select(`task_card, description, created_by, status, approver:users!tasks_approved_by_fkey(${USER_BRIEF_COLS})`).eq("id", id).maybeSingle(),
     sb.from("task_status_log").select(`id, kind, from_status, to_status, note, created_at, actor:users(${USER_BRIEF_COLS})`).eq("task_id", id).order("created_at", { ascending: false }).limit(200),
     sb.from("task_comments").select(`id, body, created_at, edited_at, author:users(${USER_BRIEF_COLS})`).eq("task_id", id).order("created_at", { ascending: true }).limit(500),
@@ -58,6 +58,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     canSeeTask(u, id),
     // (041) Read on its own and allowed to fail: the panel keeps working before migration 041 runs.
     meetingsVisible ? sb.from("tasks").select("origin:meetings!tasks_origin_meeting_id_fkey(id, title, held_at, series_id)").eq("id", id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    // (065) Files the storage cleanup removed: their names stay on the task. Allowed to fail (before 065).
+    sb.from("task_removed_files").select("attachment_id, file_name, size_bytes, removed_at").eq("task_id", id).order("removed_at", { ascending: true }).limit(200),
   ]);
   if (main.error) return serverError(main.error);
   if (!main.data || !visible) return fail("Task not found", 404);
@@ -95,6 +97,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
       created_at: r.created_at as string,
       uploaded_by: embeddedUser(r.uploader),
     })),
+    removed_files: removedFiles.error ? [] : (removedFiles.data || []).map((r) => ({ id: r.attachment_id as string, file_name: r.file_name as string, size_bytes: Number(r.size_bytes ?? 0), removed_at: r.removed_at as string })),
     meeting_notes: (notes.data || []).filter((r) => { const mt = embedded<{ id?: string; series_id?: string | null }>(r.meeting); return inSeries(mt?.series_id, mt?.id); }).map((r) => ({
       id: r.id as string,
       kind: r.kind as TaskDetail["meeting_notes"][number]["kind"],

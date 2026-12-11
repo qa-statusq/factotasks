@@ -19,6 +19,8 @@ export async function notifyUsers(input: {
   title?: string;
   /** Tap target; defaults to the task page when there is one. */
   url?: string;
+  /** Push tag: a later push with the same tag replaces this one on the device (e.g. one per release). */
+  tag?: string;
 }): Promise<void> {
   try {
     const seen = new Set<string>();
@@ -47,7 +49,7 @@ export async function notifyUsers(input: {
         title: input.title ?? TITLE_FOR[input.kind] ?? "FactoTasks",
         body: input.message.slice(0, 180),
         url: input.url ?? (input.taskId ? `/tasks/${input.taskId}` : "/notifications"),
-        tag: input.taskId ? `task-${input.taskId}` : input.kind,
+        tag: input.tag ?? (input.taskId ? `task-${input.taskId}` : input.kind),
         kind: input.kind,
       },
       { category: cat.key, urgent: cat.urgent }

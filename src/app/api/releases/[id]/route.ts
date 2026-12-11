@@ -214,7 +214,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     } else if (mode === "applied") {
       // The whole app team hears when a version actually ships.
       const { data: members } = await sb.from("app_members").select("user_id").eq("app_id", cur.app_id as string);
-      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, message: `${actor} marked ${label} as released${closed.length ? ` — ${closed.map((t) => taskRef(t.number)).join(", ")} marked done` : ""}` });
+      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, tag: `release:${id}`, message: `${actor} marked ${label} as released${closed.length ? ` — ${closed.map((t) => taskRef(t.number)).join(", ")} marked done` : ""}` });
     }
     // Tasks a member added to this already-released version: each waits in Approvals.
     if (asked.length) {

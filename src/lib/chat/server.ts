@@ -217,6 +217,39 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
   }
 }
 
+/**
+ * A post from the panel in a group (weekly digest, "is live") reaches the group like a message would:
+ * not to people looking at the chat, nor those who muted it, turned it off or hear only mentions, nor
+ * when Chat is closed to their role. `except`: people told already (the one who released, say).
+ * `tag`: a push with the same tag replaces it on the device (one notification per release).
+ */
+export async function pushPanelPost(chatId: string, payload: { title: string; body: string; tag?: string }, except: string[] = []): Promise<void> {
+  try {
+    const sb = getSupabase();
+    const now = new Date().toISOString();
+    const [{ data: members }, { data: viewing }, { chat_access }] = await Promise.all([
+      sb.from("chat_members").select("user_id, notify, muted_until, user:users(is_active, role)").eq("chat_id", chatId),
+      sb.from("chat_viewing").select("user_id").eq("chat_id", chatId).gt("until", now),
+      getSettings(),
+    ]);
+    const skip = new Set([...except, ...(viewing ?? []).map((v) => v.user_id as string)]);
+    const to = (members ?? [])
+      .filter((m) => {
+        const u = (Array.isArray(m.user) ? m.user[0] : m.user) as { is_active?: boolean; role?: "admin" | "member" } | null;
+        if (u?.is_active === false || skip.has(m.user_id as string)) return false;
+        if (!chatOpenTo(chat_access, u?.role ?? "member")) return false;
+        if (m.notify === "none" || m.notify === "mentions") return false;
+        return !(m.muted_until && (m.muted_until as string) > now);
+      })
+      .map((m) => m.user_id as string);
+    if (!to.length) return;
+    const body = payload.body.replace(/\s+/g, " ").trim();
+    await pushToUsers(to, { title: payload.title.slice(0, 120), body: body.length > 180 ? `${body.slice(0, 179)}…` : body, url: `/chat/${chatId}`, tag: payload.tag ?? `chat:${chatId}`, kind: "chat.message" });
+  } catch (e) {
+    console.error("[chat] panel post push failed:", e);
+  }
+}
+
 /** Who is in a thread: the root's author and everyone who replied (not deleted). */
 export async function threadParticipants(rootId: string): Promise<string[]> {
   const sb = getSupabase();

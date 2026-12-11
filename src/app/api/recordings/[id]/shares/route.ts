@@ -25,7 +25,8 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const rec = await loadRecording(id);
   if (!rec) return fail("Recording not found", 404);
   if (!canManage(u)) return fail("Only an admin or the person who recorded can share it", 403);
-  if (rec.status !== "ready" || !rec.drive_file_id) return fail("The recording hasn't finished uploading", 409);
+  if (rec.status !== "ready") return fail("The recording hasn't finished uploading", 409);
+  if (!rec.drive_file_id) return fail("The video of this recording was removed to save space", 410);
   const limited = await rateLimited(u.uid, "share", 60, 3600);
   if (limited) return limited;
 

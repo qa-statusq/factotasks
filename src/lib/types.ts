@@ -148,6 +148,8 @@ export interface TaskDetail extends TaskCard {
   log: StatusLogEntry[];
   comments: TaskComment[];
   attachments: TaskAttachment[];
+  /** (065) Large files the storage cleanup removed long after the task closed (names only). */
+  removed_files?: { id: string; file_name: string; size_bytes: number; removed_at: string }[];
   meeting_notes: TaskMeetingNote[];
   /** Meetings this task is pinned to, newest first. */
   meetings: TaskMeetingLink[];
@@ -353,6 +355,12 @@ export interface Recording {
   transcript_status?: "running" | "done" | "failed" | null;
   /** E-mail addresses given access (only sent to people who may manage it). */
   shares: RecordingShare[];
+  /** (065) Never removed by the storage cleanup. */
+  keep?: boolean;
+  /** (065) When the 7-day notice went out (the video goes a week later); null = none. */
+  cleanup_warned_at?: string | null;
+  /** (065) When the cleanup removed the video (the recording, action items and topics stay). */
+  video_removed_at?: string | null;
 }
 
 export interface RecordingShare {

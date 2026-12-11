@@ -22,7 +22,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   return memberJson(u, { recording: { ...publicRecording(rec), shares }, can_manage: canManage(u) });
 }
 
-/** Rename: { name } (the Drive file follows). Admins or the recorder. */
+/** Rename: { name } (the Drive file follows). Admins or the recorder. { keep } (065): admins. */
 async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
@@ -32,6 +32,17 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   if (!rec) return fail("Recording not found", 404);
   if (!canManage(u)) return fail("Only an admin or the person who recorded can rename it", 403);
   const b = await readJsonObject(req);
+  // (065) Keep: never removed by the storage cleanup (admins). Keeping also withdraws a notice.
+  if ("keep" in b) {
+    if (u.role !== "admin") return fail("Only an admin can keep a recording", 403);
+    if (typeof b.keep !== "boolean") return fail("Invalid value");
+    if (rec.status === "ready" && !rec.drive_file_id) return fail("This video was already removed", 409);
+    const { data, error } = await getSupabase().from("meeting_recordings").update(b.keep ? { keep: true, cleanup_warned_at: null } : { keep: false }).eq("id", id).is("video_removed_at", null).select("id");
+    if (error) return /keep|column/i.test(error.message) ? fail("Run database migration 065 first", 409) : serverError(error);
+    if (!data?.length) return fail("This video was already removed", 409);
+    after(() => logActivity({ action: "recording.keep", entityType: "recording", entityId: id, summary: `${b.keep ? "Kept" : "Stopped keeping"} the recording “${rec.meeting?.title ?? "Meeting"} — ${rec.name}”${b.keep ? " (the storage cleanup never removes it)" : ""}` }));
+    return ok({ keep: b.keep });
+  }
   const base = cleanLine(b.name, 120).replace(/\.(webm|weba|mp4|m4a|mkv|ogg)$/i, "");
   if (!base) return fail("Give the recording a name");
   const ext = rec.name.match(/\.(webm|weba|mp4|m4a|mkv|ogg)$/i)?.[0] ?? ".webm";

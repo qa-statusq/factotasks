@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-064 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-065 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -199,6 +199,19 @@ T-n"; app groups show the next
 - Chat fixes (064): read marks only move forward (row lock), reactions / pins refused in read-only chats, `chat_trim` keeps a
   thread whose replies are recent (one batch pick for files and deletes), `reply_to` indexed, one `chat_attachments` row per
   stored file (unique `drive_file_id`, created only when no duplicates remain; the upload finish returns the existing row).
+- Storage cleanup (065, `lib/storage-cleanup.ts`, Settings → Storage, `/api/storage`): OFF until an admin turns it on
+  (`app_settings.storage_cleanup` = {enabled, video_months 3|6|12|24|0, file_months 6|12|24|0, large_mb 25|50|100|200}). Runs from the
+  store-check cron once a night 01:00-07:00 IST (`storage_claim` per day). Recording VIDEOS older than N months (not `keep`) lose the file
+  only (row, action items, topics stay; `drive_file_id` null + `video_removed_at`; stream 410); task files >= M MB on tasks closed
+  (status_since) > N months are deleted with a `task_removed_files` line. Both only after a notice >= 7 days old (`cleanup_warned_at`;
+  for files given during the current closed spell; rule changes withdraw notices). Notice kind `storage.cleanup` (recorder + admins).
+  Failed recordings after 7 days; monthly sweep of Drive files no row knows (panel-written, 7+ days, panel folders / root audio-video;
+  any failed read aborts, >30% unused = safety stop). Every claim is compare-and-set; every removal is in Activity. Keep = pin on the
+  recording (admins). Always on: quiet-task markers of closed tasks, login counters after 7 days.
+- Group posts from the panel (`announceInAppChat` with `push`): the weekly digest is a title, summary, then sections with one
+  "• T-n title" per line (`composeDigest`); the chat renders such list posts as a card (`PanelPost`, no task cards). Digest and
+  "is live" posts push to the group (`pushPanelPost`: chat mute / mentions-only / viewing respected); release notices and the
+  "is live" push share tag `release:<id>` so a device shows one.
 - Recorder: sound always goes through one AudioContext mixer (even one source), so the recorded track never ends; a microphone unplugged
   and plugged back in (or a switched input) is re-opened and swapped in (`capture.swapMic`, `watchMic` in use-recorder: devicechange +
   2 s poll; the mic the recording started with is preferred when it comes back) without stopping the recording.

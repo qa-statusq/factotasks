@@ -127,6 +127,19 @@ async function syncTopicsColumn(id: string, pieces: Piece[], count: number): Pro
   if (error && !/topics/.test(error.message)) console.error("[transcript] saving the topic list failed:", error.message);
 }
 
+/**
+ * The video is gone (storage cleanup): no part can be listened to again, so the topic list is closed
+ * with whatever the parts already have — otherwise the old-topics pass would wait on it forever.
+ * Only fills an empty column (061); quietly does nothing before 061 or when there is no list.
+ */
+export async function closeTopicsWithoutVideo(id: string): Promise<void> {
+  const sb = getSupabase();
+  const { data, error } = await sb.from("recording_transcripts").select("pieces, topics").eq("recording_id", id).maybeSingle();
+  if (error || !data || data.topics != null) return;
+  const topics = ((data.pieces ?? []) as Piece[]).flatMap((p) => p.topics ?? []).sort((a, b) => a.at - b.at);
+  await sb.from("recording_transcripts").update({ topics }).eq("recording_id", id).is("topics", null);
+}
+
 /** Points so far (while running: the pieces' points in order; once done: the merged list). */
 export function shapeTranscript(r: Row): RecordingTranscript {
   const t = r.status === "running" ? tryInfo(r.error) : null;

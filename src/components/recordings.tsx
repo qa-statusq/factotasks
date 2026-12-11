@@ -20,7 +20,7 @@ import { When } from "@/components/ui/live-time";
 import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconRefresh, IconCheck } from "@/components/ui/icons";
+import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconRefresh, IconCheck, IconPin } from "@/components/ui/icons";
 import type { Recording, RecordingShare, RecordingTopic, RecordingTranscript } from "@/lib/types";
 import { clockLabel, rankByTopic, topicTerms, type AskResult } from "@/lib/ask";
 import { timeoutSignal, copyText } from "@/lib/compat";
@@ -53,6 +53,22 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
   const { confirm, prompt } = useDialog();
   const [busy, setBusy] = useState(false);
   const ready = r.status === "ready";
+  // (065) The storage cleanup removed the video: the recording stays for its action items and topics.
+  const gone = ready && !r.drive_file_id;
+  const playable = ready && !gone;
+  // The cleanup's notice went out: the video goes a week after it (unless kept).
+  const goesOn = playable && !r.keep && r.cleanup_warned_at ? istDate(new Date(Date.parse(r.cleanup_warned_at) + 7 * 86_400_000).toISOString()) : null;
+
+  async function setKeep(keep: boolean) {
+    setBusy(true);
+    const { ok, data } = await postJson(`/api/recordings/${r.id}`, { keep }, "PATCH");
+    setBusy(false);
+    if (ok) {
+      mutate(cacheKey);
+      mutatePrefix("/api/recordings");
+      toast(keep ? "Kept — the storage cleanup won't remove this video" : "No longer kept");
+    } else toast(data?.error || "Couldn't change it", "error");
+  }
 
   async function rename() {
     const base = recordingLabel(r);
@@ -84,11 +100,11 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
 
   return (
     <li className="group flex items-start gap-3 py-2.5">
-      <button type="button" onClick={onPlay} disabled={!ready} className={cn("mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", ready ? "bg-ink text-on-ink hover:bg-ink-hover" : "bg-canvas text-ink-subtle")} aria-label={ready ? "Play" : r.status === "uploading" ? "Still being recorded" : "Upload failed"} title={ready ? "Play" : r.status === "uploading" ? "Still being recorded — it can be played once it is saved" : "Upload failed"}>
-        {ready ? <IconPlay size={15} /> : r.status === "uploading" ? <Spinner className="h-4 w-4" /> : <IconX size={15} />}
+      <button type="button" onClick={onPlay} disabled={!playable} className={cn("mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", playable ? "bg-ink text-on-ink hover:bg-ink-hover" : "bg-canvas text-ink-subtle")} aria-label={playable ? "Play" : gone ? "Video removed" : r.status === "uploading" ? "Still being recorded" : "Upload failed"} title={playable ? "Play" : gone ? "The video was removed to save space — action items and topics are kept" : r.status === "uploading" ? "Still being recorded — it can be played once it is saved" : "Upload failed"}>
+        {playable ? <IconPlay size={15} /> : gone ? <IconVideo size={15} /> : r.status === "uploading" ? <Spinner className="h-4 w-4" /> : <IconX size={15} />}
       </button>
       <div className="min-w-0 flex-1">
-        <button type="button" onClick={onPlay} disabled={!ready} className="flex max-w-full items-start gap-1.5 text-left text-[13.5px] font-medium leading-snug text-ink hover:text-brand-700 disabled:text-ink-muted" title={recordingLabel(r)}>
+        <button type="button" onClick={onPlay} disabled={!playable} className="flex max-w-full items-start gap-1.5 text-left text-[13.5px] font-medium leading-snug text-ink hover:text-brand-700 disabled:text-ink-muted" title={recordingLabel(r)}>
           {isAudioRecording(r) ? <IconMic size={13} className="mt-[3px] shrink-0 text-ink-subtle" /> : <IconVideo size={13} className="mt-[3px] shrink-0 text-ink-subtle" />}
           <span className="line-clamp-2 min-w-0 break-words">{recordingLabel(r)}</span>
         </button>
@@ -105,6 +121,24 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
             <>
               <span>·</span>
               <span className={r.status === "failed" ? "font-semibold text-red-600" : "font-semibold text-amber-700"}>{r.status === "failed" ? "Upload failed" : "Recording…"}</span>
+            </>
+          )}
+          {gone && (
+            <>
+              <span>·</span>
+              <span className="font-medium text-ink-muted" title="Removed by the storage cleanup to save space. Action items, decisions and topics are kept.">Video removed{r.video_removed_at ? ` ${istDate(r.video_removed_at)}` : ""}</span>
+            </>
+          )}
+          {goesOn && (
+            <>
+              <span>·</span>
+              <span className="font-semibold text-amber-700" title="The storage cleanup removes old videos to save space. Download it, or an admin can keep it.">Video removed on {goesOn}</span>
+            </>
+          )}
+          {playable && r.keep && (
+            <>
+              <span>·</span>
+              <span className="inline-flex items-center gap-0.5 font-medium text-brand-700" title="Kept: the storage cleanup never removes this video"><IconPin size={11} /> Kept</span>
             </>
           )}
           <span>·</span>
@@ -133,12 +167,19 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
               {r.transcript_status === "running" ? "Finding action items…" : "Action items"}
             </Button>
             )}
-            {canManage && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} className="h-7 px-2 text-[12px] [&_span]:inline" />}
+            {canManage && playable && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} className="h-7 px-2 text-[12px] [&_span]:inline" />}
             {canManage && (
               <>
-                <Button variant="secondary" size="sm" onClick={onShare} className="h-7 px-2 text-[12px]">
-                  <IconSend size={13} /> Share
-                </Button>
+                {playable && (
+                  <Button variant="secondary" size="sm" onClick={onShare} className="h-7 px-2 text-[12px]">
+                    <IconSend size={13} /> Share
+                  </Button>
+                )}
+                {playable && (r.keep !== undefined) && (
+                  <button type="button" onClick={() => setKeep(!r.keep)} disabled={busy} className={cn("tap rounded-md p-1 [--tap:28px]", r.keep ? "text-brand-700 hover:bg-brand-50" : "text-ink-subtle hover:bg-canvas hover:text-ink")} aria-label={r.keep ? "Stop keeping" : "Keep"} aria-pressed={!!r.keep} title={r.keep ? "Kept: the storage cleanup never removes this video — click to stop keeping it" : "Keep: the storage cleanup never removes this video"}>
+                    <IconPin size={14} />
+                  </button>
+                )}
                 <button type="button" onClick={rename} disabled={busy} className="tap rounded-md p-1 text-ink-subtle [--tap:28px] hover:bg-canvas hover:text-ink" aria-label="Rename" title="Rename">
                   <IconEdit size={14} />
                 </button>
@@ -285,16 +326,27 @@ export function PlayerSheet({ r, onClose, start }: { r: Recording; onClose: () =
 function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
   const { isAdmin } = useSession();
   const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
+  // (065) The storage cleanup removed the video: the topics stay (their times can't be played).
+  const gone = r.status === "ready" && !r.drive_file_id;
   return (
     <Sheet title={r.meeting ? r.meeting.title : recordingLabel(r)} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} wide
       footer={
         <div className="flex items-center justify-end gap-2">
-          {isAdmin && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} />}
+          {isAdmin && !gone && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} />}
           <Button size="sm" onClick={onClose}>Close</Button>
         </div>
       }
     >
-      <MediaPlayer r={r} start={start} seek={seek} />
+      {gone ? (
+        <div className="rounded-xl border border-line bg-canvas px-4 py-6 text-center">
+          <p className="text-[13.5px] font-medium text-ink">The video was removed to save space</p>
+          <p className="mt-1 text-[12.5px] text-ink-muted">
+            {r.video_removed_at ? `Removed ${istDate(r.video_removed_at)} by the storage cleanup. ` : ""}Its action items, decisions and what was discussed when are kept.
+          </p>
+        </div>
+      ) : (
+        <MediaPlayer r={r} start={start} seek={seek} />
+      )}
       <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} />
     </Sheet>
   );

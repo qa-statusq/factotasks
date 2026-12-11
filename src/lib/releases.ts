@@ -309,7 +309,13 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
           lines.pop();
           body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, [...lines, "…"].join("\n"));
         }
-        await announceInAppChat(rel.app_id, body, { max: 4000 });
+        // The group's people get it on their devices too; same tag as the "Released" notice, so a phone shows one.
+        const news = (notes ?? "").split("\n").map((l) => l.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean);
+        await announceInAppChat(rel.app_id, body, {
+          max: 4000,
+          push: { title: `🚀 ${rel.app_name} ${rel.version_name} is live on ${PLATFORM_META[rel.platform].label}`, body: news.length ? `What's new: ${news.slice(0, 3).join(" · ")}` : "Open the app's group for the details", tag: `release:${rel.id}` },
+          except: actor ? [actor.uid] : [],
+        });
       })().catch((e) => console.error("[release] chat:", e)),
       sendReleaseMail(rel.id).catch((e) => console.error("[release] email:", e)),
     ]);

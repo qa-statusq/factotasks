@@ -23,11 +23,13 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   const { id } = await params;
   if (!isUuid(id)) return fail("Recording not found", 404);
   const rec = await loadRecording(id);
-  if (!rec || rec.status !== "ready" || !rec.drive_file_id) return fail("Recording not found", 404);
+  if (!rec || rec.status !== "ready") return fail("Recording not found", 404);
   // The access check and the seek-index read side by side (every seek is a request): the index
   // is only used once access is confirmed.
   const [allowed, { index }] = await Promise.all([canAccessRecording(u, rec.meeting), readSeekIndex(id)]);
   if (!allowed) return fail("Recording not found", 404);
+  // (065) The storage cleanup removed the video; the recording's action items and topics stay.
+  if (!rec.drive_file_id) return fail("The video of this recording was removed to save space", 410);
   const download = !!new URL(req.url).searchParams.get("download");
   if (download && u.role !== "admin") return fail("Only admins download recordings", 403);
   try {
