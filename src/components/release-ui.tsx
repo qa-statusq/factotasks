@@ -26,6 +26,7 @@ import { IconRocket, IconEdit, IconTrash, IconPlus, IconCheck, IconUserCheck, Ic
 import type { AppOverview, Release, TaskCard } from "@/lib/types";
 import { ReleaseFormSheet } from "@/components/release-form";
 import { ReleaseStoreNotes } from "@/components/release-store-notes";
+import { ReleaseMailStatus } from "@/components/release-mail-status";
 import { prettyDate } from "@/components/release-format";
 import { applyRelease, invalidateReleases, reportSave } from "@/components/release-actions";
 
@@ -291,6 +292,7 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
             {r.description ? <RichText text={r.description} /> : <p className="text-sm text-ink-subtle">Nothing beyond the task list.</p>}
           </section>
           <ReleaseStoreNotes release={r} />
+          {isAdmin && r.status === "released" && <ReleaseMailStatus releaseId={r.id} />}
           {r.notes && (
             <section>
               <h3 className="mb-1.5 text-xs font-medium text-ink-muted">Internal notes</h3>

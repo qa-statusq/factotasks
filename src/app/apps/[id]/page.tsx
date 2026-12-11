@@ -15,6 +15,7 @@ import { AppTile, PlatformGlyph } from "@/components/ui/task-chips";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import { TaskList } from "@/components/task-list";
 import { AppFormSheet } from "@/components/app-form";
+import { ReleaseMailCard } from "@/components/release-mail-card";
 import { ReleaseFormSheet, ReleaseRow, ReleaseViewSheet, prettyDate } from "@/components/release-ui";
 import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
@@ -365,6 +366,8 @@ function MembersTab({ app }: { app: AppOverview }) {
 }
 
 function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) {
+  const { data: usersData } = useCachedFetch<{ users: UserBrief[] }>("/api/users");
+  const activeUsers = useMemo(() => (usersData?.users ?? []).filter((x) => x.is_active), [usersData]);
   const leave = useLeave();
   const { toast } = useToast();
   const { confirm } = useDialog();
@@ -457,6 +460,8 @@ function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) 
           <p className="text-[12px] text-ink-subtle">Platforms decide which targets a task can have and which releases the app can hold. Change them under Edit details.</p>
         </CardBody>
       </Card>
+
+      <ReleaseMailCard appId={app.id} users={activeUsers} />
 
       {/* Lifecycle */}
       <Card className="lg:col-span-2">

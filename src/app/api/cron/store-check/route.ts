@@ -6,6 +6,7 @@ import { createScheduledMeetings } from "@/lib/meeting-schedule";
 import { advanceIdle, indexOldTopics } from "@/lib/transcript/run";
 import { withErrors } from "@/lib/api";
 import { runWeeklyDigest, type DigestResult } from "@/lib/app-digest";
+import { retryReleaseMails } from "@/lib/release-mail";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -64,7 +65,9 @@ async function handleGET(req: NextRequest) {
       console.error("[cron] weekly digest:", e);
       return null;
     });
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest });
+    // Release emails that failed or never went out (a crash after the release) — retried here.
+    const releaseMails = dryRun ? 0 : await retryReleaseMails(started + 290_000).catch((e) => (console.error("[cron] release emails:", e), 0));
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest, release_mails: releaseMails });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

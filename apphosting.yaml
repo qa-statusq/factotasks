@@ -87,6 +87,16 @@ env:
     availability:
       - RUNTIME
 
+  # Release emails: sent over Gmail SMTP from this account with its App Password (secret below).
+  - variable: SMTP_USER
+    value: mobappsupport@factohr.com
+    availability:
+      - RUNTIME
+  - variable: SMTP_PASS
+    secret: FACTOTASKS_SMTP_PASS
+    availability:
+      - RUNTIME
+
   # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
   # the admin account is created once (locally via `npm run create-admin`, or the
   # first sign-in bootstrap), after which they are not needed anywhere.

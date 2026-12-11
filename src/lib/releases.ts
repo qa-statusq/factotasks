@@ -8,6 +8,7 @@ import { notifyUsers } from "./notify";
 import { announceInAppChat } from "./chat/announce";
 import { liveAnnouncement, readStoreNotes } from "./release-notes";
 import { displayName } from "./name";
+import { sendReleaseMail } from "./release-mail";
 import type { Release, ReleaseTaskLite } from "./types";
 
 interface ReleasePatch {
@@ -291,6 +292,8 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
     }
     await announceInAppChat(rel.app_id, body, { max: 4000 });
   });
+  // The app's release list gets the release email (once; a failure is retried by the store-check cron).
+  after(() => sendReleaseMail(rel.id).then(() => undefined));
   return { released_at, closed, partial };
 }
 

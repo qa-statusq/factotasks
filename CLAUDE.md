@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-061 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-062 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -66,6 +66,8 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (chat realtime), `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
 - Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET` (signs the chat realtime pass), `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
+- Release emails (optional): `SMTP_USER` (plain; an existing Gmail/Workspace account, also the sender) + secret `SMTP_PASS` (its App
+  Password); unset = off. Optional `SMTP_HOST` (default smtp.gmail.com:465), `PUBLIC_URL` (logo link; defaults to the App Hosting URL)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
 - `.env.local` is gitignored; template is `.env.example`. Never commit or echo secret values.
 
@@ -182,6 +184,13 @@ T-n"; app groups show the next
   chat group (admins stay; deleting the series keeps the group). A task made from a chat message writes its number into that
   message's `task_numbers` (from-chat route, creator only) so "Create task?" disappears for everyone. Long reads page past
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
+- Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
+  store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
+  Google-style email in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
+  Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
+  Once per version (`mail_sent_at`, `mail_claim`); failures retried by the store-check cron (3 tries, 24 h); release sheet shows
+  the status + Send again (admins); "Send a test email to me" on the app's card.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
