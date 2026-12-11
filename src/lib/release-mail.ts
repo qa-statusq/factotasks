@@ -149,6 +149,28 @@ function facts(d: ReleaseMailData): [string, string][] {
 }
 
 /** The email: subject, HTML (tables + inline styles, so every mail app shows it the same) and plain text. */
+/**
+ * The celebration panel's motion (Apple Mail plays it; Gmail / Outlook show the same panel standing still).
+ * Everything moving uses transform only, so a client that ignores the styles keeps the same layout:
+ * the confetti is a still strip of coloured pieces, the tick a plain green circle, the shine span empty.
+ */
+const CONFETTI_COLORS = ["#34a853", "#fbbc04", "#4285f4", "#ea4335", "#34a853", "#fbbc04", "#4285f4", "#ea4335", "#34a853", "#fbbc04"];
+const CONFETTI = CONFETTI_COLORS.map(
+  (c, i) => `<span class="ftc" style="display:inline-block;width:7px;height:10px;margin:2px 0 0 ${i ? 44 : 6}px;border-radius:2px;background:${c};animation-delay:${((i * 0.37) % 2.4).toFixed(2)}s"></span>`,
+).join("");
+const MOTION_CSS = [
+  "@keyframes ftfall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(190px) rotate(320deg)}}",
+  "@keyframes ftpop{0%,12%{transform:scale(.4);opacity:0}32%{transform:scale(1.12);opacity:1}42%,100%{transform:scale(1);opacity:1}}",
+  "@keyframes ftshine{0%{left:-60%}55%,100%{left:130%}}",
+  "@media (prefers-reduced-motion:no-preference){",
+  ".ftc{animation:ftfall 3s linear infinite}",
+  ".ftk{animation:ftpop 3s ease-out infinite}",
+  ".ftbtn{position:relative;overflow:hidden}",
+  ".ftsh{position:absolute;top:0;bottom:0;width:40%;background:rgba(255,255,255,.35);transform:skewX(-20deg);animation:ftshine 2.8s ease-in-out infinite}",
+  "}",
+  "@media (max-width:480px){.ftk-cell,.ftt-cell{display:block!important;width:100%!important}.ftt-cell{padding-top:14px!important}}",
+].join("");
+
 export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } = {}): { subject: string; html: string; text: string } {
   const title = `${d.app} ${d.version} is now live on ${STORE[d.platform]}`;
   const subject = `${opts.test ? "[Test] " : ""}${d.app} ${d.version} is live on ${PLATFORM[d.platform]}`;
@@ -157,7 +179,7 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
   const rule = `<tr><td style="padding:28px 0"><div style="height:1px;line-height:1px;background:#e8eaed">&nbsp;</div></td></tr>`;
   const h2 = (s: string) => `<div style="font-size:15px;font-weight:600;color:#202124">${esc(s)}</div>`;
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title><style>${MOTION_CSS}</style></head>
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))} ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" style="padding:36px 20px 40px">
@@ -165,8 +187,13 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
 <tr><td style="padding:0 0 36px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="24" height="24" alt="" style="display:block;border:0;border-radius:6px"></td>
 <td style="vertical-align:middle;font-size:15px;color:#5f6368">FactoTasks</td></tr></table></td></tr>
-<tr><td style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</td></tr>
-<tr><td style="padding-top:10px;font-size:14px;line-height:1.6;color:#5f6368">${esc(releasedLine(d))}</td></tr>
+<tr><td style="padding:0"><div class="ftb" style="background:#e6f4ea;border-radius:12px;padding:0 24px 24px;overflow:hidden">
+<div style="height:14px;line-height:0;font-size:0;white-space:nowrap">${CONFETTI}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td class="ftk-cell" width="60" style="width:60px;padding-top:8px;vertical-align:top"><div class="ftk" style="width:40px;height:40px;border-radius:20px;background:#137333;color:#ffffff;font-size:22px;font-weight:700;line-height:40px;text-align:center">&#10003;</div></td>
+<td class="ftt-cell" style="padding-top:8px;vertical-align:top"><div style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</div>
+<div style="padding-top:8px;font-size:14px;line-height:1.6;color:#3c4043">${esc(releasedLine(d))}</div></td>
+</tr></table></div></td></tr>
 ${
   d.notes.length
     ? `${rule}<tr><td>${h2("What's new")}<ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:#3c4043">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></td></tr>`
@@ -189,7 +216,7 @@ ${rule}<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border
     .join("")}</table></td></tr>
 ${
   d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a href="${esc(d.storeUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}</a></td></tr>`
+    ? `<tr><td style="padding-top:30px"><a class="ftbtn" href="${esc(d.storeUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}<span class="ftsh"></span></a></td></tr>`
     : ""
 }
 <tr><td style="padding-top:40px;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</td></tr>

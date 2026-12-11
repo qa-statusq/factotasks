@@ -59,6 +59,16 @@ describe("renderReleaseMail", () => {
   it("marks a test email", () => {
     expect(renderReleaseMail(base, { test: true }).subject).toMatch(/^\[Test\] /);
   });
+
+  it("has the celebration panel; motion only through classes, so still clients keep the layout", () => {
+    const { html } = renderReleaseMail(base);
+    expect(html).toContain("@keyframes ftfall");
+    expect(html).toContain("prefers-reduced-motion:no-preference");
+    expect(html.match(/class="ftc"/g)?.length).toBe(10);
+    expect(html).toContain('class="ftk"');
+    // no animation or positioning written inline: a client that drops <style> shows a plain panel
+    expect(html).not.toMatch(/style="[^"]*(animation:|position:)/);
+  });
 });
 
 describe("isEmail", () => {

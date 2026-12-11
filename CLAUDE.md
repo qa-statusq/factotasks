@@ -186,7 +186,7 @@ T-n"; app groups show the next
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
   store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
-  Google-style email in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  Google-style email (green "is live" panel: confetti, tick and button shine move in Apple Mail, stand still elsewhere) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
   exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
   Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
   Once per version (`mail_sent_at`, `mail_claim`); failures retried by the store-check cron (3 tries, 24 h); release sheet shows
