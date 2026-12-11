@@ -61,7 +61,10 @@ async function handlePOST(req: NextRequest) {
   const wantsReleased = p.status === "released";
   const settings = await getSettings(true);
   const mustAsk = wantsReleased && u.role !== "admin" && needsApproval(settings.approval_policy, "done");
-  const insert: Record<string, unknown> = { ...p, status: mustAsk ? "submitted" : (p.status ?? "planned"), created_by: u.uid };
+  // Created "released" by an admin: saved as planned first, then applyReleased moves it — its update is
+  // guarded on "not released yet", so inserting it released would make that step fail (500) and leave
+  // the version released with its tasks still open and unstamped.
+  const insert: Record<string, unknown> = { ...p, status: mustAsk ? "submitted" : wantsReleased ? "planned" : (p.status ?? "planned"), created_by: u.uid };
   if (mustAsk) Object.assign(insert, { requested_status: "released", requested_by: u.uid, requested_at: new Date().toISOString() });
   if (wantsReleased && !mustAsk) delete insert.released_at; // applyReleased stamps it
   else if (!wantsReleased) delete insert.released_at;

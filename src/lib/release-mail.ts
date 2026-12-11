@@ -132,7 +132,8 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     ...(await notesLabel(await readStoreNotes(releaseId).catch(() => null)).then((l) => ({ notesAi: l.ai, notesReviewedBy: l.reviewedBy })).catch(() => ({}))),
     tasks: tasks.map((t) => ({ number: t.number, title: t.title, type: t.type, ...(zoho.has(t.id) ? { zoho: zoho.get(t.id) } : {}) })),
     previous: p ? { version: p.version_name as string, at: ((p.released_at as string | null) ?? (p.marked_released_at as string)) } : null,
-    workDays: firstStart ? Math.max(1, Math.ceil(workSeconds(firstStart, markedAt) / DAY_SEC)) : null,
+    // Up to the release day, not the moment someone marked it (a manual release is often marked days later).
+    workDays: firstStart ? Math.max(1, Math.ceil(workSeconds(firstStart, (r.released_at as string | null) ?? markedAt) / DAY_SEC)) : null,
     team,
     to: recipientsOf(app?.release_mail_to),
   };
@@ -174,23 +175,22 @@ function stats(d: ReleaseMailData): [string, string][] {
 }
 
 /**
- * Phone layout (Gmail app, Apple Mail): the head's media query switches the classes below; mail apps that
- * drop <style> show the desktop layout, which still reads well. Desktop-only blocks carry ftd-d, phone-only
- * ones ftd-m (hidden until the query shows them).
+ * Phone first: the email is built to fit a phone with no CSS at all (many mail apps — Gmail for non-Google
+ * accounts, Outlook, Zoho Mail — ignore <style> or its media queries). The number boxes wrap 2 × 2 and the
+ * Zoho rows stack by themselves (inline-blocks with max-widths); task rows and the button start in their
+ * phone form. This query only switches a WIDE screen to the desktop look (ftd-d shown, ftd-m hidden).
  */
 const MAIL_CSS = [
-  "@media only screen and (max-width:520px){",
-  ".ftd-pad{padding:20px 20px 28px!important}",
-  ".ftd-title{font-size:26px!important;line-height:1.2!important;padding-top:20px!important}",
-  ".ftd-stats{padding-top:20px!important}",
-  ".ftd-pair{display:block!important;width:100%!important;padding:0!important}",
-  ".ftd-pair2{padding-top:8px!important}",
-  ".ftd-notes{font-size:15px!important;line-height:1.55!important}",
-  ".ftd-d{display:none!important}",
-  ".ftd-m{display:block!important;max-height:none!important;overflow:visible!important}",
-  ".ftd-zid{display:block!important;width:auto!important;border-bottom:0!important;padding:11px 0 3px!important}",
-  ".ftd-zt{display:block!important;padding:0 0 11px!important}",
-  ".ftd-btn{display:block!important;text-align:center!important;font-size:15px!important;padding:14px 20px!important;border-radius:10px!important}",
+  "@media only screen and (min-width:521px){",
+  ".ftd-pad{padding:28px 40px 40px!important}",
+  ".ftd-title{font-size:32px!important;line-height:1.15!important;padding-top:24px!important}",
+  ".ftd-stats{padding-top:22px!important}",
+  ".ftd-q{width:25%!important}",
+  ".ftd-qi0{margin:0 4px 0 0!important}.ftd-qi1{margin:0 4px!important}.ftd-qi2{margin:0 4px!important}.ftd-qi3{margin:0 0 0 4px!important}",
+  ".ftd-notes{font-size:14px!important;line-height:1.6!important}",
+  ".ftd-d{display:block!important;max-height:none!important;overflow:visible!important}",
+  ".ftd-m{display:none!important}",
+  ".ftd-btn{display:inline-block!important;font-size:14px!important;padding:12px 22px!important;border-radius:8px!important}",
   "}",
 ].join("");
 
@@ -217,8 +217,10 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
   };
   const cell = ([k, v]: [string, string]) =>
     `<div style="background:#f8f9fa;border-radius:10px;padding:11px 13px"><div style="font-size:12px;line-height:1.4;color:#5f6368">${esc(k)}</div><div style="margin-top:3px;font-size:16px;line-height:1.35;font-weight:600;color:#202124">${esc(v)}</div></div>`;
-  const pair = (x: [string, string], y: [string, string]) =>
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" style="width:50%;padding-right:4px;vertical-align:top">${cell(x)}</td><td width="50%" style="width:50%;padding-left:4px;vertical-align:top">${cell(y)}</td></tr></table>`;
+  // Four boxes, each half the width (2 × 2) — a phone gets that with no CSS; the wide-screen query makes
+  // them a quarter each (4 across) and moves the gaps. Gaps are margins on the inner box, so no box-sizing.
+  const box = (kv: [string, string], i: number) =>
+    `<div class="ftd-q ftd-q${i}" style="display:inline-block;width:50%;vertical-align:top;font-size:14px;line-height:normal"><div class="ftd-qi${i}" style="margin:${["0 4px 8px 0", "0 0 8px 4px", "0 4px 0 0", "0 0 0 4px"][i]}">${cell(kv)}</div></div>`;
   const notesTagHtml = notesTag
     ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:17px;color:#5f6368;border:1px solid #dadce0;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(notesTag)}</span>`
     : "";
@@ -236,37 +238,34 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
     )
     .join("");
   const tasksHtml = tasks.length
-    ? `<table class="ftd-d" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsDesk}</table><div class="ftd-m" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><div style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsPhone}</div></div>`
+    ? `<div class="ftd-d" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;border-top:1px solid #e8eaed;mso-hide:all">${taskRowsDesk}</table></div><div class="ftd-m" style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsPhone}</div>`
     : `<div style="margin-top:10px;font-size:14px;color:#5f6368">No tasks were linked to this version.</div>`;
   const zohoHtml = zohoRows.length
-    ? `<tr><td style="padding-top:30px">${h2("Mark these done in Zoho")}<div style="margin-top:10px;background:#f8f9fa;border-radius:10px;padding:4px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${zohoRows
+    ? `<tr><td style="padding-top:30px">${h2("Mark these done in Zoho")}<div style="margin-top:10px;background:#f8f9fa;border-radius:10px;padding:4px 14px">${zohoRows
         .map(
-          ({ z, t }) =>
-            `<tr><td class="ftd-zid" width="76" style="width:76px;padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.45;font-weight:700;color:#202124;white-space:nowrap;vertical-align:top">${esc(z)}</td><td class="ftd-zt" style="padding:10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.45;color:#3c4043;vertical-align:top"><span style="color:#80868b">T-${t.number}</span>&nbsp;&nbsp;${esc(t.title)}</td></tr>`,
+          ({ z, t }, i) =>
+            `<div style="padding:10px 0;${i < zohoRows.length - 1 ? "border-bottom:1px solid #e8eaed;" : ""}font-size:0;line-height:0"><div style="display:inline-block;width:90px;vertical-align:top;font-size:14px;line-height:1.45;font-weight:700;color:#202124;white-space:nowrap">${esc(z)}</div><div style="display:inline-block;width:100%;max-width:440px;vertical-align:top;font-size:14px;line-height:1.45;color:#3c4043"><span style="color:#80868b">T-${t.number}</span>&nbsp;&nbsp;${esc(t.title)}</div></div>`,
         )
-        .join("")}</table></div></td></tr>`
+        .join("")}</div></td></tr>`
     : "";
   const buttonHtml = d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a class="ftd-btn" href="${esc(d.storeUrl)}" style="display:inline-block;background:#202124;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;line-height:20px;padding:12px 22px;border-radius:8px">Open in ${storeName}<img src="${SITE}/brand/mail-arrow.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;margin-left:8px;border:0;vertical-align:-3px"></a></td></tr>`
+    ? `<tr><td style="padding-top:30px"><a class="ftd-btn" href="${esc(d.storeUrl)}" style="display:block;text-align:center;background:#202124;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;line-height:20px;padding:14px 20px;border-radius:10px">Open in ${storeName}<img src="${SITE}/brand/mail-arrow.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;margin-left:8px;border:0;vertical-align:-3px"></a></td></tr>`
     : "";
 
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="x-apple-disable-message-reformatting"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))}. ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" class="ftd-pad" style="padding:28px 40px 40px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" class="ftd-pad" style="padding:20px 20px 28px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${font};color:#202124">
 <tr><td style="padding-bottom:14px;border-bottom:2px solid #202124"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="vertical-align:middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="22" height="22" alt="" style="display:block;width:22px;height:22px;border:0;border-radius:6px"></td><td style="vertical-align:middle;font-size:14px;font-weight:600;color:#202124">FactoTasks</td></tr></table></td>
 <td align="right" style="vertical-align:middle;font-size:12px;font-weight:500;letter-spacing:0.04em;text-transform:uppercase;color:#5f6368">Release</td>
 </tr></table></td></tr>
-<tr><td class="ftd-title" style="padding-top:24px;font-size:32px;line-height:1.15;font-weight:700;letter-spacing:-0.025em;color:#202124">${esc(`${d.app} ${d.version}`)}<br><span style="color:#1e8e3e">is live on ${esc(store)}</span></td></tr>
+<tr><td class="ftd-title" style="padding-top:20px;font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-0.025em;color:#202124">${esc(`${d.app} ${d.version}`)}<br><span style="color:#1e8e3e">is live on ${esc(store)}</span></td></tr>
 <tr><td style="padding-top:10px;font-size:14px;line-height:1.5;color:#5f6368">${esc(releasedLine(d))}</td></tr>
-<tr><td class="ftd-stats" style="padding-top:22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td class="ftd-pair" width="50%" style="width:50%;padding-right:4px;vertical-align:top">${pair(st[0], st[1])}</td>
-<td class="ftd-pair ftd-pair2" width="50%" style="width:50%;padding-left:4px;vertical-align:top">${pair(st[2], st[3])}</td>
-</tr></table></td></tr>
+<tr><td class="ftd-stats" style="padding-top:20px;font-size:0;line-height:0">${st.map(box).join("")}</td></tr>
 ${d.team.length ? `<tr><td style="padding-top:12px;font-size:13.5px;line-height:1.5;color:#3c4043"><span style="color:#5f6368">Team</span>&nbsp;&nbsp;${esc(d.team.join(", "))}</td></tr>` : ""}
-${d.notes.length ? `<tr><td style="padding-top:30px">${h2("What's new", notesTagHtml)}<ul class="ftd-notes" style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.6;color:#3c4043">${d.notes.map((n) => `<li style="margin-bottom:4px">${esc(n)}</li>`).join("")}</ul></td></tr>` : ""}
+${d.notes.length ? `<tr><td style="padding-top:30px">${h2("What's new", notesTagHtml)}<ul class="ftd-notes" style="margin:10px 0 0;padding-left:20px;font-size:15px;line-height:1.55;color:#3c4043">${d.notes.map((n) => `<li style="margin-bottom:4px">${esc(n)}</li>`).join("")}</ul></td></tr>` : ""}
 <tr><td style="padding-top:30px">${h2("Included tasks", ` <span style="font-weight:400;color:#5f6368">${d.tasks.length}</span>`)}${tasksHtml}</td></tr>
 ${zohoHtml}
 ${buttonHtml}
@@ -314,29 +313,35 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
   if (opts.force && app.mail_sent_at && Date.now() - Date.parse(app.mail_sent_at as string) < RESEND_COOLDOWN_MS) {
     return { skipped: "It was sent a few minutes ago. Wait 10 minutes before sending it again" };
   }
+  // Everything slow happens BEFORE the claim (notes may need the AI, then the reads), so a claim is held
+  // only around the SMTP send itself: a server stopped while writing notes leaves no claim behind and
+  // the cron still retries it. "What's new" is written once, at release: only the FIRST email may still
+  // write it (a retry when the release step was cut short); "Send again" never does, so notes someone
+  // cleared stay cleared.
+  let d: ReleaseMailData;
+  try {
+    if (!opts.force && !app.mail_sent_at) await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
+    const data = await releaseMailData(releaseId);
+    if (!data) return { skipped: "This version isn't released" };
+    d = data;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
   // Claim — the one guard every sender passes, in the database, so two instances, the cron and a
   // manual mark can never both send: the row is taken only while nobody holds it and (automatic
   // sends) nothing was sent. A claim that was never let go means a send whose outcome is unknown
   // (the server stopped mid-send): automatic sends never take it over; only "Send again" by an
-  // admin may, and only after 10 minutes.
+  // admin may, and only after 10 minutes — and never within 10 minutes of a recorded send, checked
+  // in the same statement (two admins pressing Send again at once send it once).
+  const cutoff = new Date(Date.now() - RESEND_COOLDOWN_MS).toISOString();
   let claim = sb.from("releases").update({ mail_claim: new Date().toISOString() }).eq("id", releaseId);
   claim = opts.force
-    ? claim.or(`mail_claim.is.null,mail_claim.lt.${new Date(Date.now() - RESEND_COOLDOWN_MS).toISOString()}`)
+    ? claim.or(`and(mail_claim.is.null,or(mail_sent_at.is.null,mail_sent_at.lt."${cutoff}")),and(mail_claim.lt."${cutoff}",or(mail_sent_at.is.null,mail_sent_at.lt."${cutoff}"))`)
     : claim.is("mail_claim", null).is("mail_sent_at", null).lt("mail_tries", MAX_TRIES);
   const { data: got, error: claimErr } = await claim.select("id");
   if (claimErr) return { error: claimErr.message };
-  if (!got?.length) return { skipped: app.mail_claim ? "It is being sent, or a send was cut off. Check an inbox before using Send again" : "Already sent" };
-  let d: ReleaseMailData;
+  if (!got?.length) return { skipped: app.mail_claim ? "It is being sent, or a send was cut off. Check an inbox before using Send again" : opts.force ? "It was sent a few minutes ago. Wait 10 minutes before sending it again" : "Already sent" };
   try {
-    // "What's new" is written once, at release: only the FIRST email may still write it (a retry when
-    // the release step was cut short). "Send again" never does, so notes someone cleared stay cleared.
-    if (!opts.force && !app.mail_sent_at) await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
-    const data = await releaseMailData(releaseId);
-    if (!data) {
-      await sb.from("releases").update({ mail_claim: null }).eq("id", releaseId);
-      return { skipped: "This version isn't released" };
-    }
-    d = data;
     await sendMail({ to: d.to, ...renderReleaseMail(d) });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -392,22 +397,29 @@ export async function retryReleaseMails(deadline: number): Promise<number> {
   const since = new Date(Date.now() - RETRY_WINDOW_MS).toISOString();
   const { data, error } = await getSupabase()
     .from("releases")
-    .select("id")
+    // Only apps that send: versions of apps with emails off or an empty list are skipped without a try,
+    // so they would otherwise take the 5 slots on every run and starve a real failure.
+    .select("id, apps!inner(release_mail_on, release_mail_to)")
     .eq("status", "released")
+    .eq("apps.release_mail_on", true)
     .is("mail_sent_at", null)
     .is("mail_claim", null)
     .lt("mail_tries", MAX_TRIES)
     .gte("marked_released_at", since)
     .order("marked_released_at", { ascending: false })
-    .limit(5);
+    .limit(25);
   if (error) {
     // Without migration 062 the columns don't exist: nothing to retry.
     if (/mail_sent_at|mail_tries|column/.test(error.message)) return 0;
     throw error;
   }
   let sent = 0;
-  for (const r of data ?? []) {
-    if (Date.now() > deadline - 35_000) break;
+  const due = ((data ?? []) as { id: string; apps: { release_mail_to: string[] | null } | { release_mail_to: string[] | null }[] | null }[])
+    .filter((r) => recipientsOf((Array.isArray(r.apps) ? r.apps[0] : r.apps)?.release_mail_to).length)
+    .slice(0, 5);
+  for (const r of due) {
+    // Notes (AI) + reads + SMTP can take ~100 s: start one only with that much time left.
+    if (Date.now() > deadline - 110_000) break;
     const out = await sendReleaseMail(r.id as string);
     if ("sent" in out) sent++;
   }

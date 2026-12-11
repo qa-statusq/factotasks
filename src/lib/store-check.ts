@@ -67,7 +67,7 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
       result.unreadable.push({ app: app!.name, platform });
       return;
     }
-    const match = list.find((r) => normVersion(r.version_name) === normVersion(listing.version));
+    const match = list.find((r) => compareVersions(r.version_name, listing.version) === 0); // "2.9" in the store = "2.9.0" here
     const label = `${app!.name} ${PLATFORM_META[platform].label} v${normVersion(listing.version)}`;
     if (match) {
       const released_at = listing.releasedAt && Date.parse(listing.releasedAt) <= Date.now() ? listing.releasedAt : new Date().toISOString();
@@ -106,7 +106,6 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
     // everything the panel knows for this app (a version shipped without being logged).
     const { data: known } = await sb.from("releases").select("version_name").eq("app_id", app_id).eq("platform", platform);
     const versions = (known || []).map((k) => k.version_name as string);
-    if (versions.some((v) => normVersion(v) === normVersion(listing.version))) return;
     if (versions.some((v) => compareVersions(v, listing.version) >= 0)) return;
     result.ahead.push({ app: app!.name, platform, store: listing.version });
     if (dryRun) return;

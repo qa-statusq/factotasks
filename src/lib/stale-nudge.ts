@@ -41,6 +41,8 @@ export interface StaleTask {
   /** Last change, comment or "Still on it" (ms). */
   last: number;
   nudged_at: number | null;
+  /** nudged_at exactly as stored: the compare-and-set key of the next claim. */
+  nudgedRaw?: string | null;
 }
 
 /** Has `since` been quiet for at least `days` working days by `now`? */
@@ -80,6 +82,7 @@ export async function loadStaleTasks(days: number, now = Date.now()): Promise<{ 
       requested: !!t.requested_status,
       last: Math.max(Date.parse(t.updated_at as string) || 0, Date.parse(t.status_since as string) || 0),
       nudged_at: null as number | null,
+      nudgedRaw: null as string | null,
     }))
     .filter((t) => quietFor(t.last, now, days));
   if (!cand.length) return { stale: [], nudges: true };
@@ -112,6 +115,7 @@ export async function loadStaleTasks(days: number, now = Date.now()): Promise<{ 
         const touched = r.touched_at ? Date.parse(r.touched_at as string) : 0;
         if (touched > t.last) t.last = touched;
         t.nudged_at = r.nudged_at ? Date.parse(r.nudged_at as string) : null;
+        t.nudgedRaw = (r.nudged_at as string | null) ?? null;
       }
     })
   );
@@ -126,11 +130,19 @@ export function nudgesDue(stale: StaleTask[], days: number, active: Set<string>,
     .slice(0, MAX_PER_RUN);
 }
 
-/** One nudge: claim it first (so a second run never asks twice), then notify. Returns whether it was sent. */
+/**
+ * One nudge: claim it first, then notify. Returns whether it was sent. The claim is compare-and-set on
+ * the nudged_at this run read (a first nudge = an insert that loses to an existing row), so two runs at
+ * once — or one started from an older read — ask once.
+ */
 export async function sendNudge(t: StaleTask, days: number, active: Set<string>): Promise<boolean> {
-  const { error } = await getSupabase()
-    .from("task_nudges")
-    .upsert({ task_id: t.id, nudged_at: new Date().toISOString() }, { onConflict: "task_id" });
+  const sb = getSupabase();
+  const now = new Date().toISOString();
+  const { data: won, error } =
+    t.nudged_at == null
+      ? await sb.from("task_nudges").upsert({ task_id: t.id, nudged_at: now }, { onConflict: "task_id", ignoreDuplicates: true }).select("task_id")
+      : await sb.from("task_nudges").update({ nudged_at: now }).eq("task_id", t.id).eq("nudged_at", t.nudgedRaw ?? "").select("task_id");
+  if (!error && !won?.length) return false;
   if (error) {
     if (!isMissingSchema(error)) console.error("[nudge] claim:", error);
     return false;

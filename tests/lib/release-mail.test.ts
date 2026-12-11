@@ -74,9 +74,11 @@ describe("renderReleaseMail", () => {
     expect(renderReleaseMail({ ...base, storeUrl: null }).html.match(/<img /g)?.length).toBe(1);
   });
 
-  it("phone layout: a media query stacks the numbers, swaps the task rows and widens the button", () => {
+  it("phone first: fits a phone with no CSS; the media query only turns on the wide layout", () => {
     const { html } = renderReleaseMail(base);
-    expect(html).toContain("@media only screen and (max-width:520px)");
+    expect(html).toContain("@media only screen and (min-width:521px)");
+    expect(html).not.toContain("max-width:520px");
+    expect(html).toContain("display:inline-block;width:50%"); // number boxes are 2 × 2 with no CSS
     expect(html).toContain("class=\"ftd-d\"");
     expect(html).toContain("class=\"ftd-m\"");
     expect(html).toContain("class=\"ftd-btn\"");
