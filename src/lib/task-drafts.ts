@@ -5,6 +5,7 @@ import { muxOggOpus, makeOpusHead, isOpusHead } from "@/lib/transcript/ogg";
 import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 import { matchPeople, trailingOwners } from "@/lib/person-match";
 import { likelyTask } from "@/lib/action-match";
+import { ZOHO_MAX, zohoIdOf, zohoIdsIn } from "./zoho";
 
 /**
  * Tasks spoken (or pasted as rough notes) inside a meeting, turned into clean task drafts for the
@@ -23,6 +24,8 @@ export interface TaskDraft {
   app: string | null;
   /** YYYY-MM-DD when a deadline was said. */
   due: string | null;
+  /** Zoho task IDs said or written for this task ("Zoho FH-T245"). */
+  zoho_ids?: string[];
   /** What kind of work it is (feature, bug, …). */
   type: TaskType;
   /**
@@ -75,10 +78,11 @@ const SCHEMA = {
           owners: { type: "array", items: { type: "string" } },
           app: { type: "string", nullable: true },
           due: { type: "string", nullable: true },
+          zoho_ids: { type: "array", items: { type: "string" } },
           type: { type: "string", enum: [...TASK_TYPES] },
           kind: { type: "string", enum: ["app", "general"] },
         },
-        required: ["title", "description", "heard", "owners", "app", "due", "type", "kind"],
+        required: ["title", "description", "heard", "owners", "app", "due", "zoho_ids", "type", "kind"],
       },
     },
   },
@@ -104,6 +108,7 @@ function system(ctx: DraftContext, from: "audio" | "notes"): string {
     `- ${TYPE_RULE}`,
     "- kind: \"app\" ONLY when app is set AND the work changes that app itself so it ships in the app's next release (a feature, fix or change in the app, or its build). \"general\" for everything else — research, comparing, testing, design, documents, data, server or panel work, follow-ups, decisions to take — even when it is about one app.",
     `- due: ONLY when a deadline was said, as a date YYYY-MM-DD. Today is ${wd}, ${ctx.today} (India). "kale" = tomorrow, "parmdivas" = the day after, "Friday sudhi" = the coming Friday (next week's if today is Friday), "aavta week" = next Monday, "aavti meeting" / "next meeting" = null. Otherwise null.`,
+    "- zoho_ids: Zoho task IDs given for THIS task, exactly as written (\"Zoho FH-T245\", \"zoho id 4521\", a Zoho link). Our own task numbers (T-123) are never Zoho IDs. None given: an empty list. Never invent one.",
     `- At most ${MAX_DRAFTS} tasks. Nothing to do was said: an empty list.`,
     "",
     ctx.people.length ? `People (the ONLY possible owners): ${ctx.people.join(", ")}.` : "No people list: owners is always empty.",
@@ -113,6 +118,13 @@ function system(ctx: DraftContext, from: "audio" | "notes"): string {
 
 const oneLine = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const para = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max) : "");
+
+/** The AI's Zoho IDs for one draft, kept only when they are real IDs; else any written in what was heard. */
+function draftZoho(t: Record<string, unknown>): string[] {
+  const given = (Array.isArray(t.zoho_ids) ? t.zoho_ids : []).filter((x): x is string => typeof x === "string").map(zohoIdOf).filter((x): x is string => !!x);
+  const ids = given.length ? given : zohoIdsIn(typeof t.heard === "string" ? t.heard : "");
+  return [...new Set(ids)].slice(0, ZOHO_MAX);
+}
 
 /** The model's answer, checked: names and apps only from the lists, real dates, bounded sizes. */
 export function cleanDrafts(raw: unknown, ctx: DraftContext): TaskDraft[] {
@@ -129,7 +141,9 @@ export function cleanDrafts(raw: unknown, ctx: DraftContext): TaskDraft[] {
     if (!title) continue;
     const app = pick(t.app, ctx.apps);
     const due = typeof t.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.due) && !Number.isNaN(Date.parse(t.due)) && t.due >= ctx.today ? t.due : null;
+    const zoho_ids = draftZoho(t);
     out.push({
+      ...(zoho_ids.length ? { zoho_ids } : {}),
       title: title.charAt(0).toUpperCase() + title.slice(1),
       description: para(t.description, 2000),
       heard: oneLine(t.heard, 240),

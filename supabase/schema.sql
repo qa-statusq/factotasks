@@ -278,6 +278,7 @@ create table if not exists tasks (
   due_date         date,
   estimate_hours   numeric(6,2),
   labels           text[] not null default '{}',
+  zoho_ids         text[] not null default '{}',  -- (063) Zoho task IDs (e.g. FH-T245), for QA; shown in the release email
   -- Denormalised from task_targets / task_assignees by triggers (009): lets
   -- lists filter "on my apps" / "unassigned" in SQL with a GIN index instead
   -- of shipping id lists around. '{}' = general task / nobody assigned.
@@ -289,6 +290,11 @@ create table if not exists tasks (
 );
 alter table tasks add column if not exists app_ids      uuid[] not null default '{}';
 alter table tasks add column if not exists assignee_ids uuid[] not null default '{}';
+alter table tasks add column if not exists zoho_ids     text[] not null default '{}';  -- (063)
+do $$ begin
+  alter table tasks add constraint tasks_zoho_ids_max check (cardinality(zoho_ids) <= 10);
+exception when duplicate_object then null; end $$;
+create index if not exists tasks_zoho_ids_gin on tasks using gin (zoho_ids);
 create index if not exists tasks_app_ids_gin      on tasks using gin (app_ids);
 create index if not exists tasks_assignee_ids_gin on tasks using gin (assignee_ids);
 create index if not exists tasks_updated_id_idx on tasks (updated_at desc, id desc); -- (023) the default list order
@@ -890,6 +896,7 @@ as $$
     'platform', t.platform,
     'due_date', t.due_date,
     'labels', to_jsonb(t.labels),
+    'zoho_ids', to_jsonb(t.zoho_ids),
     'created_at', t.created_at,
     'updated_at', t.updated_at,
     'status_since', t.status_since,
@@ -3076,6 +3083,8 @@ alter table releases add column if not exists mail_claim timestamptz;
 
 --   The cron's retry looks only at released versions whose email hasn't gone yet.
 create index if not exists releases_mail_pending_idx on releases (marked_released_at) where status = 'released' and mail_sent_at is null;
+-- (063) The version's "What's new" was written by the AI and nobody edited it since ("AI summary" tag).
+alter table releases add column if not exists store_notes_ai boolean not null default false;
 
 create or replace function app_digest_claim(p_week text)
 returns boolean

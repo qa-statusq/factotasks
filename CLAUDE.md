@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-062 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-063 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -186,11 +186,18 @@ T-n"; app groups show the next
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
   store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
-  Google-style email (green "is live" panel: confetti, tick and store-button shine are animated GIFs in public/brand/mail-*.gif, made by `node scripts/make-mail-gifs.mjs` — Gmail plays GIFs, never CSS animation) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  Google-style email (plain header: thin green line, logo, "<App> <ver> is live on <store>", exact time — no animation, nothing to load but the logo; "What's new" carries a grey tag "AI summary" or "Reviewed by <name>" from 063 `releases.store_notes_ai`; "Mark these done in Zoho" table when shipped tasks carry Zoho IDs) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
   exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
   Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
   Once per version: every sender takes `mail_claim` in the DB first (automatic: only when unclaimed, unsent, tries < 3; a claim never released = outcome unknown, never taken over automatically); a dropped line after the message went over = "may have arrived" (`MailError.maybeSent`), never retried; Send again (admin) refused within 10 min of a send and warns when a send was cut off; surely-unsent failures retried by the store-check cron (3 tries, 24 h); release sheet shows
   the status + Send again (admins); "Send a test email to me" on the app's card.
+- Zoho task IDs (063 `tasks.zoho_ids` text[], ≤10, GIN; `lib/zoho.ts`): optional field "Zoho task ID (optional)" in the task form
+  (typed key FH-T245 or a pasted Zoho link → the ID), chip on the task page, list search / Ask find a task by its key, voice / paste-notes
+  drafts carry them (AI field + any "Zoho FH-T245" in what was heard), chat "Make a task" prefills keys written in the message. A new task
+  without IDs never sends the column (works before 063).
+- Recorder: sound always goes through one AudioContext mixer (even one source), so the recorded track never ends; a microphone unplugged
+  and plugged back in (or a switched input) is re-opened and swapped in (`capture.swapMic`, `watchMic` in use-recorder: devicechange +
+  2 s poll; the mic the recording started with is preferred when it comes back) without stopping the recording.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (internal types qa/release/research/marketing never; nothing user-facing = "Bug fixes and performance improvements"; fallback: titles; Android 500 chars), written AUTOMATICALLY on release when none exist (`ensureStoreNotes`, before the chat post and the email; never over hand-written notes); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per

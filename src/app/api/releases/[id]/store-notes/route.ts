@@ -8,7 +8,7 @@ import { canSeeApp } from "@/lib/visibility";
 import { rateLimited } from "@/lib/rate-limit";
 import { geminiConfigured } from "@/lib/gemini";
 import { embedded } from "@/lib/users";
-import { STORE_NOTES_MAX, doneTasksOf, readStoreNotes, saveStoreNotes, writeNotes } from "@/lib/release-notes";
+import { STORE_NOTES_MAX, doneTasksOf, notesLabel, readStoreNotes, saveStoreNotes, writeNotes } from "@/lib/release-notes";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -32,7 +32,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const rel = await loadRelease(u, (await params).id);
   if (rel instanceof NextResponse) return rel;
   const saved = await readStoreNotes(rel.id);
-  return ok({ notes: saved?.notes ?? null, updated_at: saved?.updated_at ?? null, setup: saved !== null, ai: geminiConfigured(), can_edit: await canManageApp(u, rel.app_id) });
+  const label = await notesLabel(saved);
+  return ok({ notes: saved?.notes ?? null, updated_at: saved?.updated_at ?? null, setup: saved !== null, ai: geminiConfigured(), ai_written: label.ai, reviewed_by: label.reviewedBy, can_edit: await canManageApp(u, rel.app_id) });
 }
 
 /** Generate (or regenerate) from the version's done tasks and save. Admins and the app's members. */
@@ -49,9 +50,9 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!tasks.length) return fail("No done tasks in this version yet — finish or link some first");
   const { notes, ai } = await writeNotes(rel.app_name, rel.platform, tasks);
   if (!notes) return fail("Couldn't write notes from these tasks");
-  const { saved, updated_at } = await saveStoreNotes(rel.id, notes, u.uid);
+  const { saved, updated_at } = await saveStoreNotes(rel.id, notes, u.uid, ai);
   if (!saved) return fail(NOT_SET_UP, 503);
-  return ok({ notes, updated_at, ai, tasks: tasks.length });
+  return ok({ notes, updated_at, ai, ai_written: ai, reviewed_by: null, tasks: tasks.length });
 }
 
 /** Edit by hand. Body: { notes } (empty clears them). */
@@ -66,7 +67,8 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const notes = cleanText(b.notes, STORE_NOTES_MAX) || null;
   const { saved, updated_at } = await saveStoreNotes(rel.id, notes, u.uid);
   if (!saved) return fail(NOT_SET_UP, 503);
-  return ok({ notes, updated_at });
+  const label = await notesLabel({ notes, ai: false, by: u.uid });
+  return ok({ notes, updated_at, ai_written: false, reviewed_by: label.reviewedBy });
 }
 
 export const GET = withErrors(handleGET);

@@ -8,6 +8,7 @@ import { chatState, hideTaskChip } from "@/lib/chat/client";
 import type { TaskSuggestion } from "@/lib/chat/task-suggest";
 import type { ChatMessage } from "@/lib/chat/types";
 import { refreshTaskCards } from "@/components/chat/task-cards";
+import { zohoIdsIn } from "@/lib/zoho";
 
 /**
  * "Make a task" from a chat message: the task form opens with the message as the title (a long one is
@@ -30,6 +31,7 @@ export function useMakeTask(chatId: string) {
         assignee_ids: prefill?.assignee_ids.length ? prefill.assignee_ids : undefined,
         due_date: prefill?.due_date ?? undefined,
         type: prefill?.type ?? undefined,
+        zoho_ids: zohoIdsIn(text),
         onCreated: (task) => {
           // The "Create task?" chip goes once the message became a task: here at once, and for everyone else when
           // the server writes the task's number into the message (below, with the files).

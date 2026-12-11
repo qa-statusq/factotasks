@@ -80,3 +80,18 @@ describe("audioPart", () => {
     expect(await audioPart(new Uint8Array([1, 2, 3]), "audio/mp4")).toEqual({ inline_data: { mime_type: "audio/mp4", data: "AQID" } });
   });
 });
+
+describe("drafts keep Zoho task IDs", () => {
+  it("from the AI's list, or written in what was heard", async () => {
+    const { cleanDrafts } = await import("@/lib/task-drafts");
+    const ctx = { meetingTitle: "Weekly", today: "2026-12-11", people: [], apps: [] };
+    const [a, b, c] = cleanDrafts({ tasks: [
+      { title: "Fix crash", description: "", heard: "", owners: [], app: null, due: null, zoho_ids: ["fh-t245", "junk id!"], type: "bug", kind: "general" },
+      { title: "Login copy", description: "", heard: "login text badlo, zoho FH-T9", owners: [], app: null, due: null, zoho_ids: [], type: "feature", kind: "general" },
+      { title: "Plain", description: "", heard: "", owners: [], app: null, due: null, zoho_ids: [], type: "feature", kind: "general" },
+    ] }, ctx as never);
+    expect(a.zoho_ids).toEqual(["FH-T245"]);
+    expect(b.zoho_ids).toEqual(["FH-T9"]);
+    expect(c.zoho_ids).toBeUndefined();
+  });
+});

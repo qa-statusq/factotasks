@@ -7,7 +7,7 @@ import { tabMemGet, tabMemRemove, tabMemSet } from "@/lib/compat";
 import { useLatest } from "@/lib/use-latest";
 import type { Recording } from "@/lib/types";
 import { IDLE, type RecordMode, type RecorderState } from "@/lib/recorder/types";
-import { buildCapture, levelOf, recorderOptions, screenRecordingSupported, audioRecordingSupported, type Capture } from "@/lib/recorder/capture";
+import { acquireMic, buildCapture, levelOf, recorderOptions, screenRecordingSupported, audioRecordingSupported, type Capture } from "@/lib/recorder/capture";
 import { CHUNK, FLUSH_MS, GRAIN, sendChunk, onSignInWait, type ChunkOutcome } from "@/lib/recorder/upload";
 import { holdSessionEnd, releaseSessionEnd } from "@/lib/signout";
 
@@ -105,9 +105,13 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const monitor = useRef(0);
+  /** Stops watching for the microphone being unplugged / plugged back in. */
+  const unwatchMic = useRef<() => void>(() => undefined);
   const releaseMedia = useCallback(() => {
     window.clearInterval(timer.current);
     window.clearInterval(monitor.current);
+    unwatchMic.current();
+    unwatchMic.current = () => undefined;
     capture.current?.release();
     capture.current = null;
     rec.current = null;
@@ -378,13 +382,22 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       let sysHeard = t0;
       let mutedSince = 0;
       let last = "";
+      let micSeen = cap.micTrack;
+      let rejoinedUntil = 0;
       monitor.current = window.setInterval(() => {
         const now = performance.now();
         let w: { text: string; soft: boolean } | null = null;
         const mic = cap.micTrack;
         const sys = cap.systemTrack;
+        if (mic !== micSeen) {
+          // A new microphone was plugged in: its silence counts from now.
+          if (micSeen && mic) rejoinedUntil = now + 6000;
+          micSeen = mic;
+          micHeard = now;
+          mutedSince = 0;
+        }
         if (mic) {
-          if (mic.readyState === "ended") w = { text: "Your microphone stopped — the recording continues without it", soft: false };
+          if (mic.readyState === "ended") w = { text: "Your microphone was disconnected — plug it back in and it's picked up again by itself. The recording goes on.", soft: false };
           else {
             if (mic.muted) mutedSince ||= now;
             else mutedSince = 0;
@@ -400,6 +413,10 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
             if (now - sysHeard > SYSTEM_SILENT_MS) w = { text: `No computer sound for ${Math.floor((now - sysHeard) / 60_000)} min — fine if nobody on the call is talking`, soft: true };
           }
         }
+        if (!w && now < rejoinedUntil) {
+          const label = mic?.label?.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, "");
+          w = { text: `Microphone connected again${label ? ` (${label})` : ""} — the recording has its sound`, soft: true };
+        }
         const key = w ? `${w.soft}|${w.text}` : "";
         if (key !== last) {
           last = key;
@@ -408,6 +425,65 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
       }, MONITOR_MS);
     },
     [patch]
+  );
+
+  /**
+   * Keeps the microphone in the recording when it is unplugged and plugged back in (or the computer
+   * switches inputs): a mic that ended is re-opened as soon as an input exists again (on the browser's
+   * "devicechange" event, and every 2 s as a fallback), and when the microphone the recording started
+   * with comes back while another one stands in, it is switched back to. The recorded track never
+   * changes (capture.swapMic), so the recording itself never stops.
+   */
+  const watchMic = useCallback(
+    (cap: Capture) => {
+      const md = navigator.mediaDevices;
+      if (!md || !cap.micTrack) return;
+      const first = cap.micTrack.getSettings();
+      // groupId names the physical device; deviceId "default" would follow whatever the OS picks.
+      const wantGroup = first.groupId || null;
+      let busy = false;
+      let stopped = false;
+      const realInput = (d: MediaDeviceInfo) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications";
+      const check = async () => {
+        if (busy || stopped || capture.current !== cap) return;
+        const cur = cap.micTrack;
+        busy = true;
+        try {
+          const inputs = (await md.enumerateDevices().catch(() => [] as MediaDeviceInfo[])).filter((d) => d.kind === "audioinput");
+          if (!inputs.length) return;
+          // Some browsers leave an unplugged mic "live" but silent: its device missing from the list means it's gone.
+          const curGroup = cur?.getSettings().groupId;
+          const curLive = !!cur && cur.readyState === "live" && (!curGroup || inputs.some((d) => d.groupId === curGroup));
+          const back = wantGroup ? inputs.find((d) => realInput(d) && d.groupId === wantGroup) : undefined;
+          const onWanted = curLive && !!wantGroup && cur!.getSettings().groupId === wantGroup;
+          // Nothing to do: the mic is live and either it is the one we started with or that one is still away.
+          if (curLive && (onWanted || !back)) return;
+          const next = await acquireMic(back?.deviceId).catch(() => (back ? acquireMic().catch(() => null) : null));
+          if (!next) return;
+          if (stopped || capture.current !== cap) {
+            next.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          // The health monitor notices the new track and says "Microphone connected again".
+          if (cap.swapMic(next)) cap.micTrack?.addEventListener("ended", onEnded);
+        } finally {
+          busy = false;
+        }
+      };
+      const onEnded = () => void check();
+      const onChange = () => void check();
+      cap.micTrack.addEventListener("ended", onEnded);
+      md.addEventListener("devicechange", onChange);
+      const poll = window.setInterval(() => {
+        if (cap.micTrack?.readyState !== "live") void check();
+      }, 2000);
+      unwatchMic.current = () => {
+        stopped = true;
+        md.removeEventListener("devicechange", onChange);
+        window.clearInterval(poll);
+      };
+    },
+    []
   );
 
   const begin = useCallback(
@@ -467,6 +543,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
           void pump();
         }, 1000);
         startMonitor(cap);
+        watchMic(cap);
         patch({ phase: "recording", seconds: 0, warning: null });
         creating.current = postJson<{ recording?: Recording; error?: string }>(`/api/meetings/${meetingId}/recordings`, { mime: mime.current }).then((started) => {
           if (!started.ok || !started.data?.recording) {
@@ -489,7 +566,7 @@ export function RecorderProvider({ children }: { children: React.ReactNode }) {
         starting.current = false;
       }
     },
-    [live, patch, pump, releaseMedia, finish, keepCopy, fallbackBlob, refreshLists, abortCapture, startMonitor]
+    [live, patch, pump, releaseMedia, finish, keepCopy, fallbackBlob, refreshLists, abortCapture, startMonitor, watchMic]
   );
 
   /** After a failure: upload the kept file from scratch as a new recording. */

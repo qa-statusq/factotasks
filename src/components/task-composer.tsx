@@ -36,6 +36,8 @@ interface ComposerDefaults {
   description?: string;
   /** Prefill the due date (YYYY-MM-DD), e.g. a deadline written in a chat message. */
   due_date?: string | null;
+  /** Prefill Zoho task IDs (e.g. written in a chat message). */
+  zoho_ids?: string[];
   /** Called with the created task (e.g. a list that wants to react). */
   onCreated?: (task: TaskCard) => void;
 }
@@ -125,6 +127,7 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
         title: defaults.title,
         description: defaults.description,
         due_date: defaults.due_date ?? undefined,
+        zoho_ids: defaults.zoho_ids ?? [],
       }}
       onClose={onClose}
       onSubmit={(v, o) => create(v, false, o?.another)}

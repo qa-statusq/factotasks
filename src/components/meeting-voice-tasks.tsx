@@ -47,6 +47,8 @@ interface Row {
   type: TaskType;
   assignee_ids: string[];
   due: string;
+  /** Zoho task IDs said / written for it (removable before it is made). */
+  zoho_ids?: string[];
   /** Set once created (the row is then locked). */
   created?: { id: string; number: number };
   /** Came back from this device's saved list (checked against the meeting's tasks before it is offered again). */
@@ -217,7 +219,7 @@ export function VoiceTasksSheet({
       // someone named isn't, the task becomes a general task about that app instead of losing them.
       const members = new Set(eligible(app_id).map((u) => u.id));
       const scope: Row["scope"] = d.kind === "app" && app_id && people.every((id) => members.has(id)) ? "app" : "general";
-      return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: people, due: d.due ?? "", ...(d.ref ? { ref: d.ref } : {}) };
+      return { key: newKey(), title: d.title, description: d.description, heard: d.heard, scope, app_id, platforms: platformsOf(app_id), type: d.type ?? "feature", assignee_ids: people, due: d.due ?? "", ...(d.zoho_ids?.length ? { zoho_ids: d.zoho_ids } : {}), ...(d.ref ? { ref: d.ref } : {}) };
     },
     [appToId, eligible, namesToIds, platformsOf],
   );
@@ -327,6 +329,7 @@ export function VoiceTasksSheet({
         assignee_ids: r.assignee_ids,
         targets,
         general_app_ids,
+        ...(r.zoho_ids?.length ? { zoho_ids: r.zoho_ids } : {}),
         series_id: meeting.series_id,
         origin_meeting_id: meeting.id,
       });
@@ -577,6 +580,21 @@ function DraftCard({
             <IconMic size={12} className="mt-0.5 shrink-0" />
             <span className="min-w-0 break-words italic">“{row.heard}”</span>
           </p>
+        )}
+        {!!row.zoho_ids?.length && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-subtle">
+            Zoho task ID
+            {row.zoho_ids.map((z) => (
+              <span key={z} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">
+                {z}
+                {!locked && (
+                  <button type="button" onClick={() => onChange({ zoho_ids: row.zoho_ids!.filter((x) => x !== z) })} className="-mr-0.5 rounded px-0.5 opacity-70 hover:opacity-100" aria-label={`Remove ${z}`}>
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
         )}
       </div>
 

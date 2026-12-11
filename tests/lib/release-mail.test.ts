@@ -25,7 +25,7 @@ describe("renderReleaseMail", () => {
   it("states the app, version, store and the exact time in IST", () => {
     const m = renderReleaseMail(base);
     expect(m.subject).toBe("InOut X factoHR Admin 3.4.1 is live on Android");
-    expect(m.text).toContain("InOut X factoHR Admin 3.4.1 is now live on Google Play");
+    expect(m.text).toContain("InOut X factoHR Admin 3.4.1 is live on Google Play");
     expect(m.text).toContain("Released on Friday, 11 December 2026 at 4:32 PM IST.");
     expect(m.html).toContain("Open in Google Play");
   });
@@ -60,12 +60,12 @@ describe("renderReleaseMail", () => {
     expect(renderReleaseMail(base, { test: true }).subject).toMatch(/^\[Test\] /);
   });
 
-  it("has the celebration panel: the motion is GIFs (Gmail plays those), never CSS animation", () => {
+  it("plain header: green line, title and time; nothing to load but the logo, no animation", () => {
     const { html } = renderReleaseMail(base);
-    expect(html).toContain("/brand/mail-confetti.gif");
-    expect(html).toContain("/brand/mail-tick.gif");
-    expect(html).toContain("/brand/mail-shine.gif");
-    expect(html).not.toMatch(/@keyframes|animation:/);
+    expect(html).toContain("background:#1e8e3e");
+    expect(html).toContain("is live on Google Play");
+    expect(html).not.toMatch(/\.gif|@keyframes|animation:/);
+    expect(html.match(/<img /g)?.length).toBe(1);
   });
 });
 
@@ -75,5 +75,14 @@ describe("isEmail", () => {
     expect(isEmail("Name <qa@x.com>")).toBe(false);
     expect(isEmail("qa@x")).toBe(false);
     expect(isEmail("a,b@x.com")).toBe(false);
+  });
+  it("Zoho: a 'Mark these done in Zoho' table only when tasks carry IDs; no 'not linked' line", () => {
+    const none = renderReleaseMail(base);
+    expect(none.html).not.toContain("Zoho");
+    const withZ = renderReleaseMail({ ...base, tasks: [{ ...base.tasks[0], zoho: ["FH-T245"] }, ...base.tasks.slice(1)] });
+    expect(withZ.html).toContain("Mark these done in Zoho");
+    expect(withZ.html).toContain("FH-T245");
+    expect(withZ.html).not.toMatch(/Not linked|For QA/i);
+    expect(withZ.text).toContain(`FH-T245  —  T-${base.tasks[0].number}`);
   });
 });

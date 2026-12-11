@@ -7,6 +7,7 @@ import { cleanLine, cleanText, isUuid, oneOf, parseDate, parseLabels, parseNumbe
 import { LIMITS, PRIORITIES, TASK_TYPES } from "./domain";
 import type { TaskOwnership } from "./task-access";
 import type { TaskCard } from "./types";
+import { parseZohoIds } from "./zoho";
 
 interface TaskPatch {
   title?: string;
@@ -15,6 +16,8 @@ interface TaskPatch {
   priority?: string;
   due_date?: string | null;
   labels?: string[];
+  /** (063) Zoho task IDs (FH-T245), optional. */
+  zoho_ids?: string[];
   estimate_hours?: number | null;
   /** Meeting series the task is attached to (null = none). */
   series_id?: string | null;
@@ -56,6 +59,12 @@ export function taskPatch(
     patch.due_date = parseDate(b.due_date);
   }
   if (has("labels")) patch.labels = parseLabels(b.labels ?? [], LIMITS.label, LIMITS.labelsPerTask);
+  if (has("zoho_ids") && (partial || b.zoho_ids !== undefined)) {
+    const z = parseZohoIds(b.zoho_ids);
+    if ("error" in z) return { error: z.error };
+    // A new task without any is left alone (works before migration 063 is applied).
+    if (partial || z.ids.length) patch.zoho_ids = z.ids;
+  }
   if (has("estimate_hours")) {
     if (b.estimate_hours != null && b.estimate_hours !== "" && parseNumber(b.estimate_hours, 0, 9999) === null) {
       return { error: "Estimate must be a number of hours" };

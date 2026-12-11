@@ -14,6 +14,7 @@ import { taskPatch, validateTaskRefs, syncTargets, linkTargetToRelease, loadCard
 import { notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
 import type { TaskCard } from "@/lib/types";
+import { zohoQuery } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
@@ -137,7 +138,10 @@ async function handleGET(req: NextRequest) {
   const text = (sp.get("q") || "").trim().slice(0, 120);
   if (text) {
     const m = /^#?T?-?(\d{1,9})$/i.exec(text);
+    const zoho = zohoQuery(text);
     if (m) q = q.eq("number", Number(m[1]));
+    // A Zoho key (FH-T245) finds the task carrying it, or one with it in the title.
+    else if (zoho) q = q.or(`zoho_ids.cs.{${zoho}},title.ilike.%${zoho}%`);
     else q = q.ilike("title", `%${likeEscape(text)}%`);
   }
 

@@ -55,6 +55,8 @@ export interface TaskCard {
   platform: Platform | null;
   due_date: string | null;
   labels: string[];
+  /** (063) Zoho task IDs (FH-T245); missing before 063. */
+  zoho_ids?: string[];
   created_at: string;
   updated_at: string;
   status_since: string;

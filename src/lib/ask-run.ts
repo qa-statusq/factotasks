@@ -17,6 +17,7 @@ import { ASK_SCHEMA, answerLine, clockLabel, rankByTopic, topicTerms, type AskMo
 import type { SessionUser } from "@/lib/auth";
 import type { RecordingTopic, TaskCard } from "@/lib/types";
 import { STATUS_META } from "@/lib/domain";
+import { zohoQuery } from "./zoho";
 
 type Sb = ReturnType<typeof getSupabase>;
 
@@ -126,6 +127,8 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
   const memberApps = u.role !== "admin" ? ((await visibleAppIds(u)) ?? []) : null;
   const statuses = effectiveStatuses(p);
   const num = p.text ? /^#?T?-?(\d{1,9})$/i.exec(p.text) : null;
+  // A Zoho task ID (FH-T245) is an exact lookup too.
+  const zoho = p.text && !num ? zohoQuery(p.text) : null;
   // The same filters for every page / attempt (a query builder can only be run once).
   const build = (count: boolean) => {
   let q = sb.from("tasks").select(select, count ? { count: "exact" } : undefined);
@@ -147,11 +150,12 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
   if (p.dueTo) q = q.lte("due_date", p.dueTo);
   if (p.overdue) q = q.lt("due_date", today);
   if (num) q = q.eq("number", Number(num[1]));
+  if (zoho) q = q.contains("zoho_ids", [zoho]);
   return q;
   };
   // A topic: matched loosely in JS over every task the other filters leave (typos, other word forms,
   // synonyms) — a team tracker holds hundreds, not millions. A T-number is an exact lookup.
-  const terms = p.text && !num ? topicTerms(p.text, p.keywords) : null;
+  const terms = p.text && !num && !zoho ? topicTerms(p.text, p.keywords) : null;
   if (terms && terms.main.length + terms.extra.length) {
     // In pages: the database hands out at most 1000 rows per request.
     const pool: TaskCard[] = [];

@@ -32,7 +32,12 @@ export interface StoreNotes {
   notes: string | null;
   updated_at: string | null;
   by: string | null;
+  /** Written by the AI and not edited since (063 store_notes_ai; false without 063). */
+  ai: boolean;
 }
+
+/** 063 not applied: releases.store_notes_ai is missing (everything else still works). */
+const noAiColumn = (e: unknown) => isMissingSchema(e) && /store_notes_ai/.test((e as { message?: string }).message ?? "");
 
 /** 058 not applied yet: the column / function isn't there. Everything then stays quiet. */
 export function isMissingSchema(e: unknown): boolean {
@@ -153,19 +158,25 @@ export async function writeNotes(appName: string, platform: "android" | "ios", t
 
 /** The saved notes of a release; null when none (or 058 isn't applied). */
 export async function readStoreNotes(releaseId: string): Promise<StoreNotes | null> {
-  const { data, error } = await getSupabase().from("releases").select("store_notes, store_notes_at, store_notes_by").eq("id", releaseId).maybeSingle();
+  const sb = getSupabase();
+  let res = await sb.from("releases").select("store_notes, store_notes_at, store_notes_by, store_notes_ai").eq("id", releaseId).maybeSingle();
+  if (res.error && noAiColumn(res.error)) res = await sb.from("releases").select("store_notes, store_notes_at, store_notes_by").eq("id", releaseId).maybeSingle();
+  const { data, error } = res;
   if (error) {
     if (isMissingSchema(error)) return null;
     throw error;
   }
   if (!data) return null;
-  return { notes: (data.store_notes as string | null) ?? null, updated_at: (data.store_notes_at as string | null) ?? null, by: (data.store_notes_by as string | null) ?? null };
+  const d = data as Record<string, unknown>;
+  return { notes: (d.store_notes as string | null) ?? null, updated_at: (d.store_notes_at as string | null) ?? null, by: (d.store_notes_by as string | null) ?? null, ai: d.store_notes_ai === true && !!d.store_notes };
 }
 
-/** Save (or clear, with null). Returns false when 058 isn't applied. */
-export async function saveStoreNotes(releaseId: string, notes: string | null, by: string | null): Promise<{ saved: boolean; updated_at: string | null }> {
+/** Save (or clear, with null); `ai` = written by the AI (a hand edit saves false). Returns false when 058 isn't applied. */
+export async function saveStoreNotes(releaseId: string, notes: string | null, by: string | null, ai = false): Promise<{ saved: boolean; updated_at: string | null }> {
   const updated_at = notes ? new Date().toISOString() : null;
-  const { error } = await getSupabase().from("releases").update({ store_notes: notes, store_notes_at: updated_at, store_notes_by: notes ? by : null }).eq("id", releaseId);
+  const row = { store_notes: notes, store_notes_at: updated_at, store_notes_by: notes ? by : null };
+  let { error } = await getSupabase().from("releases").update({ ...row, store_notes_ai: !!notes && ai }).eq("id", releaseId);
+  if (error && noAiColumn(error)) ({ error } = await getSupabase().from("releases").update(row).eq("id", releaseId));
   if (error) {
     if (isMissingSchema(error)) return { saved: false, updated_at: null };
     throw error;
@@ -189,18 +200,25 @@ export async function ensureStoreNotes(releaseId: string): Promise<string | null
   const tasks = await doneTasksOf(releaseId);
   if (!tasks.length) return null;
   const platform = r.platform as "android" | "ios";
-  const { notes } = await writeNotes(embedded<{ name: string }>(r.app)?.name ?? "", platform, tasks);
+  const { notes, ai } = await writeNotes(embedded<{ name: string }>(r.app)?.name ?? "", platform, tasks);
   if (!notes) return null;
-  const { data: put } = await sb
-    .from("releases")
-    .update({ store_notes: notes, store_notes_at: new Date().toISOString(), store_notes_by: null })
-    .eq("id", releaseId)
-    .is("store_notes", null)
-    .select("store_notes");
+  const row = { store_notes: notes, store_notes_at: new Date().toISOString(), store_notes_by: null };
+  const put1 = await sb.from("releases").update({ ...row, store_notes_ai: ai }).eq("id", releaseId).is("store_notes", null).select("store_notes");
+  const { data: put } = put1.error && noAiColumn(put1.error) ? await sb.from("releases").update(row).eq("id", releaseId).is("store_notes", null).select("store_notes") : put1;
   if (put?.length) return notes;
   // Someone saved notes while these were being written: theirs win.
   const { data: now } = await sb.from("releases").select("store_notes").eq("id", releaseId).maybeSingle();
   return (now?.store_notes as string | null) ?? notes;
+}
+
+/** "AI summary" (AI-written, untouched) or the name of the person who saved them by hand; null = neither. */
+export async function notesLabel(n: Pick<StoreNotes, "notes" | "ai" | "by"> | null): Promise<{ ai: boolean; reviewedBy: string | null }> {
+  if (!n?.notes) return { ai: false, reviewedBy: null };
+  if (n.ai) return { ai: true, reviewedBy: null };
+  if (!n.by) return { ai: false, reviewedBy: null };
+  const { data } = await getSupabase().from("users").select("first_name, last_name, email").eq("id", n.by).maybeSingle();
+  const name = data ? [data.first_name, data.last_name].filter(Boolean).join(" ").trim() || (data.email as string) : null;
+  return { ai: false, reviewedBy: name };
 }
 
 /** The "is live" chat line, with the notes under it when there are any. */

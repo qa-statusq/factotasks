@@ -1,5 +1,5 @@
 -- 062: release emails. When a version is marked released, everyone on its app's release list gets one email
--- (lib/release-mail.ts), sent from the Workspace mailbox RELEASE_MAIL_FROM through the Gmail API.
+-- (lib/release-mail.ts), sent over SMTP from SMTP_USER (lib/mail.ts).
 -- Re-runnable.
 
 -- Per app: who gets the email (plain addresses) and whether it is sent at all.

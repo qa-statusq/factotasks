@@ -84,6 +84,7 @@ function initialFrom(task: TaskDetail): TaskFormValues {
     assignee_ids: task.assignees.map((a) => a.id),
     due_date: task.due_date,
     labels: task.labels,
+    zoho_ids: task.zoho_ids ?? [],
     estimate_hours: task.estimate_hours,
     series_id: task.series?.id ?? null,
     series_name: task.series?.name ?? null,
@@ -217,6 +218,11 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
             <Link key={l} href={`/tasks?label=${encodeURIComponent(l)}&scope=all`}>
               <LabelChip label={l} />
             </Link>
+          ))}
+          {(task.zoho_ids ?? []).map((z) => (
+            <span key={z} className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200" title="Zoho task ID">
+              Zoho {z}
+            </span>
           ))}
         </div>
       </div>

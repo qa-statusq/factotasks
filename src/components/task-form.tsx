@@ -20,6 +20,7 @@ import { cn } from "@/lib/cn";
 import { TITLE_INPUT_MAX, LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
 import { IconAndroid, IconApple, IconCheck, IconSearch, IconSparkle } from "@/components/ui/icons";
 import { postJson } from "@/lib/http";
+import { ZOHO_MAX, zohoIdOf } from "@/lib/zoho";
 import { Segmented } from "@/components/ui/segmented";
 import type { AppOverview, UserBrief } from "@/lib/types";
 
@@ -41,6 +42,8 @@ export interface TaskFormValues {
   assignee_ids: string[];
   due_date: string | null;
   labels: string[];
+  /** (063) Zoho task IDs (FH-T245), optional. */
+  zoho_ids?: string[];
   estimate_hours: number | null;
   /** Meeting series the task is attached to; null = none. */
   series_id: string | null;
@@ -306,6 +309,8 @@ export function TaskFormSheet({
   const dueLocked = mode === "edit" && !!initial?.due_date && me?.role !== "admin";
   const [labels, setLabels] = useState<string[]>(initial?.labels ?? []);
   const [labelDraft, setLabelDraft] = useState("");
+  const [zoho, setZoho] = useState<string[]>(initial?.zoho_ids ?? []);
+  const [zohoDraft, setZohoDraft] = useState("");
   const [estimate, setEstimate] = useState(initial?.estimate_hours != null ? String(initial.estimate_hours) : "");
   const [seriesId, setSeriesId] = useState<string>(initial?.series_id ?? "");
   const { data: seriesData } = useCachedFetch<{ series: { id: string; name: string; color: string }[] }>("/api/meeting-series");
@@ -343,6 +348,20 @@ export function TaskFormSheet({
     setLabelDraft("");
   }
 
+  /** A typed or pasted Zoho ID / link → the ID; false when it can't be one. */
+  function addZoho(raw: string): boolean {
+    const v = raw.trim();
+    if (!v) return true;
+    const id = zohoIdOf(v);
+    if (!id) {
+      toast(`“${v.slice(0, 40)}” isn't a Zoho task ID`, "error");
+      return false;
+    }
+    setZoho((cur) => (cur.includes(id) || cur.length >= ZOHO_MAX ? cur : [...cur, id]));
+    setZohoDraft("");
+    return true;
+  }
+
   function collect(): TaskFormValues | null {
     const t = title.trim();
     if (!t) {
@@ -357,6 +376,12 @@ export function TaskFormSheet({
     }
     const pending = labelDraft.trim().replace(/^#/, "").toLowerCase();
     const allLabels = pending && !labels.includes(pending) ? [...labels, pending] : labels;
+    const pendingZoho = zohoDraft.trim() ? zohoIdOf(zohoDraft) : null;
+    if (zohoDraft.trim() && !pendingZoho) {
+      toast(`“${zohoDraft.trim().slice(0, 40)}” isn't a Zoho task ID`, "error");
+      return null;
+    }
+    const allZoho = pendingZoho && !zoho.includes(pendingZoho) ? [...zoho, pendingZoho].slice(0, ZOHO_MAX) : zoho;
     return {
       title: t,
       description,
@@ -367,6 +392,7 @@ export function TaskFormSheet({
       assignee_ids: pickedAssignees,
       due_date: due || null,
       labels: allLabels,
+      zoho_ids: allZoho,
       estimate_hours: estimate ? Number(estimate) : null,
       series_id: seriesId || null,
       origin_meeting_id: originId || null,
@@ -383,6 +409,7 @@ export function TaskFormSheet({
     assignees: initial?.assignee_ids ?? [],
     due: initial?.due_date ?? "",
     labels: initial?.labels ?? [],
+    zoho: initial?.zoho_ids ?? [],
     estimate: initial?.estimate_hours != null ? String(initial.estimate_hours) : "",
     seriesId: initial?.series_id ?? "",
     originId: initial?.origin_meeting_id ?? "",
@@ -399,6 +426,8 @@ export function TaskFormSheet({
     !same(assignees, base.assignees) ||
     !same(due, base.due) ||
     !same(labels, base.labels) ||
+    !same(zoho, base.zoho) ||
+    !!zohoDraft.trim() ||
     !same(estimate, base.estimate) ||
     !same(seriesId, base.seriesId) ||
     !same(originId, base.originId);
@@ -423,7 +452,10 @@ export function TaskFormSheet({
       setTitle("");
       setDescription("");
       setLabelDraft("");
-      setBase({ targets: rawTargets, general: generalApps, type, priority, assignees: pickedAssignees, due, labels: values.labels, estimate, seriesId, originId, title: "", description: "" });
+      // Zoho IDs belong to one task: the next one starts without.
+      setZoho([]);
+      setZohoDraft("");
+      setBase({ targets: rawTargets, general: generalApps, type, priority, assignees: pickedAssignees, due, labels: values.labels, zoho: [], estimate, seriesId, originId, title: "", description: "" });
       setLabels(values.labels);
       setBusy(false);
       titleRef.current?.focus();
@@ -552,6 +584,43 @@ export function TaskFormSheet({
               placeholder={labels.length ? "" : "e.g. crash, onboarding"}
               className="min-w-[120px] flex-1 bg-transparent text-sm placeholder:text-ink-subtle/80"
               maxLength={LIMITS.label}
+            />
+          </div>
+        </Field>
+
+        <Field label="Zoho task ID (optional)" hint="Type the ID or paste the Zoho link. Press Enter or comma to add more.">
+          <div className={cn(controlClass, "flex min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-ink focus-within:ring-2 focus-within:ring-ink/15")}>
+            {zoho.map((z) => (
+              <span key={z} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">
+                {z}
+                <button type="button" onClick={() => setZoho((cur) => cur.filter((x) => x !== z))} className="-mr-0.5 rounded px-0.5 opacity-70 hover:opacity-100" aria-label={`Remove ${z}`}>
+                  ×
+                </button>
+              </span>
+            ))}
+            <input
+              data-nested-input
+              value={zohoDraft}
+              onChange={(e) => setZohoDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === ",") {
+                  e.preventDefault();
+                  addZoho(zohoDraft);
+                } else if (e.key === "Backspace" && !zohoDraft && zoho.length) {
+                  setZoho((cur) => cur.slice(0, -1));
+                }
+              }}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData("text");
+                if (/^https?:\/\//i.test(text.trim())) {
+                  e.preventDefault();
+                  addZoho(text);
+                }
+              }}
+              onBlur={() => zohoDraft && addZoho(zohoDraft)}
+              placeholder={zoho.length ? "" : "e.g. FH-T245"}
+              className="min-w-[120px] flex-1 bg-transparent text-sm placeholder:text-ink-subtle/80"
+              maxLength={300}
             />
           </div>
         </Field>

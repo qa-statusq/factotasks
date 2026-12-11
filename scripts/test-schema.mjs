@@ -617,7 +617,10 @@ await (async () => {
   await pg.exec(mig);
   compare("043 migration on the old schema", before, await snap());
   await pg.exec(schema);
-  compare("schema.sql re-run on top", before, await snap());
+  // Fields added to task_card AFTER 043 (empty on these old rows) are left out of the comparison.
+  const LATER = [/"zoho_ids": \[\], /g, /, "zoho_ids": \[\]/g];
+  const later = (m) => new Map([...m].map(([k, v]) => [k, LATER.reduce((x, re) => x.replace(re, ""), v ?? "")]));
+  compare("schema.sql re-run on top", before, later(await snap()));
   await pg.exec("commit");
   const idx = (await pg.query("select indexname from pg_indexes where schemaname = 'public'")).rows.map((r) => r.indexname);
   assert(idx.includes("notifications_user_created_idx") && !idx.includes("notifications_user_idx") && !idx.includes("tasks_created_idx") && idx.includes("app_errors_at_idx"), "043 indexes in place (and the redundant ones gone)");

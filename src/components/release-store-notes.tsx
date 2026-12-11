@@ -17,6 +17,10 @@ interface NotesData {
   updated_at: string | null;
   setup: boolean;
   ai: boolean;
+  /** These notes were written by the AI and nobody edited them since. */
+  ai_written?: boolean;
+  /** Who saved them by hand (shown as "Reviewed by …"). */
+  reviewed_by?: string | null;
   can_edit: boolean;
 }
 
@@ -45,10 +49,10 @@ export function ReleaseStoreNotes({ release: r }: { release: Release }) {
     if (busy) return;
     if (notes && !(await confirm({ title: "Write the notes again?", message: "The current notes, with any edits, are replaced by new ones from the done tasks.", confirmLabel: "Write again" }))) return;
     setBusy("generate");
-    const { ok, data: res } = await postJson<{ error?: string; notes?: string; updated_at?: string; ai?: boolean }>(key, {}, "POST", 60_000);
+    const { ok, data: res } = await postJson<{ error?: string; notes?: string; updated_at?: string; ai?: boolean; ai_written?: boolean }>(key, {}, "POST", 60_000);
     setBusy(null);
     if (ok && res?.notes) {
-      mutate(key, { ...data!, notes: res.notes, updated_at: res.updated_at ?? null });
+      mutate(key, { ...data!, notes: res.notes, updated_at: res.updated_at ?? null, ai_written: !!res.ai_written, reviewed_by: null });
       setDraft(null);
       toast("Release notes written", "success", res.ai ? "Check them before you paste them into the store." : "Made from the task titles — edit them to read well for users.");
     } else toast(res?.error || "Couldn't write the notes", "error");
@@ -57,10 +61,10 @@ export function ReleaseStoreNotes({ release: r }: { release: Release }) {
   async function save() {
     if (busy || draft === null) return;
     setBusy("save");
-    const { ok, data: res } = await postJson<{ error?: string; notes?: string | null; updated_at?: string | null }>(key, { notes: draft }, "PATCH");
+    const { ok, data: res } = await postJson<{ error?: string; notes?: string | null; updated_at?: string | null; reviewed_by?: string | null }>(key, { notes: draft }, "PATCH");
     setBusy(null);
     if (ok) {
-      mutate(key, { ...data!, notes: res?.notes ?? null, updated_at: res?.updated_at ?? null });
+      mutate(key, { ...data!, notes: res?.notes ?? null, updated_at: res?.updated_at ?? null, ai_written: false, reviewed_by: res?.reviewed_by ?? null });
       setDraft(null);
       toast("Release notes saved");
     } else toast(res?.error || "Couldn't save the notes", "error");
@@ -81,6 +85,11 @@ export function ReleaseStoreNotes({ release: r }: { release: Release }) {
         <h3 className="text-xs font-medium text-ink-muted">
           What&rsquo;s new <span className="font-normal text-ink-subtle">· for the store</span>
         </h3>
+        {draft === null && notes && (data.ai_written || data.reviewed_by) && (
+          <span className="rounded border border-line px-1.5 py-px text-[11px] font-medium text-ink-muted" title={data.ai_written ? "Written by AI from the done tasks; nobody has edited it yet" : undefined}>
+            {data.ai_written ? "AI summary" : `Reviewed by ${data.reviewed_by}`}
+          </span>
+        )}
         {draft === null && (
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {notes && (

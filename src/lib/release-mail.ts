@@ -3,7 +3,7 @@ import { displayName } from "./name";
 import { workSeconds } from "./work-time";
 import { playUrl } from "./store-listing";
 import { mailFrom, mailReady, sendMail, MailError } from "./mail";
-import { doneTasksOf, ensureStoreNotes, writeNotes } from "./release-notes";
+import { doneTasksOf, ensureStoreNotes, notesLabel, readStoreNotes, writeNotes } from "./release-notes";
 
 /**
  * Release email: when a version is marked released, everyone on its app's release list
@@ -51,7 +51,10 @@ export interface ReleaseMailData {
   releasedAt: string;
   storeUrl: string | null;
   notes: string[];
-  tasks: { number: number; title: string; type: string }[];
+  /** "AI summary" tag, or "Reviewed by <name>" when a person saved the notes. */
+  notesAi?: boolean;
+  notesReviewedBy?: string | null;
+  tasks: { number: number; title: string; type: string; zoho?: string[] }[];
   previous: { version: string; at: string } | null;
   workDays: number | null;
   team: string[];
@@ -107,6 +110,12 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     tasks.push(t);
   }
   tasks.sort((a, b) => a.number - b.number);
+  // Zoho task IDs (063) in their own read: before the migration the column is missing and the email goes without them.
+  const zoho = new Map<string, string[]>();
+  if (tasks.length) {
+    const z = await sb.from("tasks").select("id, zoho_ids").in("id", tasks.map((t) => t.id));
+    if (!z.error) for (const row of (z.data ?? []) as { id: string; zoho_ids: string[] | null }[]) if (row.zoho_ids?.length) zoho.set(row.id, row.zoho_ids);
+  }
   const team: string[] = [];
   for (const t of tasks)
     for (const a of t.task_assignees ?? []) {
@@ -125,7 +134,8 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     releasedAt: (r.released_at as string | null) ?? markedAt,
     storeUrl: r.platform === "android" ? (app?.android_package ? playUrl(app.android_package) : null) : app?.appstore_url || null,
     notes: noteLines(r.store_notes as string | null),
-    tasks: tasks.map((t) => ({ number: t.number, title: t.title, type: t.type })),
+    ...(await notesLabel(await readStoreNotes(releaseId).catch(() => null)).then((l) => ({ notesAi: l.ai, notesReviewedBy: l.reviewedBy })).catch(() => ({}))),
+    tasks: tasks.map((t) => ({ number: t.number, title: t.title, type: t.type, ...(zoho.has(t.id) ? { zoho: zoho.get(t.id) } : {}) })),
     previous: p ? { version: p.version_name as string, at: ((p.released_at as string | null) ?? (p.marked_released_at as string)) } : null,
     workDays: firstStart ? Math.max(1, Math.ceil(workSeconds(firstStart, markedAt) / DAY_SEC)) : null,
     team,
@@ -155,41 +165,41 @@ function facts(d: ReleaseMailData): [string, string][] {
   ];
 }
 
-/** The email: subject, HTML (tables + inline styles, so every mail app shows it the same) and plain text. */
-/**
- * The celebration panel's motion is three small animated GIFs (public/brand/mail-*.gif, made by
- * scripts/make-mail-gifs.mjs): Gmail, Apple Mail and Outlook web/phone play GIFs, while CSS animation
- * only runs in Apple Mail. Outlook on Windows shows each GIF's first frame, drawn to read as finished.
- */
-const MAIL_CSS = "@media (max-width:480px){.ftk-cell,.ftt-cell{display:block!important;width:100%!important}.ftt-cell{padding-top:14px!important}}";
+/** "What's new" with its small grey tag: AI summary, or Reviewed by <name>. */
+function notesHead(d: ReleaseMailData): string {
+  const tag = d.notesAi ? "AI summary" : d.notesReviewedBy ? `Reviewed by ${d.notesReviewedBy}` : "";
+  return `<div style="font-size:15px;font-weight:600;color:#202124">What's new${tag ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:16px;color:#5f6368;border:1px solid #dadce0;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(tag)}</span>` : ""}</div>`;
+}
 
+/**
+ * The email: subject, HTML (tables + inline styles, so every mail app shows it the same) and plain text.
+ * Top: a thin green line, the logo, then "<App> <version> is live on <store>" and the exact time —
+ * no pictures to load beyond the small logo, no animation.
+ */
 export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } = {}): { subject: string; html: string; text: string } {
-  const title = `${d.app} ${d.version} is now live on ${STORE[d.platform]}`;
+  const title = `${d.app} ${d.version} is live on ${STORE[d.platform]}`;
   const subject = `${opts.test ? "[Test] " : ""}${d.app} ${d.version} is live on ${PLATFORM[d.platform]}`;
   const groups = grouped(d);
+  // "Mark these done in Zoho": one row per Zoho ID, only tasks that carry one.
+  const zohoRows = d.tasks.flatMap((t) => (t.zoho ?? []).map((z) => ({ z, t })));
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
   const rule = `<tr><td style="padding:28px 0"><div style="height:1px;line-height:1px;background:#e8eaed">&nbsp;</div></td></tr>`;
   const h2 = (s: string) => `<div style="font-size:15px;font-weight:600;color:#202124">${esc(s)}</div>`;
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))} ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" style="padding:36px 20px 40px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${font};color:#202124">
-<tr><td style="padding:0 0 36px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<tr><td style="padding:0 0 24px"><div style="height:4px;line-height:4px;font-size:0;background:#1e8e3e;border-radius:2px">&nbsp;</div></td></tr>
+<tr><td style="padding:0 0 28px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="24" height="24" alt="" style="display:block;border:0;border-radius:6px"></td>
 <td style="vertical-align:middle;font-size:15px;color:#5f6368">FactoTasks</td></tr></table></td></tr>
-<tr><td style="padding:0"><div style="background:#e6f4ea;border-radius:12px;overflow:hidden">
-<img src="${SITE}/brand/mail-confetti.gif" width="560" alt="" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:12px 12px 0 0">
-<div style="padding:4px 24px 24px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td class="ftk-cell" width="64" style="width:64px;vertical-align:top"><img src="${SITE}/brand/mail-tick.gif" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0"></td>
-<td class="ftt-cell" style="vertical-align:top;padding-top:4px"><div style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</div>
-<div style="padding-top:8px;font-size:14px;line-height:1.6;color:#3c4043">${esc(releasedLine(d))}</div></td>
-</tr></table></div></div></td></tr>
+<tr><td style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</td></tr>
+<tr><td style="padding-top:8px;font-size:14px;line-height:1.6;color:#5f6368">${esc(releasedLine(d))}</td></tr>
 ${
   d.notes.length
-    ? `${rule}<tr><td>${h2("What's new")}<ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:#3c4043">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></td></tr>`
+    ? `${rule}<tr><td>${notesHead(d)}<ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:#3c4043">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></td></tr>`
     : ""
 }
 ${rule}<tr><td>${h2(`Included tasks (${d.tasks.length})`)}${
@@ -204,12 +214,19 @@ ${rule}<tr><td>${h2(`Included tasks (${d.tasks.length})`)}${
           .join("")
       : `<div style="margin-top:10px;font-size:14px;color:#5f6368">No tasks were linked to this version.</div>`
   }</td></tr>
+${
+  zohoRows.length
+    ? `${rule}<tr><td>${h2("Mark these done in Zoho")}<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:12px;border-collapse:collapse"><tr><td style="padding:6px 16px 6px 0;font-size:12px;color:#5f6368;border-bottom:1px solid #e8eaed;white-space:nowrap">Zoho task</td><td style="padding:6px 0;font-size:12px;color:#5f6368;border-bottom:1px solid #e8eaed">Panel task</td></tr>${zohoRows
+        .map(({ z, t }) => `<tr><td style="padding:7px 16px 7px 0;font-size:14px;line-height:1.5;font-weight:600;color:#202124;vertical-align:top;white-space:nowrap;border-bottom:1px solid #f1f3f4">${esc(z)}</td><td style="padding:7px 0;font-size:14px;line-height:1.5;color:#3c4043;vertical-align:top;border-bottom:1px solid #f1f3f4"><span style="color:#80868b">T-${t.number}</span>&nbsp; ${esc(t.title)}</td></tr>`)
+        .join("")}</table></td></tr>`
+    : ""
+}
 ${rule}<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border="0">${facts(d)
     .map(([k, v]) => `<tr><td style="padding:3px 28px 3px 0;font-size:14px;line-height:1.5;color:#5f6368;white-space:nowrap;vertical-align:top">${esc(k)}</td><td style="padding:3px 0;font-size:14px;line-height:1.5;color:#202124;vertical-align:top">${esc(v)}</td></tr>`)
     .join("")}</table></td></tr>
 ${
   d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a href="${esc(d.storeUrl)}" style="display:inline-block;background-color:#1a73e8;background-image:url('${SITE}/brand/mail-shine.gif');background-position:center center;background-repeat:no-repeat;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}</a></td></tr>`
+    ? `<tr><td style="padding-top:30px"><a href="${esc(d.storeUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}</a></td></tr>`
     : ""
 }
 <tr><td style="padding-top:40px;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</td></tr>
@@ -222,6 +239,7 @@ ${
     "",
     `Included tasks (${d.tasks.length})`,
     ...groups.flatMap((g) => ["", g.name, ...g.rows.map((t) => `  T-${t.number}  ${t.title}`)]),
+    ...(zohoRows.length ? ["", "Mark these done in Zoho", ...zohoRows.map(({ z, t }) => `  ${z}  —  T-${t.number}  ${t.title}`)] : []),
     "",
     ...facts(d).map(([k, v]) => `${k}: ${v}`),
     ...(d.storeUrl ? ["", `Open in ${d.platform === "android" ? "Google Play" : "App Store"}: ${d.storeUrl}`] : []),
@@ -310,8 +328,8 @@ export async function sendTestMail(appId: string, to: string): Promise<SendResul
   // A version without notes shows the notes it would get (written for the preview, not saved).
   if (!d.notes.length && d.tasks.length) {
     const tasks = rel?.[0] ? await doneTasksOf(rel[0].id as string).catch(() => []) : [];
-    const { notes } = tasks.length ? await writeNotes(d.app, d.platform, tasks).catch(() => ({ notes: "" })) : { notes: "" };
-    d = { ...d, notes: noteLines(notes) };
+    const { notes, ai } = tasks.length ? await writeNotes(d.app, d.platform, tasks).catch(() => ({ notes: "", ai: false })) : { notes: "", ai: false };
+    d = { ...d, notes: noteLines(notes), notesAi: ai, notesReviewedBy: null };
   }
   try {
     await sendMail({ to: [to], ...renderReleaseMail(d, { test: true }) });

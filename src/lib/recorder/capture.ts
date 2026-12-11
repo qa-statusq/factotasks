@@ -70,12 +70,17 @@ export interface Capture {
   mime: string;
   /** The screen share itself, to notice "Stop sharing" in the browser's own bar. */
   display: MediaStream | null;
-  /** The sources as captured, for the health monitor. */
+  /** The sources as captured, for the health monitor. micTrack / micMeter change when the mic is swapped. */
   micTrack: MediaStreamTrack | null;
   systemTrack: MediaStreamTrack | null;
   /** Level taps on each source (same AudioContext as the mixer). */
   micMeter: AnalyserNode | null;
   systemMeter: AnalyserNode | null;
+  /**
+   * Plugs a new microphone into the running recording (the old one was unplugged, or the preferred one
+   * came back). The recorded track never changes, so the recorder keeps going. False = nothing swapped.
+   */
+  swapMic: (mic: MediaStream) => boolean;
   /** Stops every device and the audio graph. Safe to call twice. */
   release: () => void;
 }
@@ -83,10 +88,16 @@ export interface Capture {
 /**
  * The streams the check dialog acquired → one recordable stream. Takes ownership: release()
  * stops them. Call from the Start click (the AudioContext is resumed under that gesture).
+ *
+ * Sound ALWAYS goes through one mixer (even a single source): the recorder records the mixer's
+ * output track, which stays alive when a device is unplugged — so a microphone pulled out and
+ * plugged back in is reconnected into the same recording (swapMic) instead of ending its sound.
  */
 export function buildCapture(mode: RecordMode, display: MediaStream | null, mic: MediaStream | null): Capture {
   const opened = [display, mic].filter((s): s is MediaStream => !!s);
   let ctx: AudioContext | null = null;
+  let dest: MediaStreamAudioDestinationNode | null = null;
+  let micSource: MediaStreamAudioSourceNode | null = null;
   let released = false;
   const release = () => {
     if (released) return;
@@ -99,29 +110,70 @@ export function buildCapture(mode: RecordMode, display: MediaStream | null, mic:
     if (mode === "screen" && display) tracks.push(...display.getVideoTracks().filter((t) => t.readyState === "live"));
     const micTrack = liveAudio(mic);
     const systemTrack = mode === "screen" ? liveAudio(display) : null;
-    const sources = [systemTrack, micTrack].filter((t): t is MediaStreamTrack => !!t);
     let micMeter: AnalyserNode | null = null;
     let systemMeter: AnalyserNode | null = null;
-    if (sources.length) {
-      // One graph serves both the mix and the level taps of the health monitor.
+    if (micTrack || systemTrack) {
+      // One graph serves the mix and the level taps of the health monitor.
       ctx = new AudioContext();
       void ctx.resume().catch(() => undefined);
-      if (micTrack) micMeter = tapTrack(ctx, micTrack);
-      if (systemTrack) systemMeter = tapTrack(ctx, systemTrack);
-      if (sources.length === 1) tracks.push(sources[0]);
-      else {
-        // Mix the screen's sound and the mic into one track so the file has a single audio stream.
-        const dest = ctx.createMediaStreamDestination();
-        for (const t of sources) ctx.createMediaStreamSource(new MediaStream([t])).connect(dest);
-        tracks.push(...dest.stream.getAudioTracks());
+      dest = ctx.createMediaStreamDestination();
+      if (systemTrack) {
+        const src = ctx.createMediaStreamSource(new MediaStream([systemTrack]));
+        src.connect(dest);
+        systemMeter = meterOn(ctx, src);
       }
+      if (micTrack) {
+        micSource = ctx.createMediaStreamSource(new MediaStream([micTrack]));
+        micSource.connect(dest);
+        micMeter = meterOn(ctx, micSource);
+      }
+      tracks.push(...dest.stream.getAudioTracks());
     }
     const mime = (mode === "audio" ? AUDIO_MIMES : VIDEO_MIMES).find((m) => MediaRecorder.isTypeSupported(m)) ?? (mode === "audio" ? "audio/webm" : "video/webm");
-    return { stream: new MediaStream(tracks), mime, display, micTrack, systemTrack, micMeter, systemMeter, release };
+    const cap: Capture = {
+      stream: new MediaStream(tracks),
+      mime,
+      display,
+      micTrack,
+      systemTrack,
+      micMeter,
+      systemMeter,
+      release,
+      swapMic(next) {
+        const t = liveAudio(next);
+        if (released || !ctx || !dest || !t) {
+          next.getTracks().forEach((x) => x.stop());
+          return false;
+        }
+        try {
+          micSource?.disconnect();
+        } catch {
+          /* already gone */
+        }
+        cap.micTrack?.stop();
+        micSource = ctx.createMediaStreamSource(new MediaStream([t]));
+        micSource.connect(dest);
+        cap.micMeter = meterOn(ctx, micSource);
+        cap.micTrack = t;
+        opened.push(next);
+        void ctx.resume().catch(() => undefined);
+        return true;
+      },
+    };
+    return cap;
   } catch (e) {
     release();
     throw e;
   }
+}
+
+/** An analyser on a source node already in the graph (never connected to the speakers). */
+function meterOn(ctx: AudioContext, src: AudioNode): AnalyserNode {
+  const a = ctx.createAnalyser();
+  a.fftSize = 1024;
+  a.smoothingTimeConstant = 0.3;
+  src.connect(a);
+  return a;
 }
 
 /** Recorder settings: slides are mostly still, so 1.5 Mbit/s keeps a two-hour meeting near 1.3 GB and still crisp. */
