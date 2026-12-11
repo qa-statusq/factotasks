@@ -70,7 +70,7 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
   const [targets, prev] = await Promise.all([
     sb
       .from("task_targets")
-      .select("task:tasks(id, number, title, type, status, started_at, task_assignees(user:users(first_name, last_name, email)))")
+      .select("task:tasks(id, number, title, type, status, started_at, task_assignees(user:users!task_assignees_user_id_fkey(first_name, last_name, email)))")
       .eq("release_id", releaseId)
       .not("released_at", "is", null),
     sb
