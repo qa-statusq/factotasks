@@ -20,6 +20,7 @@ import { isNoApps } from "@/lib/meeting-agenda";
 import { IconMic, IconPlus, IconX, IconCheck, IconAlert, IconFile, IconAndroid, IconApple } from "@/components/ui/icons";
 import type { AppOverview, TaskCard, UserBrief } from "@/lib/types";
 import type { ActionDraft, TaskDraft } from "@/lib/task-drafts";
+import { ZohoChip } from "@/components/ui/task-chips";
 
 /**
  * Tasks of a meeting by voice (Gujarati / English, mixed) or from pasted rough notes: the AI words
@@ -582,17 +583,9 @@ function DraftCard({
           </p>
         )}
         {!!row.zoho_ids?.length && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-subtle">
-            Zoho task ID
+          <div className="flex flex-wrap items-center gap-1.5">
             {row.zoho_ids.map((z) => (
-              <span key={z} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">
-                {z}
-                {!locked && (
-                  <button type="button" onClick={() => onChange({ zoho_ids: row.zoho_ids!.filter((x) => x !== z) })} className="-mr-0.5 rounded px-0.5 opacity-70 hover:opacity-100" aria-label={`Remove ${z}`}>
-                    ×
-                  </button>
-                )}
-              </span>
+              <ZohoChip key={z} id={z} onRemove={locked ? undefined : () => onChange({ zoho_ids: row.zoho_ids!.filter((x) => x !== z) })} />
             ))}
           </div>
         )}

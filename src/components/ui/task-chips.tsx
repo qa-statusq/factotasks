@@ -179,6 +179,21 @@ export function LabelChip({ label, className, onRemove }: { label: string; class
   );
 }
 
+/** A Zoho task ID: same quiet look as a label (theme colours, so dark mode follows), "Zoho" muted before the ID. */
+export function ZohoChip({ id, className, onRemove }: { id: string; className?: string; onRemove?: () => void }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-md bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink ring-1 ring-inset ring-line", className)} title="Zoho task ID">
+      <span className="text-ink-subtle">Zoho</span>
+      <span className="tabular-nums tracking-[0.01em]">{id}</span>
+      {onRemove && (
+        <button type="button" onClick={onRemove} className="-mr-0.5 rounded px-0.5 text-ink-subtle hover:text-ink" aria-label={`Remove ${id}`}>
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
+
 /**
  * Where a task ships: ONE chip per app — its tile, name and a glyph per
  * platform (ticked once that target is released) — "+N" past `max` apps.

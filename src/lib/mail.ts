@@ -54,7 +54,7 @@ function transporter(): Transporter {
 }
 
 export interface Mail {
-  /** Visible "To" (usually the sender itself; the list goes in bcc so nobody sees the others). */
+  /** Recipients (release emails: the app's whole list). */
   to: string[];
   bcc?: string[];
   subject: string;

@@ -168,6 +168,7 @@ T-n"; app groups show the next
 - Recording action items carry title, description, type, scope (old ones fall back to text). When every ready recording's transcript
   is done, admins + MOM editors get "Tasks from action items" (`/api/meetings/[id]/action-drafts`, no AI) -> the voice-tasks
   review list in "actions" mode (own localStorage keys `ft-action-tasks:*`; made/removed items never offered again).
+- MOM decisions (`mom.decisions`, switch "Decisions from the recording" next to the action-items one; "Make MOM from action items" asks Action items only / Action items and decisions): the recording's `kind: decision` points become a "Decisions:" section (key `decisions`) at the end of each app group (General when no app), its own words, no AI. Both switches, either, or decisions alone all work; the meeting page lists decisions under the action items (`given.decisions`).
 - MOM + action items (`MomActions` in lib/mom.ts, saved as `mom.actions`): none (tasks only) | extra (tasks + action items
   nobody added — `likelyTask` in lib/action-match.ts, the same "Looks added" check the meeting page shows) | only (just the action
   items: "Make MOM from action items" inside the action-items card, before the list is checked). Item lines use ids `ai-<hash>`,
@@ -186,7 +187,7 @@ T-n"; app groups show the next
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
   store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
-  Google-style email (plain header: thin green line, logo, "<App> <ver> is live on <store>", exact time — no animation, nothing to load but the logo; "What's new" carries a grey tag "AI summary" or "Reviewed by <name>" from 063 `releases.store_notes_ai`; "Mark these done in Zoho" table when shipped tasks carry Zoho IDs) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  Google-style email (plain header: thin green line, logo, "<App> <ver> is live on <store>", exact time — no animation, nothing to load but the logo; "What's new" carries a grey tag "AI summary" or "Reviewed by <name>" from 063 `releases.store_notes_ai`; "Mark these done in Zoho" table when shipped tasks carry Zoho IDs) to the whole list in the To line (no Bcc; exactly the app's list — the sending account gets it only if it is on that list) from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
   exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
   Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
   Once per version: every sender takes `mail_claim` in the DB first (automatic: only when unclaimed, unsent, tries < 3; a claim never released = outcome unknown, never taken over automatically); a dropped line after the message went over = "may have arrived" (`MailError.maybeSent`), never retried; Send again (admin) refused within 10 min of a send and warns when a send was cut off; surely-unsent failures retried by the store-check cron (3 tries, 24 h); release sheet shows

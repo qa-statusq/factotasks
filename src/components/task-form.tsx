@@ -10,7 +10,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { PeoplePicker } from "@/components/ui/people-picker";
 import { DateInput } from "@/components/ui/date-input";
 import { prettyDate } from "@/components/release-format";
-import { LabelChip, AppTile } from "@/components/ui/task-chips";
+import { LabelChip, AppTile, ZohoChip } from "@/components/ui/task-chips";
 import { Spinner, LoadError } from "@/components/ui/misc";
 import { useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/ui/toast";
@@ -591,12 +591,7 @@ export function TaskFormSheet({
         <Field label="Zoho task ID (optional)" hint="Type the ID or paste the Zoho link. Press Enter or comma to add more.">
           <div className={cn(controlClass, "flex min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-ink focus-within:ring-2 focus-within:ring-ink/15")}>
             {zoho.map((z) => (
-              <span key={z} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200">
-                {z}
-                <button type="button" onClick={() => setZoho((cur) => cur.filter((x) => x !== z))} className="-mr-0.5 rounded px-0.5 opacity-70 hover:opacity-100" aria-label={`Remove ${z}`}>
-                  ×
-                </button>
-              </span>
+              <ZohoChip key={z} id={z} onRemove={() => setZoho((cur) => cur.filter((x) => x !== z))} />
             ))}
             <input
               data-nested-input

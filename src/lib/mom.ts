@@ -15,6 +15,12 @@ import { spokenDue } from "./task-drafts";
  *   only  — just the action items (a quick MOM before anyone has added their tasks).
  */
 export type MomActions = "none" | "extra" | "only";
+/*
+ * Decisions heard in the recording are a separate switch (decisions: true): each app group gets a
+ * "Decisions:" section with them, written as the recording put them (no AI wording). With "only"
+ * they come along with the action items; with decisions alone (actions "none"/"extra" off) they sit
+ * next to the tasks. "only" with no action items but decisions on = a MOM of just the decisions.
+ */
 
 /**
  * The MOM mail of a meeting, saved on the meeting (meetings.mom).
@@ -34,7 +40,7 @@ export type MomActions = "none" | "extra" | "only";
  * is shown or copied, from their own name and email).
  */
 
-export type MomSectionKey = "completed" | "due" | "progress" | "pending" | "hold" | "unknown" | "release" | "points";
+export type MomSectionKey = "completed" | "due" | "progress" | "pending" | "hold" | "unknown" | "release" | "points" | "decisions";
 export type MomTemplate = "timeline" | "points";
 
 export interface MomLine {
@@ -68,6 +74,8 @@ export interface MomDraft {
   include_open: boolean;
   /** Absent on drafts made before action items could be included (= none). */
   actions?: MomActions;
+  /** The recording's decisions are in (a "Decisions:" section per app). Absent = no. */
+  decisions?: boolean;
   /** Set when the AI couldn't be used: the task titles are used as written. */
   warning: string | null;
   generated_at: string;
@@ -81,6 +89,7 @@ interface MomState {
   include_done?: boolean;
   include_open?: boolean;
   actions?: MomActions;
+  decisions?: boolean;
   draft?: MomDraft | null;
   status?: "draft" | "final";
   finalized_at?: string | null;
@@ -113,6 +122,8 @@ export interface MomView {
   include_done: boolean;
   include_open: boolean;
   actions: MomActions;
+  /** Include the recording's decisions (saved setting). */
+  decisions: boolean;
   /** (048) The series' MOM format (timeline for one-time meetings). */
   template: MomTemplate;
   /** Server-side only (the route turns it into makes_left for the person asking). */
@@ -180,7 +191,7 @@ function sectionOf(t: TaskCard, deadline: string, doneSince: string, includeDone
 
 const ORDER: MomSectionKey[] = ["completed", "due", "progress", "pending", "hold", "unknown", "release"];
 /** Every key a saved draft may hold. */
-const ALL_KEYS: MomSectionKey[] = [...ORDER, "points"];
+const ALL_KEYS: MomSectionKey[] = [...ORDER, "points", "decisions"];
 function heading(k: MomSectionKey, deadline: string): string {
   const d = slashDate(deadline);
   switch (k) {
@@ -200,6 +211,8 @@ function heading(k: MomSectionKey, deadline: string): string {
       return "Consideration in the Upcoming Release:";
     case "points":
       return "";
+    case "decisions":
+      return "Decisions:";
   }
 }
 
@@ -294,6 +307,7 @@ function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView
     include_done: !!c.include_done,
     include_open: !!c.include_open,
     actions: c.actions === "extra" || c.actions === "only" ? c.actions : "none",
+    decisions: !!c.decisions,
     template,
     makes: c.makes ?? {},
     making: makingNow(c),
@@ -324,7 +338,7 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; decisions?: boolean; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
@@ -339,6 +353,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     if (opts.deadline == null && state.deadline) opts = { ...opts, deadline: state.deadline };
     if (opts.includeDone == null) opts = { ...opts, includeDone: !!state.include_done };
     if (opts.includeOpen == null) opts = { ...opts, includeOpen: !!state.include_open };
+    if (opts.decisions == null) opts = { ...opts, decisions: !!state.decisions };
   }
   if (opts.countFor && (state.makes?.[opts.countFor] ?? 0) >= (opts.makeLimit ?? Infinity))
     return { error: `You can make this meeting's MOM ${opts.makeLimit} times — edit the lines instead, or ask an admin`, status: 429 };
@@ -370,6 +385,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const includeOpen = !!opts.includeOpen;
   const actions: MomActions = opts.actions === "extra" || opts.actions === "only" ? opts.actions : "none";
   const onlyActions = actions === "only";
+  const withDecisions = !!opts.decisions;
 
   // The tasks added to this meeting (the checked list) only. includeOpen adds every other open task the
   // meeting covers, the ones carried from earlier meetings included — switched off, none of them get in.
@@ -394,10 +410,25 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
 
   // The recording's action items (things to do; decisions stay in the recording's list), as lines of their own.
   const actionCards: TaskCard[] = [];
-  if (actions !== "none") {
+  // The recording's decisions: per app (General when none), the recording's own words.
+  const decisionsByApp = new Map<string, MomLine[]>();
+  let decisionCount = 0;
+  if (actions !== "none" || withDecisions) {
     const { items } = await meetingActionState(meetingId);
     const seen = new Set<string>();
-    for (const it of items) {
+    if (withDecisions) {
+      for (const it of items) {
+        if (it.kind !== "decision" || !it.text?.trim()) continue;
+        const text = safeText(it.text).replace(/\s+/g, " ").trim().slice(0, 500);
+        const id = `dc-${createHash("sha1").update(text.toLowerCase()).digest("hex").slice(0, 16)}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const app = it.app?.trim() || generalLabel(tpl);
+        decisionsByApp.set(app, [...(decisionsByApp.get(app) ?? []), { task_id: id, number: 0, text: /[.!?]$/.test(text) ? text : `${text}.` }]);
+        decisionCount++;
+      }
+    }
+    for (const it of actions === "none" ? [] : items) {
       if (it.kind === "decision" || !it.text?.trim()) continue;
       // "extra": only what nobody added as a task (the same check the meeting page shows as "Looks added").
       if (actions === "extra" && likelyTask(it, cards)) continue;
@@ -410,14 +441,15 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       actionCards.push(card);
       placed.push({ t: card, k: due ? (due <= deadline ? "due" : "pending") : "unknown" });
     }
-    if (onlyActions && !actionCards.length) return release({ error: "The recording has no action items to write the MOM from", status: 409 } as Fail);
   }
+  if (onlyActions && !actionCards.length && !decisionCount)
+    return release({ error: withDecisions ? "The recording has no action items or decisions to write the MOM from" : "The recording has no action items to write the MOM from", status: 409 } as Fail);
   const GENERAL = generalLabel(tpl);
   const appsOf = (t: TaskCard) => {
     const names = new Set<string>([...(t.targets ?? []).map((x) => x.app.name), ...(t.general_apps ?? []).map((a) => a.name)]);
     return names.size ? [...names] : [GENERAL];
   };
-  const appNames = new Set(placed.flatMap((x) => appsOf(x.t)));
+  const appNames = new Set([...placed.flatMap((x) => appsOf(x.t)), ...decisionsByApp.keys()]);
 
   // Words: cached lines for unchanged tasks, the AI for the rest, the title when the AI can't be used.
   const lines = { ...(state.lines ?? {}) };
@@ -466,7 +498,9 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     .sort((a, b) => (a === GENERAL ? 1 : b === GENERAL ? -1 : a.localeCompare(b)))
     .map((app) => {
       const items = placed.filter((x) => appsOf(x.t).includes(app));
-      return { app, sections: tpl === "points" ? pointsFor(items) : sectionsFor(items) };
+      const dec = decisionsByApp.get(app);
+      const decSection: MomSection[] = dec?.length ? [{ key: "decisions", heading: heading("decisions", deadline), lines: dec }] : [];
+      return { app, sections: [...(tpl === "points" ? pointsFor(items) : sectionsFor(items)), ...decSection] };
     })
     .filter((g) => g.sections.length > 0);
 
@@ -496,6 +530,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     include_done: includeDone,
     include_open: includeOpen,
     actions,
+    decisions: withDecisions,
     warning,
     generated_at: now,
   };
@@ -504,7 +539,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, actions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
   const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
   }

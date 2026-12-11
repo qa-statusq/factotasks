@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/misc";
-import { PeoplePicker } from "@/components/ui/people-picker";
 import { useToast } from "@/components/ui/toast";
+import { useDialog } from "@/components/ui/dialog";
 import { IconX } from "@/components/ui/icons";
 import { useCachedFetch, mutate } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
@@ -19,12 +19,14 @@ const isEmail = (s: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(s.tr
 
 /**
  * Settings → Release emails: who gets the email when a version of this app is released.
- * Team members are picked by name (their email is stored); other addresses are typed.
- * Every change saves at once; a failed save puts the list back.
+ * One plain list of email addresses (a team member's name is shown beside their address). Adding and
+ * removing change the list as saved on the server (add / remove), never a stale copy of it; a removal
+ * is confirmed first. A failed save puts the list back.
  */
 export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBrief[] }) {
   const key = `/api/apps/${appId}/release-mail`;
   const { toast } = useToast();
+  const { confirm } = useDialog();
   const { data, loading } = useCachedFetch<Conf>(key);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<null | "save" | "test">(null);
@@ -38,13 +40,17 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
   });
   const to = useMemo(() => data?.to ?? [], [data]);
   const byEmail = useMemo(() => new Map(users.map((u) => [u.email.toLowerCase(), u])), [users]);
-  const memberIds = to.map((e) => byEmail.get(e)?.id).filter((x): x is string => !!x);
-  const others = to.filter((e) => !byEmail.has(e));
+  const nameOf = (e: string) => {
+    const u = byEmail.get(e);
+    return u ? [u.first_name, u.last_name].filter(Boolean).join(" ") || null : null;
+  };
 
-  async function save(patch: { to?: string[]; on?: boolean }) {
+  /** on: the switch. add / remove: one change to the saved list (shown at once, put back if refused). */
+  async function save(patch: { on?: boolean; add?: string[]; remove?: string }) {
     if (!data) return false;
     const before = data;
-    mutate(key, { ...data, ...patch });
+    const shown = patch.add || patch.remove ? [...new Set([...before.to, ...(patch.add ?? [])])].filter((x) => x !== patch.remove) : before.to;
+    mutate(key, { ...data, ...(patch.on !== undefined ? { on: patch.on } : {}), to: shown });
     setBusy("save");
     const { ok, data: res } = await postJson<{ error?: string; to?: string[]; on?: boolean }>(key, patch, "PUT");
     setBusy(null);
@@ -57,17 +63,26 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
     return true;
   }
 
-  const setMembers = (ids: string[]) => {
-    const emails = ids.map((id) => users.find((u) => u.id === id)?.email.toLowerCase()).filter((x): x is string => !!x);
-    void save({ to: [...emails, ...others] });
-  };
-
   async function addTyped() {
-    const parts = draft.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
-    if (!parts.length) return;
+    // Pasted lists work too: "a@x.com, b@y.com" or one per line, with or without "Name <a@x.com>".
+    const parts = [...new Set(draft.split(/[\s,;]+/).map((s) => s.trim().replace(/^<|>$/g, "").toLowerCase()).filter((p) => p.includes("@")))];
+    if (!parts.length) return toast("Type an email address", "error");
     const bad = parts.find((p) => !isEmail(p));
     if (bad) return toast(`“${bad}” isn't a valid email address`, "error");
-    if (await save({ to: [...new Set([...to, ...parts])] })) setDraft("");
+    const fresh = parts.filter((p) => !to.includes(p));
+    if (!fresh.length) {
+      setDraft("");
+      return toast(parts.length === 1 ? "Already on the list" : "All of them are already on the list");
+    }
+    if (await save({ add: fresh })) {
+      setDraft("");
+      toast(fresh.length === 1 ? `Added ${fresh[0]}` : `Added ${fresh.length} addresses`);
+    }
+  }
+
+  async function removeOne(e: string) {
+    if (!(await confirm({ title: "Remove from the release list?", message: `${e} won't get release emails for this app any more.`, confirmLabel: "Remove", tone: "danger" }))) return;
+    if (await save({ remove: e })) toast(`Removed ${e}`);
   }
 
   async function test() {
@@ -104,57 +119,81 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
             {!data.ready && (
               <p className="rounded-lg bg-canvas/70 px-3 py-2 text-[12.5px] text-ink-muted">Sending isn&apos;t connected yet. You can set up the list now; emails start once the sending account is connected.</p>
             )}
-            <Switch checked={data.on} onChange={(v) => void save({ on: v })} label="Send automatically" description={data.from ? `Sent from ${data.from} the moment a version is marked released.` : "Sent the moment a version is marked released."} />
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12.5px] font-medium text-ink">Team members</span>
-              <PeoplePicker users={users} value={memberIds} onChange={setMembers} placeholder="Add team members…" max={100} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12.5px] font-medium text-ink">Other email addresses</span>
-              {others.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {others.map((e) => (
-                    <span key={e} className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-canvas px-2.5 py-1 text-[12.5px] text-ink">
-                      <span className="truncate">{e}</span>
-                      <button type="button" aria-label={`Remove ${e}`} className="text-ink-subtle hover:text-ink" onClick={() => void save({ to: to.filter((x) => x !== e) })}>
-                        <IconX size={12} />
-                      </button>
-                    </span>
-                  ))}
+            <Switch checked={data.on} onChange={(v) => void save({ on: v })} label="Send automatically" description={data.from ? `From ${data.from}, the moment a version is marked released.` : "The moment a version is marked released."} />
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-ink">
+                  Recipients{to.length > 0 && <span className="ml-1.5 font-normal text-ink-subtle">{to.length}</span>}
+                </span>
+                <span className="text-[12px] text-ink-subtle">Everyone is in the To line</span>
+              </div>
+              <div className="overflow-hidden rounded-lg border border-line">
+                {to.length > 0 ? (
+                  <ul className="divide-y divide-line">
+                    {to.map((e) => {
+                      const name = nameOf(e);
+                      return (
+                        <li key={e} className="group flex min-h-10 items-center gap-3 px-3 py-1.5">
+                          <span className="min-w-0 flex-1 truncate text-[13px]">
+                            <span className="text-ink">{e}</span>
+                            {name && <span className="text-ink-subtle"> · {name}</span>}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void removeOne(e)}
+                            disabled={!!busy}
+                            title={`Remove ${e}`}
+                            aria-label={`Remove ${e}`}
+                            className="grid size-7 shrink-0 place-items-center rounded-md text-ink-subtle transition hover:bg-canvas hover:text-ink disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                          >
+                            <IconX size={13} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="px-3 py-3 text-[13px] text-ink-subtle">Nobody gets the email yet. Add the first address below.</p>
+                )}
+                <div className="flex items-center gap-2 border-t border-line bg-canvas/50 px-2 py-1.5">
+                  <input
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void addTyped();
+                      }
+                    }}
+                    placeholder="Add email addresses — paste several at once"
+                    inputMode="email"
+                    autoComplete="off"
+                    className="h-8 min-w-0 flex-1 bg-transparent px-1 text-[13px] text-ink outline-none placeholder:text-ink-subtle/80"
+                  />
+                  <Button size="sm" variant="secondary" onClick={() => void addTyped()} disabled={!draft.trim() || !!busy}>
+                    Add
+                  </Button>
                 </div>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void addTyped();
-                    }
-                  }}
-                  placeholder="name@company.com"
-                  inputMode="email"
-                  className="min-w-0 flex-[1_1_220px]"
-                />
-                <Button variant="secondary" onClick={() => void addTyped()} disabled={!draft.trim() || !!busy}>
-                  Add
-                </Button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-              <span className="text-[12.5px] text-ink-subtle">{to.length ? `${to.length} ${to.length === 1 ? "person gets" : "people get"} the email. Recipients don't see each other.` : "Nobody gets the email yet."}</span>
+
+            <div className="flex flex-col gap-2 border-t border-line pt-4 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-ink">Test email</p>
+                <p className="text-[12px] text-ink-subtle">See how it looks before a real release. Left empty, it goes to you.</p>
+              </div>
               <div className="flex w-full items-center gap-2 sm:w-auto">
                 <Input
                   type="email"
                   value={testTo}
                   onChange={(e) => setTestTo(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && data.ready && !busy && void test()}
-                  placeholder="Test to (default: your email)"
-                  className="h-8 min-w-0 flex-1 text-[13px] sm:w-56"
+                  placeholder="Your email"
+                  className="h-8 min-w-0 flex-1 text-[13px] sm:w-60"
                 />
                 <Button variant="secondary" size="sm" onClick={() => void test()} disabled={!data.ready || !!busy}>
-                  {busy === "test" ? <Spinner /> : "Send test email"}
+                  {busy === "test" ? <Spinner /> : "Send test"}
                 </Button>
               </div>
             </div>

@@ -29,6 +29,8 @@ export interface GivenPack {
   people: (UserBrief & { count: number })[];
   /** Admins: action items heard in the meeting's transcripts (empty until one is made). */
   action_items: GivenActionItem[];
+  /** The decisions heard in those transcripts (for reading and the MOM; never matched to tasks). */
+  decisions: GivenActionItem[];
   /** This person runs the check (an admin, or one of the meeting's MOM editors): sees every task, marks the list done or opens it again. */
   can_check: boolean;
 }
@@ -83,12 +85,14 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const peopleOut = [...roster.values()].map((p) => ({ ...p, count: counts.get(p.id) ?? 0 })).sort((a, b) => a.count - b.count || a.name.localeCompare(b.name));
 
   const items: GivenActionItem[] = [];
+  const decisions: GivenActionItem[] = [];
   if (!transcripts.error) {
     for (const r of (transcripts.data ?? []) as { action_items: unknown }[]) {
       for (const a of Array.isArray(r.action_items) ? r.action_items : []) {
         const x = a as Partial<GivenActionItem> & { kind?: string };
         // Decisions are for reading; only things to DO are matched against the added tasks.
-        if (x.kind !== "decision" && typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), title: x.title?.trim() || null, description: x.description?.trim() || null, owner: x.owner ?? null, due: x.due ?? null });
+        if (x.kind === "decision" && typeof x.text === "string" && x.text.trim()) decisions.push({ text: x.text.trim(), title: null, description: null, owner: x.owner ?? null, due: x.due ?? null });
+        else if (typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), title: x.title?.trim() || null, description: x.description?.trim() || null, owner: x.owner ?? null, due: x.due ?? null });
       }
     }
   }
@@ -98,6 +102,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     tasks: mine.map((c) => c.card),
     people: admin ? peopleOut : [],
     action_items: items,
+    decisions,
     can_check: manager,
   };
   return memberJson(u, out);

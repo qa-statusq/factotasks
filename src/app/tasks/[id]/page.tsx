@@ -13,7 +13,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { RichText } from "@/components/ui/rich-text";
 import { NoteLink } from "@/components/ui/note-link";
 import { SeriesBadge, MeetingStatusBadge } from "@/components/meeting-series";
-import { PriorityBadge, TypeBadge, PlatformBadge, LabelChip, TargetChips, ReleaseProgress, AppTile, SeriesChip } from "@/components/ui/task-chips";
+import { PriorityBadge, TypeBadge, PlatformBadge, LabelChip, TargetChips, ReleaseProgress, AppTile, SeriesChip, ZohoChip } from "@/components/ui/task-chips";
 import { DueChip } from "@/components/task-list";
 import { StatusMenu } from "@/components/status-menu";
 import { TaskFormSheet, type TaskFormValues } from "@/components/task-form";
@@ -220,9 +220,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
             </Link>
           ))}
           {(task.zoho_ids ?? []).map((z) => (
-            <span key={z} className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200" title="Zoho task ID">
-              Zoho {z}
-            </span>
+            <ZohoChip key={z} id={z} />
           ))}
         </div>
       </div>

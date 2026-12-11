@@ -2,7 +2,7 @@ import { getSupabase } from "./supabase";
 import { displayName } from "./name";
 import { workSeconds } from "./work-time";
 import { playUrl } from "./store-listing";
-import { mailFrom, mailReady, sendMail, MailError } from "./mail";
+import { mailReady, sendMail, MailError } from "./mail";
 import { doneTasksOf, ensureStoreNotes, notesLabel, readStoreNotes, writeNotes } from "./release-notes";
 
 /**
@@ -11,7 +11,8 @@ import { doneTasksOf, ensureStoreNotes, notesLabel, readStoreNotes, writeNotes }
  * the exact release time, What's new (store notes), every task in it, previous version,
  * development time and team. Internal only; no link into the panel; the only button opens
  * the store. Sent once per version (`releases.mail_sent_at`, claimed by `mail_claim`), retried
- * by the store-check cron up to 3 times, recipients in Bcc.
+ * by the store-check cron up to 3 times. Exactly the app's list, all in the To line (no Bcc); the sending
+ * account (SMTP_USER) gets it only when it is on that list itself.
  */
 
 const SITE = (process.env.PUBLIC_URL?.trim() || "https://factotasks--pf-balance-vspl.asia-southeast1.hosted.app").replace(/\/+$/, "");
@@ -139,7 +140,7 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     previous: p ? { version: p.version_name as string, at: ((p.released_at as string | null) ?? (p.marked_released_at as string)) } : null,
     workDays: firstStart ? Math.max(1, Math.ceil(workSeconds(firstStart, markedAt) / DAY_SEC)) : null,
     team,
-    to: [...new Set((app?.release_mail_to ?? []).map((x) => x.trim().toLowerCase()).filter(isEmail))],
+    to: recipientsOf(app?.release_mail_to),
   };
 }
 
@@ -250,6 +251,11 @@ ${
   return { subject, html, text };
 }
 
+/** The app's list as sent: exactly its addresses (cleaned, no repeats) — nobody added, nobody dropped. */
+export function recipientsOf(list: string[] | null | undefined): string[] {
+  return [...new Set((list ?? []).map((x) => x.trim().toLowerCase()).filter(isEmail))];
+}
+
 export type SendResult = { sent: number } | { skipped: string } | { error: string };
 
 /**
@@ -263,7 +269,7 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
   if (!app) return { skipped: "Version not found" };
   const a = (Array.isArray(app.app) ? app.app[0] : app.app) as { release_mail_on: boolean; release_mail_to: string[] | null } | null;
   if (!opts.force && (app.mail_sent_at || !a?.release_mail_on)) return { skipped: app.mail_sent_at ? "Already sent" : "Release emails are off for this app" };
-  if (!(a?.release_mail_to ?? []).some(isEmail)) return { skipped: "Nobody is on this app's release list" };
+  if (!recipientsOf(a?.release_mail_to).length) return { skipped: "Nobody is on this app's release list" };
   if (opts.force && app.mail_sent_at && Date.now() - Date.parse(app.mail_sent_at as string) < RESEND_COOLDOWN_MS) {
     return { skipped: "It was sent a few minutes ago. Wait 10 minutes before sending it again" };
   }
@@ -290,7 +296,7 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
       return { skipped: "This version isn't released" };
     }
     d = data;
-    await sendMail({ to: [mailFrom()!], bcc: d.to, ...renderReleaseMail(d) });
+    await sendMail({ to: d.to, ...renderReleaseMail(d) });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const maybeSent = e instanceof MailError && e.maybeSent;

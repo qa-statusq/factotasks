@@ -162,6 +162,7 @@ export function MomCard({
   checked,
   onChange,
   actionsLeft = 0,
+  decisionsCount = 0,
 }: {
   meetingId: string;
   view: MomView & { can_edit?: boolean };
@@ -169,6 +170,8 @@ export function MomCard({
   onChange: () => void;
   /** Action items from the recording that nobody added as a task yet. */
   actionsLeft?: number;
+  /** Decisions heard in the recording. */
+  decisionsCount?: number;
 }) {
   const url = `/api/meetings/${meetingId}/mom`;
   const { isAdmin, me } = useSession();
@@ -184,6 +187,7 @@ export function MomCard({
   const [includeDone, setIncludeDone] = useState(view.include_done);
   // Made from the action items alone before the list was checked: the next make includes the tasks AND those items.
   const [includeActions, setIncludeActions] = useState(view.actions !== "none");
+  const [includeDecisions, setIncludeDecisions] = useState(view.decisions);
   // Admins, and the members picked to edit the MOM: edit, finalize and unfinalize it; make it (editors twice per meeting).
   const canManage = isAdmin || !!view.can_edit;
   const canMake = isAdmin || (!!view.can_edit && (view.makes_left ?? 0) > 0);
@@ -249,6 +253,7 @@ export function MomCard({
           include_open: includeOpen,
           include_done: includeDone,
           actions: includeActions && actionsLeft > 0 ? "extra" : "none",
+          decisions: includeDecisions && decisionsCount > 0,
         },
         "make",
         "MOM ready — check it, then finalize",
@@ -440,6 +445,14 @@ export function MomCard({
                   onChange={setIncludeActions}
                   label={`Action items not added as tasks (${actionsLeft})`}
                   description="From the recording: the points nobody has added as a task yet are written in too, next to the meeting's tasks."
+                />
+              )}
+              {decisionsCount > 0 && (
+                <Switch
+                  checked={includeDecisions}
+                  onChange={setIncludeDecisions}
+                  label={`Decisions from the recording (${decisionsCount})`}
+                  description="What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."
                 />
               )}
             </div>

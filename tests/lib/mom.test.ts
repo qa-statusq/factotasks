@@ -10,6 +10,9 @@ vi.mock("@/lib/gemini", async (orig) => {
   return { ...real, geminiConfigured: vi.fn(() => true), generateJson: vi.fn() };
 });
 
+const rec = vi.hoisted(() => ({ items: [] as Record<string, unknown>[] }));
+vi.mock("@/lib/transcript/actions", () => ({ meetingActionState: async () => ({ final: true, items: rec.items }) }));
+
 import { GeminiError, generateJson, geminiConfigured } from "@/lib/gemini";
 import { buildMom, defaultDeadline, longDate, meetingBaseName, momEditorIds, readMom, saveDraft, setFinal, slashDate, type MomDraft, type MomView } from "@/lib/mom";
 
@@ -108,6 +111,7 @@ const ok = (r: MomView | { error: string; status: number }) => {
 const sectionKeys = (d: MomDraft) => d.groups.map((g) => [g.app, g.sections.map((s) => [s.key, s.lines.map((l) => l.number)])]);
 
 beforeEach(() => {
+  rec.items = [];
   saved = undefined;
   state = { mom: null, cards: [], given: [], pending: [], series: { name: "Mobile Weekly", recur_weekday: 4 } };
   env.sb = fakeSupabase(handler);
@@ -517,5 +521,79 @@ describe("readMom / saveDraft / setFinal / momEditorIds", () => {
     env.sb = s;
     expect(await momEditorIds({ id: MID, series_id: "s1" })).toEqual([]);
     expect(has(s.calls[0], "eq", "id", "s1")).toBe(true);
+  });
+});
+
+describe("MOM from the recording: action items and decisions", () => {
+  const items = () => [
+    { kind: "task", text: "Check the usage points with the active license count", title: "Usage points by active licenses", app: "Alpha", due: null },
+    { kind: "decision", text: "Usage points are counted from active licenses, not all employees", app: "Alpha" },
+    { kind: "decision", text: "The next release goes out on Friday." },
+  ];
+  const shape = (d: MomDraft) => d.groups.map((g) => [g.app, g.sections.map((s) => [s.key, s.heading, s.lines.map((l) => l.text)])]);
+
+  it("action items and decisions: a Decisions section per app, the recording's own words", async () => {
+    rec.items = items();
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    expect(shape(v.draft!)).toEqual([
+      ["Alpha", [["unknown", "Timeline Unknown:", ["Usage points by active licenses (worded)."]], ["decisions", "Decisions:", ["Usage points are counted from active licenses, not all employees."]]]],
+      ["General Tasks", [["decisions", "Decisions:", ["The next release goes out on Friday."]]]],
+    ]);
+    expect(v.decisions).toBe(true);
+    expect(v.draft!.decisions).toBe(true);
+    expect(v.actions).toBe("only");
+  });
+
+  it("action items only: no decisions", async () => {
+    rec.items = items();
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: false, signer: "Admin" }));
+    expect(shape(v.draft!)).toEqual([["Alpha", [["unknown", "Timeline Unknown:", ["Usage points by active licenses (worded)."]]]]]);
+    expect(v.decisions).toBe(false);
+  });
+
+  it("decisions only (no action items): the tasks plus the decisions", async () => {
+    rec.items = items();
+    const t = task({ id: "k1", number: 1, title: "T1", targets: [target(A)], status: "todo" });
+    state.cards = [t];
+    state.given = ["k1"];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "none", decisions: true, signer: "Admin" }));
+    expect(shape(v.draft!)).toEqual([
+      ["Alpha", [["unknown", "Timeline Unknown:", ["T1 (worded)."]], ["decisions", "Decisions:", ["Usage points are counted from active licenses, not all employees."]]]],
+      ["General Tasks", [["decisions", "Decisions:", ["The next release goes out on Friday."]]]],
+    ]);
+  });
+
+  it("a MOM of just the decisions when the recording heard no action items", async () => {
+    rec.items = items().filter((x) => x.kind === "decision");
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    expect(v.draft!.groups.flatMap((g) => g.sections.map((s) => s.key))).toEqual(["decisions", "decisions"]);
+    // Without decisions there is nothing to write.
+    state.mom = null;
+    const r = await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: false, signer: "Admin" });
+    expect(r).toMatchObject({ status: 409 });
+  });
+
+  it("points format keeps the Decisions heading", async () => {
+    rec.items = items();
+    state.template = "points";
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    const alpha = v.draft!.groups.find((g) => g.app === "Alpha")!;
+    expect(alpha.sections.map((s) => [s.key, s.heading])).toEqual([["points", ""], ["decisions", "Decisions:"]]);
+    expect(v.draft!.groups.at(-1)!.app).toBe("General Action Points");
+  });
+
+  it("keep_settings keeps the saved decisions choice; saving an edited draft keeps the section", async () => {
+    rec.items = items();
+    ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    const again = ok(await buildMom(MID, { actions: "only", keepSettings: true, signer: "Admin" }));
+    expect(again.decisions).toBe(true);
+    const edited = ok(await saveDraft(MID, again.draft, again.updated_at));
+    expect(edited.draft!.groups.flatMap((g) => g.sections.map((s) => s.key))).toContain("decisions");
+  });
+
+  it("repeated decisions are written once", async () => {
+    rec.items = [...items(), { kind: "decision", text: "The next release goes out on Friday." }];
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    expect(v.draft!.groups.find((g) => g.app === "General Tasks")!.sections[0].lines).toHaveLength(1);
   });
 });

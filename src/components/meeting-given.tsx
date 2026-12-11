@@ -20,7 +20,7 @@ import { postJson } from "@/lib/http";
 import { taskRef } from "@/lib/domain";
 import { isNoApps } from "@/lib/meeting-agenda";
 import { When } from "@/components/ui/live-time";
-import { IconCheck, IconPlus, IconChevronDown, IconChevronUp, IconMic, IconRefresh } from "@/components/ui/icons";
+import { IconCheck, IconPlus, IconChevronDown, IconChevronUp, IconMic, IconRefresh, IconX } from "@/components/ui/icons";
 import type { GivenPack } from "@/app/api/meetings/[id]/given/route";
 import type { MomView } from "@/lib/mom";
 import type { TaskCard } from "@/lib/types";
@@ -99,6 +99,7 @@ export function MeetingFollowUp({
               checked={!!given.checked}
               onChange={refreshMom}
               actionsLeft={given.action_items.filter((it) => !likelyTask(it, given.tasks)).length}
+              decisionsCount={given.decisions?.length ?? 0}
             />
             </div>
           </SectionBoundary>
@@ -133,20 +134,23 @@ function GivenTasksCard({
   const [expanded, setExpanded] = useState(false);
   const { confirm } = useDialog();
   const [momBusy, setMomBusy] = useState(false);
+  // "Make MOM from action items" with decisions heard too: first ask which of the two.
+  const [momPick, setMomPick] = useState(false);
 
-  // Before the list is checked: a MOM written from the recording's action items alone.
-  async function momFromActions() {
+  // Before the list is checked: a MOM written from the recording alone — its action items, with or without its decisions.
+  async function momFromActions(withDecisions: boolean) {
     if (momBusy) return;
+    setMomPick(false);
     const askReplace = () =>
       confirm({
         title: "Replace the MOM draft?",
-        message: "The draft is written again from the action items only; edits you made to its lines are replaced.",
+        message: `The draft is written again from the ${withDecisions ? (data.action_items.length ? "action items and decisions" : "decisions") : "action items"} only; edits you made to its lines are replaced.`,
         confirmLabel: "Write it again",
       });
     if (momDraft && !(await askReplace())) return;
     type Res = { mom?: { draft?: { warning?: string | null } | null }; error?: string; code?: string };
     // The MOM's own options (complete-by date, switches) are kept; a draft made meanwhile in another tab is asked about first.
-    const send = (replace: boolean) => postJson<Res>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only", keep_settings: true, if_no_draft: !replace }, "POST", 125_000);
+    const send = (replace: boolean) => postJson<Res>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only", decisions: withDecisions, keep_settings: true, if_no_draft: !replace }, "POST", 125_000);
     setMomBusy(true);
     let r = await send(momDraft);
     if (r.status === 409 && r.data?.code === "draft_exists") {
@@ -243,6 +247,8 @@ function GivenTasksCard({
     [data],
   );
   const notAdded = items.filter((x) => !x.match);
+  // Older cached packs have no decisions list.
+  const decisions = data.decisions ?? [];
   // Action items stay folded (a long list); opened, they show what still has to be added — the rest on request.
   const [itemsOpen, setItemsOpen] = useState(false);
   const [showAddedItems, setShowAddedItems] = useState(false);
@@ -405,7 +411,7 @@ function GivenTasksCard({
             </p>
           )}
 
-          {items.length > 0 && (
+          {(items.length > 0 || decisions.length > 0) && (
             <div className="mt-4 overflow-hidden rounded-lg border border-line/70">
               <button
                 type="button"
@@ -416,14 +422,17 @@ function GivenTasksCard({
                 <IconMic size={13} className="shrink-0 text-ink-muted" />
                 <span className="min-w-0 flex-1">
                   <span className="font-medium text-ink">
-                    Action items from the recording
+                    {items.length ? "Action items from the recording" : "Decisions from the recording"}
                   </span>
                   <span className="text-ink-subtle">
-                    {" "}
-                    · {items.length}
-                    {notAdded.length
-                      ? ` · ${notAdded.length} not added yet`
-                      : " · all added"}
+                    {items.length > 0 && (
+                      <>
+                        {" "}
+                        · {items.length}
+                        {notAdded.length ? ` · ${notAdded.length} not added yet` : " · all added"}
+                      </>
+                    )}
+                    {decisions.length > 0 && (items.length ? ` · ${decisions.length} ${decisions.length === 1 ? "decision" : "decisions"}` : ` · ${decisions.length}`)}
                   </span>
                 </span>
                 <span className="shrink-0 text-[12px] text-ink-subtle">
@@ -444,15 +453,39 @@ function GivenTasksCard({
               <Collapse open={itemsOpen}>
                   {isAdmin && !data.checked && !momFinal && (
                     <div className="flex flex-col gap-2 border-t border-line/70 bg-canvas/40 px-3 py-2.5 sm:flex-row sm:items-center">
-                      <p className="min-w-0 flex-1 text-[12px] text-ink-muted">
-                        No need to wait for everyone&apos;s tasks: write the MOM straight from these action items.
-                      </p>
-                      <Button size="sm" onClick={momFromActions} disabled={momBusy} className="shrink-0">
-                        {momBusy ? <Spinner /> : null} {momBusy ? "Writing…" : momDraft ? "Write MOM again from action items" : "Make MOM from action items"}
-                      </Button>
+                      {momPick ? (
+                        <>
+                          <p className="min-w-0 flex-1 text-[12px] font-medium text-ink">What should the MOM have?</p>
+                          <div className="flex shrink-0 flex-wrap gap-2">
+                            <Button size="sm" variant="secondary" onClick={() => void momFromActions(false)}>
+                              Action items only
+                            </Button>
+                            <Button size="sm" onClick={() => void momFromActions(true)}>
+                              Action items and decisions
+                            </Button>
+                            <Button size="sm" variant="secondary" onClick={() => setMomPick(false)} aria-label="Cancel">
+                              <IconX size={13} />
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <p className="min-w-0 flex-1 text-[12px] text-ink-muted">
+                            No need to wait for everyone&apos;s tasks: write the MOM straight from {items.length ? "these action items" : "these decisions"}.
+                          </p>
+                          <Button
+                            size="sm"
+                            onClick={() => (items.length && decisions.length ? setMomPick(true) : void momFromActions(!items.length))}
+                            disabled={momBusy}
+                            className="shrink-0"
+                          >
+                            {momBusy ? <Spinner /> : null} {momBusy ? "Writing…" : `${momDraft ? "Write MOM again" : "Make MOM"} from ${items.length ? "action items" : "decisions"}`}
+                          </Button>
+                        </>
+                      )}
                     </div>
                   )}
-                  {shownItems.length > 0 ? (
+                  {items.length === 0 ? null : shownItems.length > 0 ? (
                     <ul className="divide-y divide-line/60 border-t border-line/70">
                       {shownItems.map(({ it, match, i }) => (
                         <li
@@ -516,6 +549,23 @@ function GivenTasksCard({
                         ? "Show only the ones not added"
                         : `Also show the ${items.length - notAdded.length} already added`}
                     </button>
+                  )}
+                  {decisions.length > 0 && (
+                    <div className="border-t border-line/70">
+                      {items.length > 0 && (
+                        <p className="bg-canvas/40 px-3 py-1.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-ink-muted">
+                          Decisions · {decisions.length}
+                        </p>
+                      )}
+                      <ul className="divide-y divide-line/60">
+                        {decisions.map((d, i) => (
+                          <li key={i} className="px-3 py-2 text-[12.5px]">
+                            <span className="break-words text-ink">{d.text}</span>
+                            {(d.owner || d.due) && <span className="block text-[11.5px] text-ink-subtle">{[d.owner, d.due].filter(Boolean).join(" · ")}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
               </Collapse>
             </div>

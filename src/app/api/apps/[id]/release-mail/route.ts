@@ -32,7 +32,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   return ok({ to: data.release_mail_to ?? [], on: data.release_mail_on !== false, ready: mailReady(), from: mailFrom(), schema: true });
 }
 
-/** Save the list and/or the switch. */
+/**
+ * Save the list and/or the switch. { add: [...] } / { remove: "a@b.c" } change the list AS SAVED (a tab
+ * showing an older copy can't wipe addresses added meanwhile); { to: [...] } replaces it whole.
+ */
 async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await admin();
   if (u instanceof NextResponse) return u;
@@ -40,7 +43,19 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
   if (!isUuid(id)) return fail("App not found", 404);
   const b = await readJsonObject(req);
   const patch: Record<string, unknown> = {};
-  if (b.to !== undefined) {
+  const norm = (x: unknown) => (typeof x === "string" ? x.trim().toLowerCase() : "");
+  if (b.add !== undefined || b.remove !== undefined) {
+    const add = (Array.isArray(b.add) ? b.add : b.add === undefined ? [] : [b.add]).map(norm).filter(Boolean);
+    const bad = add.find((x) => !isEmail(x) || x.length > 254);
+    if (bad) return fail(`“${bad}” isn't a valid email address`);
+    const remove = norm(b.remove);
+    const cur = await getSupabase().from("apps").select("release_mail_to").eq("id", id).maybeSingle();
+    if (cur.error) return missing(cur.error.message) ? fail("Run migration 062 first", 409) : serverError(cur.error);
+    if (!cur.data) return fail("App not found", 404);
+    const list = [...new Set([...((cur.data.release_mail_to as string[] | null) ?? []), ...add])].filter((x) => x !== remove);
+    if (list.length > MAX_RECIPIENTS) return fail(`At most ${MAX_RECIPIENTS} people per app`);
+    patch.release_mail_to = list;
+  } else if (b.to !== undefined) {
     if (!Array.isArray(b.to)) return fail("Send the list of email addresses");
     const list = [...new Set((b.to as unknown[]).filter((x): x is string => typeof x === "string").map((x) => x.trim().toLowerCase()).filter(Boolean))];
     const bad = list.find((x) => !isEmail(x) || x.length > 254);
