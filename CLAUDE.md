@@ -192,7 +192,7 @@ T-n"; app groups show the next
   Once per version (`mail_sent_at`, `mail_claim`); failures retried by the store-check cron (3 tries, 24 h); release sheet shows
   the status + Send again (admins); "Send a test email to me" on the app's card.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
-  bullets from the version's done tasks (fallback: titles; Android 500 chars); edit / copy in the release sheet; added under the
+  bullets from the version's done tasks (internal types qa/release/research/marketing never; nothing user-facing = "Bug fixes and performance improvements"; fallback: titles; Android 500 chars), written AUTOMATICALLY on release when none exist (`ensureStoreNotes`, before the chat post and the email; never over hand-written notes); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
   week (`app_digest_claim`), one post per active app group (`chat_system_tasks` keeps T-number cards; `?dry=1&digest=1` previews).
   Long panel posts render as a card (line breaks + task cards).

@@ -6,7 +6,7 @@ import { LIMITS, PLATFORM_META, RELEASE_STATUSES, taskRef } from "./domain";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "./users";
 import { notifyUsers } from "./notify";
 import { announceInAppChat } from "./chat/announce";
-import { liveAnnouncement, readStoreNotes } from "./release-notes";
+import { ensureStoreNotes, liveAnnouncement } from "./release-notes";
 import { displayName } from "./name";
 import { sendReleaseMail } from "./release-mail";
 import type { Release, ReleaseTaskLite } from "./types";
@@ -280,20 +280,28 @@ export async function applyReleased(rel: ReleaseCore, actor: SessionUser | null,
   const open = await openReleaseTasks(rel.id);
   await sb.from("task_targets").update({ released_at }).eq("release_id", rel.id).is("released_at", null);
   const { closed, partial } = await settleShippedTasks(open, actor, label, { note: opts.note, completedAt: opts.completedAt ?? released_at });
-  // Its app's group hears about it, with the version's "What's new" notes when written (after the response; best effort).
+  // After the response: the version's "What's new" notes are written first when nobody wrote them
+  // (AI from the done tasks), then the app's group hears about it and the release list gets the
+  // email (once; a failed email is retried by the store-check cron), both carrying those notes.
   after(async () => {
-    const notes = await readStoreNotes(rel.id).catch(() => null);
-    // A message holds 4000 characters: long notes (iOS allows 4000 alone) lose whole bullets from the end, never half of one.
-    const lines = (notes?.notes ?? "").split("\n");
-    let body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, notes?.notes);
-    while (body.length > 4000 && lines.length > 1) {
-      lines.pop();
-      body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, [...lines, "…"].join("\n"));
-    }
-    await announceInAppChat(rel.app_id, body, { max: 4000 });
+    const notes = await ensureStoreNotes(rel.id).catch((e) => {
+      console.error("[release] notes:", e);
+      return null;
+    });
+    await Promise.all([
+      (async () => {
+        // A message holds 4000 characters: long notes (iOS allows 4000 alone) lose whole bullets from the end, never half of one.
+        const lines = (notes ?? "").split("\n");
+        let body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, notes);
+        while (body.length > 4000 && lines.length > 1) {
+          lines.pop();
+          body = liveAnnouncement(rel.app_name, rel.version_name, rel.platform, [...lines, "…"].join("\n"));
+        }
+        await announceInAppChat(rel.app_id, body, { max: 4000 });
+      })().catch((e) => console.error("[release] chat:", e)),
+      sendReleaseMail(rel.id).catch((e) => console.error("[release] email:", e)),
+    ]);
   });
-  // The app's release list gets the release email (once; a failure is retried by the store-check cron).
-  after(() => sendReleaseMail(rel.id).then(() => undefined));
   return { released_at, closed, partial };
 }
 

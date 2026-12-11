@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fallbackNotes, joinBullets, liveAnnouncement, isMissingSchema, PLAY_NOTES_MAX } from "@/lib/release-notes";
+import { fallbackNotes, joinBullets, liveAnnouncement, isMissingSchema, PLAY_NOTES_MAX, GENERIC_NOTE } from "@/lib/release-notes";
 import { composeDigest, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
 
 describe("release notes", () => {
@@ -20,7 +20,13 @@ describe("release notes", () => {
     const t = (n: number, title: string, type = "feature") => ({ number: n, title, description: null, type });
     expect(fallbackNotes([t(1, "Add dark mode"), t(2, "Fix crash", "bug")])).toBe("• Add dark mode\n• Fix crash");
     const bugs = [1, 2, 3, 4].map((n) => t(n + 10, `Bug ${n}`, "bug"));
-    expect(fallbackNotes([t(1, "Add dark mode"), ...bugs])).toBe("• Add dark mode\n• Bug fixes and small improvements");
+    expect(fallbackNotes([t(1, "Add dark mode"), ...bugs])).toBe(`• Add dark mode\n• ${GENERIC_NOTE}`);
+  });
+
+  it("never shows internal work to users; features first", () => {
+    const t = (n: number, title: string, type: string) => ({ number: n, title, description: null, type });
+    expect(fallbackNotes([t(1, "Regression testing", "qa"), t(2, "Upload build to Play", "release"), t(3, "Store video", "marketing")])).toBe(`• ${GENERIC_NOTE}`);
+    expect(fallbackNotes([t(1, "Faster reports", "improvement"), t(2, "QA pass", "qa"), t(3, "Leave from home screen", "feature")])).toBe("• Leave from home screen\n• Faster reports");
   });
 
   it("puts notes under the live line", () => {

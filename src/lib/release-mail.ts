@@ -3,6 +3,7 @@ import { displayName } from "./name";
 import { workSeconds } from "./work-time";
 import { playUrl } from "./store-listing";
 import { mailFrom, mailReady, sendMail, MailError } from "./mail";
+import { doneTasksOf, ensureStoreNotes, writeNotes } from "./release-notes";
 
 /**
  * Release email: when a version is marked released, everyone on its app's release list
@@ -56,6 +57,14 @@ export interface ReleaseMailData {
 }
 
 /** Everything the email needs, read in one go; null when the version isn't released. */
+/** Stored notes ("• a\n• b") as plain lines. */
+const noteLines = (notes: string | null | undefined) =>
+  (notes ?? "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*[-•*–]\s*/, "").trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
 export async function releaseMailData(releaseId: string): Promise<ReleaseMailData | null> {
   const sb = getSupabase();
   const { data: r, error } = await sb
@@ -113,11 +122,7 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     markedAt,
     releasedAt: (r.released_at as string | null) ?? markedAt,
     storeUrl: r.platform === "android" ? (app?.android_package ? playUrl(app.android_package) : null) : app?.appstore_url || null,
-    notes: ((r.store_notes as string | null) ?? "")
-      .split("\n")
-      .map((l) => l.replace(/^\s*[-•*–]\s*/, "").trim())
-      .filter(Boolean)
-      .slice(0, 8),
+    notes: noteLines(r.store_notes as string | null),
     tasks: tasks.map((t) => ({ number: t.number, title: t.title, type: t.type })),
     previous: p ? { version: p.version_name as string, at: ((p.released_at as string | null) ?? (p.marked_released_at as string)) } : null,
     workDays: firstStart ? Math.max(1, Math.ceil(workSeconds(firstStart, markedAt) / DAY_SEC)) : null,
@@ -261,6 +266,8 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
   if (claimErr) return { error: claimErr.message };
   if (!got?.length) return { skipped: "Already being sent" };
   try {
+    // "What's new" is written first when nobody wrote it (normally already done on release).
+    await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
     const d = await releaseMailData(releaseId);
     if (!d) {
       await sb.from("releases").update({ mail_claim: null }).eq("id", releaseId);
@@ -292,6 +299,12 @@ export async function sendTestMail(appId: string, to: string): Promise<SendResul
     const { data: app } = await sb.from("apps").select("name, has_android").eq("id", appId).maybeSingle();
     const now = new Date().toISOString();
     d = { app: (app?.name as string) ?? "App", version: "1.0.0", build: null, platform: app?.has_android === false ? "ios" : "android", markedAt: now, releasedAt: now, storeUrl: null, notes: ["This is how the release email will look."], tasks: [], previous: null, workDays: null, team: [], to: [] };
+  }
+  // A version without notes shows the notes it would get (written for the preview, not saved).
+  if (!d.notes.length && d.tasks.length) {
+    const tasks = rel?.[0] ? await doneTasksOf(rel[0].id as string).catch(() => []) : [];
+    const { notes } = tasks.length ? await writeNotes(d.app, d.platform, tasks).catch(() => ({ notes: "" })) : { notes: "" };
+    d = { ...d, notes: noteLines(notes) };
   }
   try {
     await sendMail({ to: [to], ...renderReleaseMail(d, { test: true }) });

@@ -15,6 +15,11 @@ export const STORE_NOTES_MAX = 4000;
 export const PLAY_NOTES_MAX = 500;
 const MAX_BULLETS = 8;
 const BULLET = "• ";
+/** Work users never see: never offered to the AI, never in the no-AI notes. */
+const INTERNAL_TYPES = new Set(["qa", "release", "research", "marketing"]);
+/** The notes when nothing in the version is visible to users (or only fixes too small to name). */
+export const GENERIC_NOTE = "Bug fixes and performance improvements";
+const userFacing = (tasks: NotesTask[]) => tasks.filter((t) => !INTERNAL_TYPES.has(t.type));
 
 export interface NotesTask {
   number: number;
@@ -64,27 +69,37 @@ export function joinBullets(lines: string[], max = STORE_NOTES_MAX): string {
 
 /** The no-AI notes: the task titles, as bullets (bug fixes first collapsed into one line when many). */
 export function fallbackNotes(tasks: NotesTask[], max = STORE_NOTES_MAX): string {
-  const bugs = tasks.filter((t) => t.type === "bug");
-  const rest = tasks.filter((t) => t.type !== "bug");
+  const seen = userFacing(tasks);
+  if (!seen.length) return joinBullets([GENERIC_NOTE], max);
+  const bugs = seen.filter((t) => t.type === "bug");
+  const rank = (t: NotesTask) => (t.type === "feature" ? 0 : t.type === "improvement" || t.type === "design" ? 1 : 2);
+  const rest = seen.filter((t) => t.type !== "bug").sort((a, b) => rank(a) - rank(b));
   const titles = rest.map((t) => t.title);
   if (!bugs.length) return joinBullets(titles, max);
-  if (bugs.length > 3 || titles.length + bugs.length > MAX_BULLETS) return joinBullets([...titles.slice(0, MAX_BULLETS - 1), "Bug fixes and small improvements"], max);
+  if (bugs.length > 3 || titles.length + bugs.length > MAX_BULLETS) return joinBullets([...titles.slice(0, MAX_BULLETS - 1), GENERIC_NOTE], max);
   return joinBullets([...titles, ...bugs.map((t) => t.title)], max);
 }
 
 const SYSTEM = [
-  "You write the \"What's new\" text for a mobile app's store listing (Google Play / App Store), from the list of work finished in this version.",
-  `Write at most ${MAX_BULLETS} short bullets, each one plain sentence of at most about 15 words, for the app's USERS: what they can now do, or what works better.`,
-  "Group related items into one bullet. Put the most useful changes first. Many small fixes become one bullet like \"Bug fixes and performance improvements\".",
-  "Leave out work users never see: internal testing, builds, store uploads, research, code clean-up, analytics, team names, people's names, ticket or task numbers (T-123), server or library names.",
-  "Simple, friendly English. No marketing words (never \"seamless\", \"robust\", \"exciting\", \"leverage\"), no emojis, no markdown, no bullet symbols, no full stop at the end of a bullet.",
-  "Never invent a feature or detail that the list does not say.",
+  "You write the \"What's new\" text of a mobile app's store listing (Google Play / App Store) from the work finished in this version. The same rules hold for every app, so all apps' notes read alike.",
+  "Readers are the app's USERS (employees, managers, customers), not developers. Say what they can now do, or what now works better, in their words.",
+  `At most ${MAX_BULLETS} bullets, each ONE plain sentence of 4 to 14 words.`,
+  "Order: new features first, then improvements, then fixes. Merge related items into one bullet; never two bullets about the same thing.",
+  "Features and improvements start with the thing or a verb: \"Apply for leave from the home screen\", \"Faster loading of attendance reports\".",
+  "A fix the user would notice is written as the result, never the bug's cause: \"Payslips now download correctly on Android 15\", not \"Fixed null pointer in payslip API\".",
+  "Small or technical fixes are not listed one by one: they become ONE last bullet, exactly \"Bug fixes and performance improvements\".",
+  "Leave out everything users never see: testing, builds, store uploads, research, refactoring, code clean-up, analytics, logging, crash reporting set-up, libraries, servers, APIs, team or people's names, task numbers (T-123), version numbers.",
+  "Plain, friendly English, even when the work list mixes in Gujarati or Hindi. No marketing words (never seamless, robust, exciting, leverage, enhanced experience), no emojis, no markdown, no bullet symbols, no full stop at the end.",
+  "Never invent a feature, screen, number or detail that the list does not say. When unsure what a task means for users, fold it into the bug-fix bullet instead of guessing.",
+  "If nothing in the list is visible to users, return the single bullet \"Bug fixes and performance improvements\".",
 ].join("\n");
 
 /** The Gemini notes (throws GeminiError when it can't). */
 async function aiNotes(appName: string, platform: "android" | "ios", tasks: NotesTask[]): Promise<string> {
   const max = platform === "android" ? PLAY_NOTES_MAX : STORE_NOTES_MAX;
-  const list = tasks
+  const seen = userFacing(tasks);
+  if (!seen.length) return joinBullets([GENERIC_NOTE], max);
+  const list = seen
     .slice(0, 80)
     .map((t) => `- [${t.type}] ${t.title}${t.description?.trim() ? ` — ${t.description.trim().replace(/\s+/g, " ").slice(0, 300)}` : ""}`)
     .join("\n");
@@ -100,9 +115,7 @@ async function aiNotes(appName: string, platform: "android" | "ios", tasks: Note
     }
   );
   const bullets = Array.isArray(out.bullets) ? out.bullets.filter((b): b is string => typeof b === "string") : [];
-  const text = joinBullets(bullets, max);
-  if (!text) throw new GeminiError("The AI gave no notes", 502);
-  return text;
+  return joinBullets(bullets.length ? bullets : [GENERIC_NOTE], max);
 }
 
 /** The DONE tasks of a version (shipped in it, or marked done), cancelled ones never. */
@@ -154,6 +167,36 @@ export async function saveStoreNotes(releaseId: string, notes: string | null, by
     throw error;
   }
   return { saved: true, updated_at };
+}
+
+/**
+ * The version's notes, written now when it has none (on release, before the chat post and the email).
+ * Never overwrites notes someone saved meanwhile; null when 058 is missing or nothing could be written.
+ */
+export async function ensureStoreNotes(releaseId: string): Promise<string | null> {
+  const sb = getSupabase();
+  const { data: r, error } = await sb.from("releases").select("platform, store_notes, app:apps(name)").eq("id", releaseId).maybeSingle();
+  if (error) {
+    if (isMissingSchema(error)) return null;
+    throw error;
+  }
+  if (!r) return null;
+  if ((r.store_notes as string | null)?.trim()) return r.store_notes as string;
+  const tasks = await doneTasksOf(releaseId);
+  if (!tasks.length) return null;
+  const platform = r.platform as "android" | "ios";
+  const { notes } = await writeNotes(embedded<{ name: string }>(r.app)?.name ?? "", platform, tasks);
+  if (!notes) return null;
+  const { data: put } = await sb
+    .from("releases")
+    .update({ store_notes: notes, store_notes_at: new Date().toISOString(), store_notes_by: null })
+    .eq("id", releaseId)
+    .is("store_notes", null)
+    .select("store_notes");
+  if (put?.length) return notes;
+  // Someone saved notes while these were being written: theirs win.
+  const { data: now } = await sb.from("releases").select("store_notes").eq("id", releaseId).maybeSingle();
+  return (now?.store_notes as string | null) ?? notes;
 }
 
 /** The "is live" chat line, with the notes under it when there are any. */
