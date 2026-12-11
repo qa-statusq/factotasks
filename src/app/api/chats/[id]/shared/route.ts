@@ -23,7 +23,7 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   if (kind === "files") {
     const { data, error } = await sb
       .from("chat_attachments")
-      .select("id, file_name, mime, size_bytes, width, height, created_at, uploaded_by, message:chat_messages!inner(seq, deleted_at)")
+      .select("id, file_name, mime, size_bytes, width, height, created_at, uploaded_by, message:chat_messages!inner(seq, deleted_at, parent_id, also_in_chat)")
       .eq("chat_id", id)
       .not("message_id", "is", null)
       .is("message.deleted_at", null)
@@ -32,15 +32,16 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
     if (error) return serverError(error);
     return NextResponse.json({
       files: (data ?? []).map((f) => {
-        const m = (Array.isArray(f.message) ? f.message[0] : f.message) as { seq: number } | null;
-        return { id: f.id, file_name: f.file_name, mime: f.mime, size_bytes: Number(f.size_bytes), width: f.width, height: f.height, created_at: f.created_at, uploaded_by: f.uploaded_by, seq: m?.seq ?? null };
+        const m = (Array.isArray(f.message) ? f.message[0] : f.message) as { seq: number; parent_id: string | null; also_in_chat: boolean } | null;
+        // parent_id / also_in_chat: a thread-only reply's "Show" opens its thread (it isn't in the chat's list).
+        return { id: f.id, file_name: f.file_name, mime: f.mime, size_bytes: Number(f.size_bytes), width: f.width, height: f.height, created_at: f.created_at, uploaded_by: f.uploaded_by, seq: m?.seq ?? null, parent_id: m?.parent_id ?? null, also_in_chat: !!m?.also_in_chat };
       }),
     });
   }
   if (kind === "links") {
     const { data, error } = await sb
       .from("chat_messages")
-      .select("seq, sender_id, body, created_at")
+      .select("seq, sender_id, body, created_at, parent_id, also_in_chat")
       .eq("chat_id", id)
       .is("deleted_at", null)
       .eq("kind", "text")
@@ -48,8 +49,10 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
       .order("seq", { ascending: false })
       .limit(100);
     if (error) return serverError(error);
-    const links: { url: string; seq: number; sender_id: string | null; created_at: string }[] = [];
-    for (const m of data ?? []) for (const raw of (m.body as string).match(URL_RE) ?? []) links.push({ url: raw.replace(/[.,;:!?]+$/, ""), seq: m.seq as number, sender_id: m.sender_id as string | null, created_at: m.created_at as string });
+    const links: { url: string; seq: number; sender_id: string | null; created_at: string; parent_id: string | null; also_in_chat: boolean }[] = [];
+    for (const m of data ?? [])
+      for (const raw of (m.body as string).match(URL_RE) ?? [])
+        links.push({ url: raw.replace(/[.,;:!?]+$/, ""), seq: m.seq as number, sender_id: m.sender_id as string | null, created_at: m.created_at as string, parent_id: (m.parent_id as string | null) ?? null, also_in_chat: !!m.also_in_chat });
     return NextResponse.json({ links: links.slice(0, 150) });
   }
   if (kind === "pinned") {

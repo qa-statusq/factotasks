@@ -38,8 +38,16 @@ export function ChatList({ selectedId, onNew }: { selectedId: string | null; onN
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) return;
-    const t = window.setTimeout(async () => setFound({ q: term, items: await searchMessages(term) }), 320);
-    return () => window.clearTimeout(t);
+    // A late answer for an older term mustn't overwrite the newer one (the results would spin forever).
+    let live = true;
+    const t = window.setTimeout(async () => {
+      const items = await searchMessages(term);
+      if (live) setFound({ q: term, items });
+    }, 320);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
   }, [q]);
   const term = q.trim();
   const msgHits = term.length >= 2 && found?.q === term ? found.items : undefined;

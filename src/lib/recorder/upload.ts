@@ -47,7 +47,7 @@ function putChunk(url: string, body: Blob, headers: Record<string, string>, onPr
 }
 
 /** Longest the recorder waits for the person to sign in again before it gives up on the upload. */
-const SIGN_IN_WAIT_MS = 60 * 60_000;
+export const SIGN_IN_WAIT_MS = 60 * 60_000;
 let signInListener: ((waiting: boolean) => void) | null = null;
 /** The recorder hears here when its uploads wait for a new sign-in (true) and when they go on (false). */
 export function onSignInWait(fn: ((waiting: boolean) => void) | null) {

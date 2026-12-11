@@ -9,6 +9,7 @@ import { announceInAppChat } from "./chat/announce";
 import { ensureStoreNotes, liveAnnouncement } from "./release-notes";
 import { displayName } from "./name";
 import { sendReleaseMail } from "./release-mail";
+import { needsApproval } from "./settings";
 import type { Release, ReleaseTaskLite } from "./types";
 
 interface ReleasePatch {
@@ -178,8 +179,11 @@ const SHIP_STATUSES = new Set(["partial", "done"]);
  *    any more → Partly released, or the earlier status when none are.
  * A Done set by hand, Cancelled, and a task waiting on an approval request are left alone.
  * Each change goes through task_apply_status (status-log line, working-time timers).
+ * With `policy` and a MEMBER actor, a move the approval policy guards is filed as a request
+ * instead (task_request_status, like /status does) — a member's edit must not stand in for
+ * an admin's approval. Such entries come back with `requested: true`.
  */
-export async function resyncShipStatus(taskIds: string[], actor: SessionUser | null, reason: string): Promise<{ id: string; from: string; to: string }[]> {
+export async function resyncShipStatus(taskIds: string[], actor: SessionUser | null, reason: string, opts: { policy?: Parameters<typeof needsApproval>[0] } = {}): Promise<{ id: string; from: string; to: string; requested?: boolean }[]> {
   const ids = [...new Set(taskIds)];
   if (!ids.length) return [];
   const sb = getSupabase();
@@ -193,7 +197,8 @@ export async function resyncShipStatus(taskIds: string[], actor: SessionUser | n
   if (!cands.length) return [];
   const { data: logs, error: lErr } = await sb.from("task_status_log").select("task_id, from_status, to_status, note, created_at").in("task_id", cands.map((r) => r.id as string)).in("kind", ["change", "approve"]).order("created_at", { ascending: false }).limit(500);
   if (lErr) throw lErr;
-  const changed: { id: string; from: string; to: string }[] = [];
+  const changed: { id: string; from: string; to: string; requested?: boolean }[] = [];
+  const asMember = !!opts.policy && !!actor && actor.role !== "admin";
   for (const r of cands) {
     const id = r.id as string;
     const status = r.status as string;
@@ -211,12 +216,19 @@ export async function resyncShipStatus(taskIds: string[], actor: SessionUser | n
     const to = total > 0 && shipped.length === total ? "done" : shipped.length > 0 ? "partial" : before;
     if (to === status) continue;
     const last = shipped.map((x) => x.released_at as string).sort().pop() ?? null;
+    const note = to === "done" ? `Shipped on every target — ${reason}` : to === "partial" ? `Shipped on ${shipped.length} of ${total} targets — ${reason}` : `No longer shipped — ${reason}`;
+    if (asMember && needsApproval(opts.policy!, to)) {
+      // No version link waits on this task (it had no request), so settlePendingShip has nothing to settle later.
+      const { error } = await sb.rpc("task_request_status", { p_task: id, p_to: to, p_actor: actor!.uid, p_note: note });
+      if (!error) changed.push({ id, from: status, to, requested: true });
+      continue;
+    }
     const { error } = await sb.rpc("task_apply_status", {
       p_task: id,
       p_to: to,
       p_actor: actor?.uid ?? null,
       p_kind: "change",
-      p_note: to === "done" ? `Shipped on every target — ${reason}` : to === "partial" ? `Shipped on ${shipped.length} of ${total} targets — ${reason}` : `No longer shipped — ${reason}`,
+      p_note: note,
       p_completed_at: to === "done" ? last : null,
     });
     if (!error) changed.push({ id, from: status, to });

@@ -403,10 +403,15 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     if (error) return release({ error: "Couldn't read the tasks", status: 500 } as Fail);
     for (const r of data ?? []) cards.push(r.task_card as TaskCard);
   }
+  // The meeting's own tasks only (not the other open ones include_open adds): what "Looks added" on the
+  // meeting page matches against, so the MOM's extra action items are exactly the ones the page shows as left.
+  const givenIds = new Set(((given.data ?? []) as { id: string }[]).map((t) => t.id));
+  const givenCards = cards.filter((t) => givenIds.has(t.id));
   // "Completed": done since the previous meeting (any time, for a first meeting).
   const doneSince = p.window?.from ?? "1970-01-01T00:00:00Z";
 
   const placed = cards.map((t) => ({ t, k: sectionOf(t, deadline, doneSince, includeDone) })).filter((x): x is { t: TaskCard; k: MomSectionKey } => !!x.k);
+  const printed = placed.map((x) => x.t);
 
   // The recording's action items (things to do; decisions stay in the recording's list), as lines of their own.
   const actionCards: TaskCard[] = [];
@@ -431,7 +436,8 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     for (const it of actions === "none" ? [] : items) {
       if (it.kind === "decision" || !it.text?.trim()) continue;
       // "extra": only what nobody added as a task (the same check the meeting page shows as "Looks added").
-      if (actions === "extra" && likelyTask(it, cards)) continue;
+      // Also skipped: an item that matches a task already printed in this MOM (a carried open task), so nothing shows twice.
+      if (actions === "extra" && (likelyTask(it, givenCards) || likelyTask(it, printed))) continue;
       const title = (it.title?.trim() || it.text.trim()).slice(0, 300);
       const id = `ai-${createHash("sha1").update(it.text.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
       if (seen.has(id)) continue;

@@ -58,7 +58,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // The names the AI may use: the team, and the meeting's apps (every app when it isn't limited).
   const sb = getSupabase();
-  const appIds = (m.app_ids as string[] | null) ?? [];
+  // An open meeting of a series follows the series' apps (as meeting_pack and action-drafts do); a closed one keeps its own.
+  let appIds = (m.app_ids as string[] | null) ?? [];
+  if (m.series_id && m.status !== "finalized") {
+    const { data: ser } = await sb.from("meeting_series").select("app_ids").eq("id", m.series_id as string).maybeSingle();
+    if (ser && Array.isArray((ser as { app_ids?: unknown }).app_ids)) appIds = (ser as { app_ids: string[] }).app_ids;
+  }
   const [users, apps] = await Promise.all([
     sb.from("users").select("first_name, last_name, email").eq("is_active", true),
     isNoApps(appIds)

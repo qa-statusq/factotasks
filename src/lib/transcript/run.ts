@@ -468,6 +468,24 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
 
 const working = new Set<string>();
 
+/**
+ * Across instances (maxInstances 2): one runner per recording, through the shared short lease
+ * (023 cron_lease, a row `lease:transcript:<id>` in app_settings). Held for a step's longest run;
+ * without the RPC (or on a blip) only the per-instance `working` set guards, as before.
+ */
+const LEASE_TTL_SEC = Math.ceil(REQUEST_BUDGET_MS / 1000) + 30;
+const leaseName = (id: string) => `transcript:${id}`;
+async function takeLease(id: string): Promise<"held" | "taken" | "none"> {
+  const { data, error } = await getSupabase().rpc("cron_lease", { p_name: leaseName(id), p_ttl_sec: LEASE_TTL_SEC });
+  if (error) return "none";
+  return data === false ? "taken" : "held";
+}
+/** Let the next step start at once — only while the lease is surely still ours (not yet expired and retaken). */
+async function dropLease(id: string, takenAt: number): Promise<void> {
+  if (Date.now() - takenAt > LEASE_TTL_SEC * 1000 - 10_000) return;
+  await getSupabase().from("app_settings").delete().eq("key", `lease:${leaseName(id)}`).then(() => undefined, () => undefined);
+}
+
 export type StepResult = { row: Row; busy?: boolean };
 
 /** Save a finished piece (optimistic on updated_at, so two runners never lose each other's work). */
@@ -628,8 +646,16 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
   if (row.status !== "running") return { row };
   if (working.has(rec.id)) return { row, busy: true };
   working.add(rec.id);
+  const leaseAt = Date.now();
+  const lease = await takeLease(rec.id).catch(() => "none" as const);
+  // Another instance is on this recording: busy, nothing sent and no try counted.
+  if (lease === "taken") {
+    working.delete(rec.id);
+    return { row, busy: true };
+  }
   const deadline = Date.now() + Math.min(budgetMs, REQUEST_BUDGET_MS);
   let unit = -2; // the first part being worked on (-1 = the final list), for the try count
+  let beforeTry: string | null | undefined; // the error line before this try was noted (to take it back)
   try {
     // Pieces from before action-items-only carried a transcript text: start those over.
     if (row.pieces.some((p) => !current(p))) {
@@ -651,13 +677,18 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
       await sb.from("recording_transcripts").update({ status: "failed", error: `${what} couldn't be done after ${MAX_TRIES} tries — Google's AI kept failing. Try again later.` }).eq("recording_id", rec.id);
       throw new TranscriptError(`${what} couldn't be done after ${MAX_TRIES} tries — try again later`, 503);
     }
+    beforeTry = row.error;
     await sb.from("recording_transcripts").update({ error: `[try ${n}/part ${unit}] ${prev && prev.part === unit ? prev.message : ""}`.trim() }).eq("recording_id", rec.id);
     const info = await meetingInfo(rec.meetingId);
     if (todo.length) {
       const batch = todo.slice(0, PARALLEL);
       const results = await Promise.allSettled(batch.map((i, slot) => listenTo(rec, row!, i, info, deadline, slot)));
       const errors = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => r.reason);
-      if (errors.length === batch.length) throw weightiest(errors);
+      if (errors.length === batch.length) {
+        // Parts refused before anything was sent don't make this a failed try; a real failure among them does.
+        const real = errors.filter((x) => !(x instanceof GeminiError && x.skipped));
+        throw real.length ? weightiest(real) : errors[0];
+      }
       row = (await loadTranscript(rec.id)) ?? row;
       if (row.status !== "running") return { row };
       // Parts still missing (some failed, or more than PARALLEL): the next request goes on with them.
@@ -676,6 +707,11 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
         if (!pausedUntil(cur) || (pausedUntil(cur) ?? 0) <= Date.now()) await sb.from("recording_transcripts").update({ error: `[paused until ${nextQuotaReset().toISOString()}] ${e.message}` }).eq("recording_id", rec.id).eq("status", "running");
         throw e;
       }
+      // Nothing was sent (every model waiting out its minute): take this try back — a wait, not a failure.
+      if (e instanceof GeminiError && e.skipped && beforeTry !== undefined) {
+        await sb.from("recording_transcripts").update({ error: beforeTry }).eq("recording_id", rec.id).eq("status", "running");
+        throw e;
+      }
       const prev = tryInfo((await loadTranscript(rec.id).catch(() => null))?.error ?? null);
       if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError || e instanceof SaveError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
       throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError(e instanceof SaveError ? e.message : "A connection dropped — it will try again", 503);
@@ -687,6 +723,7 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
     throw e instanceof TranscriptError ? e : new TranscriptError(message, e instanceof GeminiError ? e.status : 500);
   } finally {
     working.delete(rec.id);
+    if (lease === "held") await dropLease(rec.id, leaseAt);
   }
 }
 

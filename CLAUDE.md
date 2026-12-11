@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-063 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-064 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -187,7 +187,7 @@ T-n"; app groups show the next
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
   store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
-  email in layout "D · Compact digest" (logo row over a dark rule, "<App> <ver>" + green "is live on <store>", time, four number boxes — 2 × 2 on phones via a media query, one task list with Feature/Fix/Improvement tags, dark store button whose arrow is `public/brand/mail-arrow.png` from `scripts/make-mail-arrow.mjs` since mail apps drop SVG; no animation; "What's new" carries a grey tag "AI summary" or "Reviewed by <name>" from 063 `releases.store_notes_ai`; "Mark these done in Zoho" table when shipped tasks carry Zoho IDs) to the whole list in the To line (no Bcc; exactly the app's list — the sending account gets it only if it is on that list) from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  email in layout "D · Compact digest" (logo row over a dark rule, "<App> <ver>" + green "is live on <store>", time, four number boxes — 2 × 2 on phones via a media query, one task list with Feature/Fix/Improvement tags, green store button (readable in dark-mode mail apps; font set on every element) whose arrow is `public/brand/mail-arrow.png` from `scripts/make-mail-arrow.mjs` since mail apps drop SVG; no animation; "What's new" carries a grey tag "AI summary" or "Reviewed by <name>" from 063 `releases.store_notes_ai`; "Mark these done in Zoho" table when shipped tasks carry Zoho IDs) to the whole list in the To line (no Bcc; exactly the app's list — the sending account gets it only if it is on that list) from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
   exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
   Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
   Once per version: every sender takes `mail_claim` in the DB first (automatic: only when unclaimed, unsent, tries < 3; a claim never released = outcome unknown, never taken over automatically); a dropped line after the message went over = "may have arrived" (`MailError.maybeSent`), never retried; Send again (admin) refused within 10 min of a send and warns when a send was cut off; surely-unsent failures retried by the store-check cron (3 tries, 24 h); release sheet shows
@@ -196,6 +196,9 @@ T-n"; app groups show the next
   (typed key FH-T245 or a pasted Zoho link → the ID), chip on the task page, list search / Ask find a task by its key, voice / paste-notes
   drafts carry them (AI field + any "Zoho FH-T245" in what was heard), chat "Make a task" prefills keys written in the message. A new task
   without IDs never sends the column (works before 063).
+- Chat fixes (064): read marks only move forward (row lock), reactions / pins refused in read-only chats, `chat_trim` keeps a
+  thread whose replies are recent (one batch pick for files and deletes), `reply_to` indexed, one `chat_attachments` row per
+  stored file (unique `drive_file_id`, created only when no duplicates remain; the upload finish returns the existing row).
 - Recorder: sound always goes through one AudioContext mixer (even one source), so the recorded track never ends; a microphone unplugged
   and plugged back in (or a switched input) is re-opened and swapped in (`capture.swapMic`, `watchMic` in use-recorder: devicechange +
   2 s poll; the mic the recording started with is preferred when it comes back) without stopping the recording.

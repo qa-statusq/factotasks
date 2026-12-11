@@ -20,7 +20,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!isUuid(id)) return fail("Chat not found", 404);
   const b = await readJsonObject(req);
   const seq = Number(b.seq);
-  if (!Number.isInteger(seq) || seq < 0) return fail("Invalid position");
+  if (!Number.isSafeInteger(seq) || seq < 0) return fail("Invalid position"); // 1e20 would overflow the database bigint
   const { data, error } = await getSupabase().rpc("chat_mark_read", { p_chat: id, p_user: u.uid, p_seq: seq });
   if (error) return serverError(error);
   if (data == null) return fail("Chat not found", 404);

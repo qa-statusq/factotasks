@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, storageFail, withErrors } from "@/lib/api";
-import { isUuid } from "@/lib/validate";
+import { isUniqueViolation, isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { LIMITS } from "@/lib/domain";
 import { MAX_INLINE_BYTES, cleanFileName, imageSize, isImageMime, mimeByName, resolveMime } from "@/lib/attachments";
@@ -101,6 +101,13 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
     .select(CHAT_ATT_COLS)
     .single();
   if (error) {
+    // A retried finish that raced the first one (064: one row per file): the file is that row's now —
+    // hand it back, and never delete the file under it.
+    if (isUniqueViolation(error)) {
+      const { data: won } = await sb.from("chat_attachments").select(CHAT_ATT_COLS).eq("chat_id", id).eq("drive_file_id", file.id).maybeSingle();
+      if (won) return NextResponse.json({ attachment: won });
+      return serverError(error);
+    }
     await deleteFile(file.id).catch(() => undefined);
     return serverError(error);
   }

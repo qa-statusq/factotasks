@@ -5,7 +5,7 @@ import { getSupabase } from "@/lib/supabase";
 import { isUuid } from "@/lib/validate";
 import { canAccessMeeting } from "@/lib/series-access";
 import { rateLimitedLocal } from "@/lib/rate-limit";
-import { broadcast, memberIds, chatGate } from "@/lib/chat/server";
+import { broadcast, memberIds, chatGate, forgetChat } from "@/lib/chat/server";
 import { CHAT_LIMITS } from "@/lib/chat/types";
 import { istDate } from "@/lib/time";
 
@@ -47,6 +47,7 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
     return serverError(error);
   }
   const res = data as { id: string; created: boolean };
+  forgetChat(res.id); // people were just added: this instance's cached member list is stale
   await broadcast(await memberIds(res.id), { type: "chat", chat_id: res.id, seq: 0 });
   return NextResponse.json(res);
 }

@@ -214,7 +214,7 @@ export function MomCard({
     // was made on, so a change someone else made in the meantime is never overwritten.
     const r = await postJson<{ mom?: MomView; error?: string }>(
       url,
-      body.action === "make" ? body : { ...body, base: view.updated_at ?? null },
+      body.action === "make" ? body : { base: view.updated_at ?? null, ...body },
       "POST",
       body.action === "make" ? 125_000 : 20_000,
     );
@@ -223,7 +223,7 @@ export function MomCard({
       toast(r.data?.error || "Couldn't save the MOM", "error");
       // Someone else got there first (or is making it): show the latest.
       if (r.status === 409 || r.status === 0) onChange();
-      return false;
+      return null;
     }
     mutate(url, { mom: { ...r.data.mom, can_edit: view.can_edit, makes_left: r.data.mom.makes_left ?? view.makes_left } });
     setLocal(null);
@@ -231,7 +231,8 @@ export function MomCard({
     if (r.data.mom.draft?.warning && which === "make")
       toast(r.data.mom.draft.warning, "error");
     else toast(okMsg);
-    return true;
+    // The saved copy: a follow-up change (finalize right after a save) must build on it, not on the props.
+    return r.data.mom;
   }
 
   async function make() {
@@ -268,14 +269,16 @@ export function MomCard({
   const saveEdits = () =>
     draft && act({ action: "save", draft }, "save", "Changes saved");
   async function finalize() {
-    if (
-      dirty &&
-      draft &&
-      !(await act({ action: "save", draft }, "save", "Changes saved"))
-    )
-      return;
+    // Unsaved edits are saved first; finalize then carries the copy that save returned
+    // (view.updated_at is still the pre-save one here, which would always be refused as stale).
+    let base = view.updated_at ?? null;
+    if (dirty && draft) {
+      const saved = await act({ action: "save", draft }, "save", "Changes saved");
+      if (!saved) return;
+      base = saved.updated_at ?? null;
+    }
     await act(
-      { action: "finalize" },
+      { action: "finalize", base },
       "final",
       "MOM finalized — everyone on the meeting can see it",
     );

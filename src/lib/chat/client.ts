@@ -170,16 +170,32 @@ async function getJson<T>(url: string): Promise<{ ok: true; data: T } | { ok: fa
 }
 const getPage = (chatId: string, q: string) => getJson<Page>(`/api/chats/${chatId}/messages${q}`);
 
+/**
+ * A chat's window generation: a jump or a fresh open replaces the window, and any page asked for before
+ * (open, catch-up, older, newer) is dropped when it lands — merged in, it would leave a silent gap.
+ */
+const gens = new Map<string, number>();
+const genOf = (chatId: string) => gens.get(chatId) ?? 0;
+const bumpGen = (chatId: string) => {
+  const g = genOf(chatId) + 1;
+  gens.set(chatId, g);
+  return g;
+};
+
 /** Open a chat: the newest page (once), then only what is new. `fresh` drops a jumped-to window first. */
 export async function loadChat(chatId: string, fresh = false): Promise<void> {
   const t = state.threads[chatId];
   if (t && !fresh && !t.loading && !t.error && !t.removed) return t.hasNewer ? undefined : catchUp(chatId);
-  patchThread(chatId, () => ({ loading: true, error: undefined }));
+  const g = fresh ? bumpGen(chatId) : genOf(chatId);
+  patchThread(chatId, () => ({ loading: true, error: undefined, ...(fresh ? { loadingOlder: false, loadingNewer: false } : {}) }));
   const r = await getPage(chatId, "");
+  if (genOf(chatId) !== g) return; // a jump (or another fresh open) replaced the window meanwhile
   if (!r.ok) {
     patchThread(chatId, () => ({ loading: false, error: r.status === 404 ? "gone" : "Couldn't load the messages", removed: r.status === 404 }));
     return;
   }
+  // A fresh window: pages asked for before it (or while it loaded) no longer fit it.
+  if (fresh) bumpGen(chatId);
   patchThread(chatId, (cur) => ({ loading: false, messages: fresh ? r.data.messages.filter(inMainList) : merge(cur.messages, r.data.messages), hasMore: r.data.has_more, hasNewer: false, lastSeq: r.data.last_seq, removed: false, focus: fresh ? undefined : cur.focus }));
 }
 
@@ -196,20 +212,28 @@ export async function jumpTo(chatId: string, seq: number): Promise<void> {
     patchThread(chatId, () => ({ focus: { seq, at: Date.now() } }));
     return;
   }
-  patchThread(chatId, () => ({ loading: true, error: undefined }));
+  const g = bumpGen(chatId);
+  patchThread(chatId, () => ({ loading: true, error: undefined, loadingOlder: false, loadingNewer: false }));
   const r = await getPage(chatId, `?around=${seq}`);
+  if (genOf(chatId) !== g) return; // a later jump / fresh open wins
   if (!r.ok) {
     patchThread(chatId, () => ({ loading: false, error: r.status === 404 ? "gone" : "Couldn't load the messages", removed: r.status === 404 }));
     return;
   }
-  patchThread(chatId, () => ({ loading: false, messages: r.data.messages.filter(inMainList), hasMore: r.data.has_more, hasNewer: !!r.data.has_newer, lastSeq: r.data.last_seq, focus: { seq, at: Date.now() } }));
+  bumpGen(chatId); // pages asked for while this loaded belong to the old window
+  const messages = r.data.messages.filter(inMainList);
+  // A thread-only reply isn't in the list: no focus then, or it would sit unconsumed and skip the next open's scroll.
+  const focus = messages.some((m) => m.seq === seq) ? { seq, at: Date.now() } : undefined;
+  patchThread(chatId, () => ({ loading: false, messages, hasMore: r.data.has_more, hasNewer: !!r.data.has_newer, lastSeq: r.data.last_seq, focus }));
 }
 
 export async function loadOlder(chatId: string): Promise<void> {
   const t = state.threads[chatId];
-  if (!t || t.loadingOlder || !t.hasMore || !t.messages.length) return;
+  if (!t || t.loading || t.loadingOlder || !t.hasMore || !t.messages.length) return;
+  const g = genOf(chatId);
   patchThread(chatId, () => ({ loadingOlder: true }));
   const r = await getPage(chatId, `?before=${t.messages[0].seq}`);
+  if (genOf(chatId) !== g) return; // the window was replaced (its flag was reset with it)
   if (!r.ok) return patchThread(chatId, () => ({ loadingOlder: false }));
   patchThread(chatId, (cur) => ({ loadingOlder: false, messages: merge(r.data.messages, cur.messages), hasMore: r.data.has_more }));
 }
@@ -233,9 +257,11 @@ export function consumeFocus(chatId: string): void {
 /** After a jump: the next page of newer messages (until the newest is reached). */
 export async function loadNewer(chatId: string): Promise<void> {
   const t = state.threads[chatId];
-  if (!t || t.loadingNewer || !t.hasNewer) return;
+  if (!t || t.loading || t.loadingNewer || !t.hasNewer) return;
+  const g = genOf(chatId);
   patchThread(chatId, () => ({ loadingNewer: true }));
   const r = await getPage(chatId, `?after=${newest(t)}&limit=50`);
+  if (genOf(chatId) !== g) return;
   if (!r.ok) return patchThread(chatId, () => ({ loadingNewer: false }));
   patchThread(chatId, (cur) => ({ loadingNewer: false, messages: merge(cur.messages, r.data.messages), hasNewer: r.data.has_more, lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
 }
@@ -249,7 +275,9 @@ export function catchUp(chatId: string): Promise<void> {
     for (let i = 0; i < 10; i++) {
       const t = state.threads[chatId];
       if (!t || t.loading || t.hasNewer) return;
+      const g = genOf(chatId);
       const r = await getPage(chatId, `?after=${newest(t)}&limit=200`);
+      if (genOf(chatId) !== g) return;
       if (!r.ok) {
         if (r.status === 404) patchThread(chatId, () => ({ removed: true }));
         return;
@@ -720,23 +748,55 @@ let seenTimer: number | null = null;
 let downSince = 0;
 let started = false;
 
-async function freshToken(): Promise<{ url: string; key: string; token: string; expires_at: number } | null> {
+type RealtimePass = { url: string; key: string; token: string; expires_at: number };
+/** The pass; null = live delivery isn't set up (or chat is closed to me); "failed" = a passing error (tried again). */
+async function freshToken(): Promise<RealtimePass | null | "failed"> {
   try {
     const res = await fetch("/api/chat/realtime-token", { cache: "no-store" });
-    if (!res.ok) return null;
-    return ((await res.json()) as { realtime: { url: string; key: string; token: string; expires_at: number } | null }).realtime;
+    if (res.status === 401 || res.status === 403) return null;
+    if (!res.ok) return "failed";
+    return ((await res.json()) as { realtime: RealtimePass | null }).realtime;
   } catch {
-    return null;
+    return "failed";
   }
+}
+
+/** Live delivery: "none" = not set up (the poll is all there is); a failed pass is retried with backoff. */
+let liveSetup: "unknown" | "none" | "yes" = "unknown";
+let connecting = false;
+let retryAt = 0;
+let retryDelay = 20_000;
+function scheduleRetry() {
+  retryAt = Date.now() + retryDelay;
+  retryDelay = Math.min(retryDelay * 2, 5 * 60_000);
+}
+/** Off because a pass failed (not because live delivery isn't set up): try again once the backoff is over. */
+function maybeReconnect(now = false) {
+  if (!started || client || connecting || liveSetup === "none" || state.status !== "off") return;
+  if (now) retryDelay = 20_000;
+  else if (Date.now() < retryAt) return;
+  void connect();
 }
 
 const myPresence = (): Presence => (document.visibilityState === "visible" ? "online" : "away");
 
 async function connect() {
-  if (!state.me) return;
+  if (!state.me || client || connecting) return;
+  connecting = true;
   set({ status: "connecting" });
   const rt = await freshToken();
-  if (!rt) return set({ status: "off" });
+  connecting = false;
+  if (!started) return set({ status: "off" }); // stopped meanwhile
+  if (rt === "failed") {
+    scheduleRetry();
+    return set({ status: "off" });
+  }
+  if (!rt) {
+    liveSetup = "none";
+    return set({ status: "off" });
+  }
+  liveSetup = "yes";
+  retryDelay = 20_000;
   token = { value: rt.token, exp: rt.expires_at };
   client = new RealtimeClient(`${rt.url.replace(/^http/, "ws")}/realtime/v1`, {
     params: { apikey: rt.key },
@@ -746,7 +806,7 @@ async function connect() {
     accessToken: async () => {
       if (!token || token.exp - Date.now() < 5 * 60_000) {
         const next = await freshToken();
-        if (next) token = { value: next.token, exp: next.expires_at };
+        if (next && next !== "failed") token = { value: next.token, exp: next.expires_at };
       }
       return token?.value ?? null;
     },
@@ -829,14 +889,43 @@ function catchUpOpen(open: string, full: boolean) {
     if (!full) return;
     const t = state.threads[open];
     if (!t || t.loading || t.hasNewer) return;
+    const g = genOf(open);
     const r = await getPage(open, "?limit=50");
-    if (r.ok) patchThread(open, (cur) => ({ messages: merge(cur.messages, r.data.messages), lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
+    if (r.ok && genOf(open) === g) patchThread(open, (cur) => ({ messages: merge(cur.messages, r.data.messages), lastSeq: Math.max(cur.lastSeq, r.data.last_seq) }));
     void loadDetails(open);
   });
 }
 
 const heartbeat = () => {
   if (document.visibilityState === "visible") void postJson("/api/chat/presence", {}, "POST", 8000);
+};
+
+// Page listeners at module level, so stopChat can take them off (a restart would add them twice otherwise).
+const onOnline = () => {
+  retryNetworkFailures();
+  resync(true);
+  maybeReconnect(true);
+};
+const onVisibility = () => {
+  if (document.visibilityState === "visible") {
+    // Back after 30 s+ in the background: take a fresh "who's online" list (joining tracks me as online).
+    if (hiddenSince && Date.now() - hiddenSince > 30_000) joinPresence();
+    else void presenceChannel?.track({ status: myPresence() });
+    hiddenSince = 0;
+    resync();
+    heartbeat();
+  } else {
+    hiddenSince = Date.now();
+    void presenceChannel?.track({ status: myPresence() });
+  }
+};
+// Closing the tab (or leaving the site): say so at once instead of leaving the server to notice later.
+const onPageHide = (e: PageTransitionEvent) => {
+  // The chat on screen stops counting as "open" (no push for 45 s otherwise): sent even as the tab goes.
+  for (const id of state.open) navigator.sendBeacon?.(`/api/chats/${id}/viewing`, new Blob([JSON.stringify({ on: false })], { type: "application/json" }));
+  if (e.persisted) return;
+  void presenceChannel?.untrack();
+  client?.disconnect();
 };
 
 /** Start chat for the signed-in person (once per tab): the list (for the badge), the live channel, the safety poll. */
@@ -856,36 +945,15 @@ export function startChat(me: string) {
   heartbeat();
   // Messages left unsent by a closed tab go again (the server stores each once).
   window.setTimeout(retryNetworkFailures, 1500);
-  window.addEventListener("online", () => {
-    retryNetworkFailures();
-    resync(true);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      // Back after 30 s+ in the background: take a fresh "who's online" list (joining tracks me as online).
-      if (hiddenSince && Date.now() - hiddenSince > 30_000) joinPresence();
-      else void presenceChannel?.track({ status: myPresence() });
-      hiddenSince = 0;
-      resync();
-      heartbeat();
-    } else {
-      hiddenSince = Date.now();
-      void presenceChannel?.track({ status: myPresence() });
-    }
-  });
-  // Closing the tab (or leaving the site): say so at once instead of leaving the server to notice later.
-  window.addEventListener("pagehide", (e) => {
-    // The chat on screen stops counting as "open" (no push for 45 s otherwise): sent even as the tab goes.
-    for (const id of state.open) navigator.sendBeacon?.(`/api/chats/${id}/viewing`, new Blob([JSON.stringify({ on: false })], { type: "application/json" }));
-    if (e.persisted) return;
-    void presenceChannel?.untrack();
-    client?.disconnect();
-  });
+  window.addEventListener("online", onOnline);
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pagehide", onPageHide);
   // While the live channel is down (or not set up), poll: the list every 20 s, the open chat with it.
   pollTimer = window.setInterval(() => {
     sweepTyping();
     if (document.visibilityState !== "visible") return;
     if (state.status === "live") return;
+    maybeReconnect(); // a failed pass at start mustn't leave live delivery off for the tab's life
     if (state.status === "offline" && downSince && Date.now() - downSince < 15_000) return;
     resync();
   }, 20_000);
@@ -900,11 +968,21 @@ export function startChat(me: string) {
 export function stopChat() {
   if (pollTimer) window.clearInterval(pollTimer);
   if (seenTimer) window.clearInterval(seenTimer);
+  pollTimer = seenTimer = null;
+  window.removeEventListener("online", onOnline);
+  document.removeEventListener("visibilitychange", onVisibility);
+  window.removeEventListener("pagehide", onPageHide);
   void channel?.unsubscribe();
   void presenceChannel?.unsubscribe();
   client?.disconnect();
   client = channel = presenceChannel = null;
+  token = null;
+  liveSetup = "unknown";
+  retryAt = 0;
+  retryDelay = 20_000;
   started = false;
+  // Nothing of the old session stays on screen (badge, "open" chats, who's online) until a restart loads it again.
+  set({ list: null, listError: false, open: [], typing: {}, presence: {}, status: "off" });
 }
 
 /* ---------------- the chat open in front ---------------- */

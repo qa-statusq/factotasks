@@ -35,7 +35,9 @@ export class GeminiError extends Error {
     message: string,
     public status: number,
     public retryAfterSec: number | null = null,
-    public daily = false
+    public daily = false,
+    /** Refused before anything was sent (every pair waiting out its minute): not a failed attempt. */
+    public skipped = false
   ) {
     super(message);
   }
@@ -58,9 +60,13 @@ export function nextQuotaReset(now = new Date()): Date {
  * Key × model pairs known to be out of allowance, and until when (per instance): skipped without a
  * request — so a used-up key costs nothing after Google said so once.
  */
-const exhausted = new Map<string, number>();
+const exhausted = new Map<string, { until: number; daily: boolean }>();
 const pairKey = (k: number, model: string) => `${k}:${model}`;
-const isExhausted = (k: number, model: string) => (exhausted.get(pairKey(k, model)) ?? 0) > Date.now();
+const exhaustedEntry = (k: number, model: string) => {
+  const e = exhausted.get(pairKey(k, model));
+  return e && e.until > Date.now() ? e : null;
+};
+const isExhausted = (k: number, model: string) => exhaustedEntry(k, model) !== null;
 
 /** Turn a failed response into a GeminiError with the retry hints Google sends. */
 async function toError(res: Response): Promise<GeminiError> {
@@ -152,9 +158,15 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
   const deadline = opts.deadline ?? Date.now() + (opts.attemptMs ?? 120_000);
   let last: unknown = null;
   let allDaily = true;
+  // Pairs skipped for a MINUTE limit only: soonest one back (so "nothing tried" isn't mistaken for the day being used up).
+  let minuteSkipUntil: number | null = null;
   for (const model of models) {
     for (const k of keyList) {
-      if (isExhausted(k, model)) continue;
+      const skip = exhaustedEntry(k, model);
+      if (skip) {
+        if (!skip.daily) minuteSkipUntil = Math.min(minuteSkipUntil ?? Infinity, skip.until);
+        continue;
+      }
       const left = deadline - Date.now();
       // Not enough time left for a real answer: give up now (the caller retries later) rather than be cut off.
       if (left < 12_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now", 504);
@@ -167,8 +179,8 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
         if (!(e instanceof GeminiError) || ![429, 404, 500, 502, 503, 504].includes(e.status)) throw e;
         if (e.status === 429) {
           // This key's allowance for this model: skipped until it resets (the day) or for the wait Google gives (the minute).
-          exhausted.set(pairKey(k, model), e.daily ? nextQuotaReset().getTime() : Date.now() + Math.max(20, e.retryAfterSec ?? 60) * 1000);
           if (exhausted.size > 200) exhausted.clear();
+          exhausted.set(pairKey(k, model), { until: e.daily ? nextQuotaReset().getTime() : Date.now() + Math.max(20, e.retryAfterSec ?? 60) * 1000, daily: e.daily });
           if (!e.daily) allDaily = false;
           continue; // next key, same model
         }
@@ -180,7 +192,11 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
       }
     }
   }
-  // Nothing was even tried (every pair known to be used up), or every key's DAY allowance is gone.
+  // Nothing tried (or only day-exhausted pairs), but some pair is only waiting out a per-minute limit: a short wait, not the day.
+  if (minuteSkipUntil !== null && (last === null || (last instanceof GeminiError && last.status === 429 && last.daily))) {
+    throw new GeminiError("The free AI allowance is busy for a moment", 429, Math.max(1, Math.ceil((minuteSkipUntil - Date.now()) / 1000)), false, last === null);
+  }
+  // Nothing was even tried (every pair known to be used up for the day), or every key's DAY allowance is gone.
   if (last === null || (allDaily && last instanceof GeminiError && last.status === 429)) {
     throw new GeminiError("Today's free AI allowance is used up — it continues after it resets (1:30 pm India time)", 429, Math.ceil((nextQuotaReset().getTime() - Date.now()) / 1000), true);
   }

@@ -23,8 +23,3 @@ export async function meetingActionState(meetingId: string): Promise<{ final: bo
   const items = ids.flatMap((id) => (done.get(id) ?? []).map((a, index) => ({ ...a, owner: a.owner ?? null, due: a.due ?? null, recording_id: id, index })));
   return { final: ids.every((id) => done.has(id)), items };
 }
-
-/** The action items heard in a meeting's recordings (finished transcripts only), oldest recording first. */
-export async function meetingActionItems(meetingId: string): Promise<MeetingActionItem[]> {
-  return (await meetingActionState(meetingId)).items;
-}

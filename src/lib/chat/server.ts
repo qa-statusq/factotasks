@@ -93,7 +93,7 @@ export function forgetChat(chatId: string): void {
 }
 
 /** The person's place in a cached chat context (null = not a member as far as the cache knows). */
-export function accessIn(ctx: ChatContext | null, userId: string): ChatAccess | null {
+function accessIn(ctx: ChatContext | null, userId: string): ChatAccess | null {
   const me = ctx?.members.find((m) => m.id === userId);
   return ctx && me ? { id: ctx.id, kind: ctx.kind, archived: ctx.archived, role: me.role, title: ctx.title } : null;
 }
@@ -121,7 +121,7 @@ export async function memberIds(chatId: string): Promise<string[]> {
 
 /* ---------------- live delivery (Supabase Realtime) ---------------- */
 
-export function realtimeConfigured(): boolean {
+function realtimeConfigured(): boolean {
   return !!(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY && process.env.SUPABASE_JWT_SECRET);
 }
 
@@ -176,9 +176,10 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
   try {
     const sb = getSupabase();
     const now = new Date().toISOString();
-    const [{ data: members }, { data: viewing }] = await Promise.all([
-      sb.from("chat_members").select("user_id, notify, muted_until, user:users(is_active)").eq("chat_id", chatId).neq("user_id", senderId),
+    const [{ data: members }, { data: viewing }, { chat_access }] = await Promise.all([
+      sb.from("chat_members").select("user_id, notify, muted_until, user:users(is_active, role)").eq("chat_id", chatId).neq("user_id", senderId),
       sb.from("chat_viewing").select("user_id").eq("chat_id", chatId).gt("until", now),
+      getSettings(),
     ]);
     const watching = new Set((viewing ?? []).map((v) => v.user_id as string));
     const mentioned = new Set(msg.mentions);
@@ -188,8 +189,10 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
     const toEveryone = !thread || msg.also_in_chat;
     const to = (members ?? [])
       .filter((m) => {
-        const u = (Array.isArray(m.user) ? m.user[0] : m.user) as { is_active?: boolean } | null;
+        const u = (Array.isArray(m.user) ? m.user[0] : m.user) as { is_active?: boolean; role?: "admin" | "member" } | null;
         if (u?.is_active === false || watching.has(m.user_id as string)) return false;
+        // Settings → Chat closed to their role (e.g. admins only): no push they could only open to a 403.
+        if (!chatOpenTo(chat_access, u?.role ?? "member")) return false;
         const isMention = mentioned.has(m.user_id as string);
         if (isMention) return true;
         if (m.notify === "none") return false;

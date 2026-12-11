@@ -525,8 +525,16 @@ function ChatSearch({ chatId, members, meId, onClose, onPick }: { chatId: string
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) return;
-    const t = window.setTimeout(async () => setRes({ q: term, items: await searchMessages(term, chatId) }), 280);
-    return () => window.clearTimeout(t);
+    // A late answer for an older term mustn't overwrite the newer one (the box would spin forever).
+    let live = true;
+    const t = window.setTimeout(async () => {
+      const items = await searchMessages(term, chatId);
+      if (live) setRes({ q: term, items });
+    }, 280);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
   }, [q, chatId]);
   const term = q.trim();
   const items = res && res.q === term ? res.items : undefined;

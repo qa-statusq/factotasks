@@ -165,7 +165,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
     // Goes at once from every list; the server catches up in the background and the task
     // comes back only if that fails.
     const ref = taskRef(task.number);
-    dropEverywhere(task.id, ["/api/tasks", "/api/dashboard", "/api/approvals", "/api/meetings/"]);
+    dropEverywhere(task.id, ["/api/tasks", "/api/dashboard", "/api/meetings/"]);
     toast(`${ref} deleted`);
     // Back to the screen it was opened from (the meeting, the app, the filtered list), else the task list.
     leave([`/tasks/${task.id}`], "/tasks");

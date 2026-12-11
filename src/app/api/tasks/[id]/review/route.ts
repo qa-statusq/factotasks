@@ -53,12 +53,16 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!canApprove(u)) return fail("Admin access required", 403);
 
   if (action === "approve") {
+    // A request the panel filed after an app edit ("Shipped on every target …") keeps that note on the
+    // approval: the ship re-check reads it to tell a shipped Done from one marked by hand.
+    const { data: req } = await sb.from("tasks").select("request_note").eq("id", id).maybeSingle();
+    const shipNote = typeof req?.request_note === "string" && req.request_note.startsWith("Shipped") ? req.request_note : null;
     const { error } = await sb.rpc("task_apply_status", {
       p_task: id,
       p_to: to,
       p_actor: u.uid,
       p_kind: "approve",
-      p_note: note,
+      p_note: shipNote ? (note ? `${shipNote} — ${note}` : shipNote).slice(0, LIMITS.note) : note,
       p_completed_at: to === "done" ? own.requested_at : null, // the request time (009 also defaults to it)
     });
     if (error) {

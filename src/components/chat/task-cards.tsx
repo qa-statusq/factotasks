@@ -35,7 +35,10 @@ function schedule() {
 async function flush() {
   timer = null;
   const nums = [...want].filter((n) => !inflight.has(n)).slice(0, 60);
-  want.clear();
+  // Only what goes now leaves the queue (numbers already on their way too); the rest go in the next request.
+  for (const n of want) if (inflight.has(n)) want.delete(n);
+  nums.forEach((n) => want.delete(n));
+  if (want.size) schedule();
   if (!nums.length) return;
   nums.forEach((n) => inflight.add(n));
   try {
@@ -54,11 +57,15 @@ async function flush() {
   }
 }
 
-/** Forget the cards (a task just changed here), so the next render asks again. */
+/** Forget the cards (a task just changed here) and ask for them again — the effect won't re-run on its own. */
 export function refreshTaskCards(numbers?: number[]) {
-  if (numbers) numbers.forEach((n) => cache.delete(n));
-  else cache.clear();
+  const again = numbers ?? [...cache.keys()];
+  again.forEach((n) => {
+    cache.delete(n);
+    want.add(n);
+  });
   emit();
+  if (again.length) schedule();
 }
 
 const subscribe = (l: () => void) => {

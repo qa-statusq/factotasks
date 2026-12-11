@@ -320,7 +320,14 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
           chatId={chatId}
           members={members}
           meId={me?.id ?? null}
-          onJump={(seq) => {
+          onJump={(seq, parent, also) => {
+            // A thread-only reply never shows in the chat's list: open its thread instead (as search does).
+            if (parent && !also) {
+              closeForNavigation();
+              onClose();
+              router.replace(`/chat/${chatId}?thread=${parent}`, { scroll: false });
+              return;
+            }
             onClose();
             onJump(seq);
           }}
@@ -341,8 +348,8 @@ export function ChatDetails({ chatId, onClose, onJump }: { chatId: string; onClo
   );
 }
 
-type SharedFile = { id: string; file_name: string; mime: string; size_bytes: number; created_at: string; uploaded_by: string | null; seq: number | null };
-type SharedLink = { url: string; seq: number; sender_id: string | null; created_at: string };
+type SharedFile = { id: string; file_name: string; mime: string; size_bytes: number; created_at: string; uploaded_by: string | null; seq: number | null; parent_id?: string | null; also_in_chat?: boolean };
+type SharedLink = { url: string; seq: number; sender_id: string | null; created_at: string; parent_id?: string | null; also_in_chat?: boolean };
 
 type SharedKind = "pinned" | "files" | "links";
 type SharedData = { pinned?: ChatMessage[]; files?: SharedFile[]; links?: SharedLink[] };
@@ -350,7 +357,7 @@ type SharedData = { pinned?: ChatMessage[]; files?: SharedFile[]; links?: Shared
 const sharedCache = new Map<string, SharedData>();
 
 /** Pinned messages, files and links shared in the chat; a pick jumps to the message. */
-function Shared({ chatId, members, meId, onJump }: { chatId: string; members: ChatMember[]; meId: string | null; onJump: (seq: number) => void }) {
+function Shared({ chatId, members, meId, onJump }: { chatId: string; members: ChatMember[]; meId: string | null; onJump: (seq: number, parent: string | null, also: boolean) => void }) {
   const [tab, setTab] = useState<SharedKind>("pinned");
   const [, bump] = useState(0);
   const [failed, setFailed] = useState<Partial<Record<SharedKind, boolean>>>({});
@@ -430,7 +437,7 @@ function Shared({ chatId, members, meId, onJump }: { chatId: string; members: Ch
           <ul className="-mx-2 flex flex-col">
             {ready.pinned.map((m) => (
               <li key={m.id}>
-                <button type="button" onClick={() => onJump(m.seq)} className="flex w-full gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-canvas">
+                <button type="button" onClick={() => onJump(m.seq, m.parent_id ?? null, !!m.also_in_chat)} className="flex w-full gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-canvas">
                   <IconPin size={14} className="mt-0.5 shrink-0 text-amber-600" />
                   <span className="min-w-0">
                     <span className="block text-[12px] text-ink-subtle">
@@ -460,7 +467,7 @@ function Shared({ chatId, members, meId, onJump }: { chatId: string; members: Ch
                   </span>
                 </a>
                 {f.seq && (
-                  <button type="button" onClick={() => onJump(f.seq!)} className="shrink-0 text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink">
+                  <button type="button" onClick={() => onJump(f.seq!, f.parent_id ?? null, !!f.also_in_chat)} className="shrink-0 text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink">
                     Show
                   </button>
                 )}
@@ -480,7 +487,7 @@ function Shared({ chatId, members, meId, onJump }: { chatId: string; members: Ch
                   {name(l.sender_id)} · {listTime(l.created_at)}
                 </span>
               </a>
-              <button type="button" onClick={() => onJump(l.seq)} className="shrink-0 text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink">
+              <button type="button" onClick={() => onJump(l.seq, l.parent_id ?? null, !!l.also_in_chat)} className="shrink-0 text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink">
                 Show
               </button>
             </li>

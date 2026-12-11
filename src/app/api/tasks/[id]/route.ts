@@ -4,13 +4,14 @@ import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { isUuid } from "@/lib/validate";
-import { taskRef } from "@/lib/domain";
+import { STATUS_META, isTaskStatus, taskRef } from "@/lib/domain";
 import { resyncShipStatus } from "@/lib/releases";
 import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin, meetingNotHeldYet } from "@/lib/tasks";
 import { canSeeTask, visibleAppIds } from "@/lib/visibility";
 import { deleteFile } from "@/lib/google-drive";
 import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/task-access";
-import { notifyUsers } from "@/lib/notify";
+import { adminIds, notifyUsers } from "@/lib/notify";
+import { getSettings } from "@/lib/settings";
 import { displayName } from "@/lib/name";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
 import { memberSeriesIds, memberMeetingIds, canAccessSeries, canUseOriginMeeting } from "@/lib/series-access";
@@ -197,12 +198,25 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   }
   // Apps changed: a removed app may have been a shipped one, so Partly released / Done that
   // shipping set is re-derived from what the task ships on now.
-  if (targets || general_app_ids?.length) await resyncShipStatus([id], u, "apps changed");
+  // A member's edit never applies a move the approval policy guards: it is filed as a request.
+  const resynced = targets || general_app_ids?.length
+    ? await resyncShipStatus([id], u, "apps changed", u.role === "admin" ? {} : { policy: (await getSettings(true)).approval_policy })
+    : [];
+  const asked = resynced.find((r) => r.requested);
   const card = await loadCard(id);
   const actor = displayName(u.firstName, u.lastName) || u.email;
   const fields = [...Object.keys(v.patch), ...(v.assignees ? ["assignees"] : [])];
   after(async () => {
     await logActivity({ action: "task.update", entityType: "task", entityId: id, summary: `Edited ${taskRef(own.number)} (${fields.join(", ")})`, metadata: { number: own.number } });
+    if (asked && isTaskStatus(asked.to)) {
+      await notifyUsers({
+        userIds: await adminIds(),
+        kind: "task.requested",
+        taskId: id,
+        actorId: u.uid,
+        message: `${actor} wants ${taskRef(own.number)} “${own.title}” marked ${STATUS_META[asked.to].label} — needs your approval`,
+      });
+    }
     if (added.length) {
       await notifyUsers({ userIds: added, kind: "task.assigned", taskId: id, actorId: u.uid, message: `${actor} assigned you ${taskRef(own.number)} “${own.title}”` });
     }

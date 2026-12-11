@@ -112,8 +112,6 @@ export function setDockPanel(open: boolean) {
   if (state.panel !== open) set({ panel: open });
 }
 
-export const toggleDockPanel = () => setDockPanel(!snapshot().panel);
-
 /** The jump was made: a later re-render doesn't jump again. */
 export function clearDockJump() {
   if (state.jump) set({ jump: null });

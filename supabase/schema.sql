@@ -2360,22 +2360,23 @@ create trigger users_chat_deactivated after update of is_active on users for eac
 -- Nightly: messages older than p_days go (files, reactions and replies with them), plus files picked but
 -- never sent (a day old). Returns the storage ids to delete. At most p_batch messages per call.
 create or replace function chat_trim(p_days int, p_batch int) returns jsonb language plpgsql as $$
-declare v_files text[]; v_count int;
+declare v_files text[]; v_count int; v_ids uuid[]; v_cut timestamptz := now() - make_interval(days => p_days);
 begin
-  with old_msgs as (
-    select id from chat_messages where created_at < now() - make_interval(days => p_days) order by created_at limit p_batch
-  ), gone_files as (
+  -- One pick, used for the files and the delete alike. A message is old when it AND every reply to it are.
+  select coalesce(array_agg(id), '{}') into v_ids from (
+    select m.id from chat_messages m
+    where m.created_at < v_cut
+      and not exists (select 1 from chat_messages r where r.parent_id = m.id and r.created_at >= v_cut)
+    order by m.created_at, m.id limit p_batch
+  ) s;
+  with gone_files as (
     select unnest(array[a.drive_file_id, a.preview_file_id]) as drive_file_id from chat_attachments a
-    where (a.message_id in (select id from old_msgs)
-       or a.message_id in (select r.id from chat_messages r where r.parent_id in (select id from old_msgs))
+    where (a.message_id = any(v_ids)
+       or a.message_id in (select r.id from chat_messages r where r.parent_id = any(v_ids))
        or (a.message_id is null and a.created_at < now() - interval '1 day'))
   ) select coalesce(array_agg(drive_file_id) filter (where drive_file_id is not null), '{}') into v_files from gone_files;
   delete from chat_attachments where message_id is null and created_at < now() - interval '1 day';
-  with del as (
-    delete from chat_messages where id in (
-      select id from chat_messages where created_at < now() - make_interval(days => p_days) order by created_at limit p_batch
-    ) returning 1
-  ) select count(*) into v_count from del;
+  with del as (delete from chat_messages where id = any(v_ids) returning 1) select count(*) into v_count from del;
   delete from chat_viewing where until < now() - interval '1 hour';
   return jsonb_build_object('deleted', v_count, 'files', to_jsonb(v_files));
 end $$;
@@ -2625,6 +2626,9 @@ begin
      or not exists (select 1 from chat_members where chat_id = v.chat_id and user_id = p_user) then
     raise exception 'Not in this chat' using errcode = 'P0010';
   end if;
+  if exists (select 1 from chats where id = v.chat_id and archived_at is not null) then
+    raise exception 'This chat is read-only' using errcode = 'P0011';
+  end if;
   if exists (select 1 from chat_reactions where message_id = p_msg and user_id = p_user and emoji = p_emoji) then
     delete from chat_reactions where message_id = p_msg and user_id = p_user and emoji = p_emoji;
   elsif (select count(distinct emoji) from chat_reactions where message_id = p_msg and emoji <> p_emoji) < 20 then
@@ -2641,6 +2645,9 @@ begin
   if not found or v.deleted_at is not null or v.kind <> 'text'
      or not exists (select 1 from chat_members where chat_id = v.chat_id and user_id = p_user) then
     raise exception 'Not in this chat' using errcode = 'P0010';
+  end if;
+  if exists (select 1 from chats where id = v.chat_id and archived_at is not null) then
+    raise exception 'This chat is read-only' using errcode = 'P0011';
   end if;
   if p_on and v.pinned_at is null and (select count(*) from chat_messages where chat_id = v.chat_id and pinned_at is not null) >= 50 then
     raise exception 'Up to 50 pinned messages per chat' using errcode = 'P0013';
@@ -2845,6 +2852,23 @@ grant execute on function chat_mark_read(uuid, uuid, bigint) to service_role;
 alter table chat_members add column if not exists last_delivered_seq bigint not null default 0;
 alter table chat_members add column if not exists last_read_at timestamptz;   -- (053), in case 053 was skipped
 alter table chat_messages add column if not exists reply_to uuid references chat_messages(id) on delete set null;
+-- (064) quotes are cleared on delete: indexed. One attachment row per stored file (a retried upload finish).
+create index if not exists chat_messages_reply_to_idx on chat_messages (reply_to) where reply_to is not null;
+
+-- One row per stored file: drop message-less duplicates of a file another row already holds, then the index.
+delete from chat_attachments a
+where a.message_id is null
+  and exists (select 1 from chat_attachments b where b.drive_file_id = a.drive_file_id and b.id <> a.id
+              and (b.message_id is not null or b.created_at < a.created_at or (b.created_at = a.created_at and b.id < a.id)));
+-- Only when no duplicates are left (two rows of one file that both belong to messages are kept as they
+-- are, and the index waits) — so this never stops the rest of the file from applying.
+do $$ begin
+  if not exists (select 1 from chat_attachments where drive_file_id is not null group by drive_file_id having count(*) > 1) then
+    create unique index if not exists chat_attachments_drive_file_uq on chat_attachments (drive_file_id);
+  else
+    raise notice 'chat_attachments: duplicate files remain, unique index not created';
+  end if;
+end $$;
 
 create table if not exists chat_receipts (
   chat_id uuid not null references chats(id) on delete cascade,
@@ -2967,11 +2991,12 @@ create or replace function chat_mark_read(p_chat uuid, p_user uuid, p_seq bigint
 declare v_old bigint; v_old_d bigint; v_new bigint;
 begin
   select m.last_read_seq, m.last_delivered_seq, least(p_seq, c.last_seq) into v_old, v_old_d, v_new
-  from chat_members m join chats c on c.id = m.chat_id where m.chat_id = p_chat and m.user_id = p_user;
+  from chat_members m join chats c on c.id = m.chat_id where m.chat_id = p_chat and m.user_id = p_user
+  for update of m;
   if not found then return null; end if;
   if v_new > v_old then
     update chat_members set last_read_seq = v_new, last_read_at = now(), last_delivered_seq = greatest(last_delivered_seq, v_new)
-    where chat_id = p_chat and user_id = p_user;
+    where chat_id = p_chat and user_id = p_user and last_read_seq < v_new;
     insert into chat_receipts (chat_id, user_id, kind, seq) values (p_chat, p_user, 'read', v_new) on conflict do nothing;
     if v_new > v_old_d then
       insert into chat_receipts (chat_id, user_id, kind, seq) values (p_chat, p_user, 'delivered', v_new) on conflict do nothing;
@@ -2992,8 +3017,11 @@ begin
     join chat_members m on m.chat_id = x.chat_id and m.user_id = p_user
     join chats c on c.id = m.chat_id
     where least(x.seq, c.last_seq) > m.last_delivered_seq
+    order by m.chat_id -- one lock order for every caller: two tabs sending the same chats never deadlock
+    for update of m
   loop
     update chat_members set last_delivered_seq = r.new where chat_id = r.chat_id and user_id = p_user and last_delivered_seq < r.new;
+    if not found then continue; end if;
     insert into chat_receipts (chat_id, user_id, kind, seq) values (r.chat_id, p_user, 'delivered', r.new) on conflict do nothing;
     select coalesce(array_agg(distinct sender_id), '{}') into v_senders from chat_messages
     where chat_id = r.chat_id and seq > r.old and seq <= r.new and sender_id is not null and sender_id <> p_user;

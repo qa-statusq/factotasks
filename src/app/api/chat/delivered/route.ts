@@ -25,7 +25,7 @@ async function handlePOST(req: NextRequest) {
   for (const x of Array.isArray(b.marks) ? b.marks.slice(0, 200) : []) {
     const m = x as { chat_id?: unknown; seq?: unknown };
     const seq = Number(m.seq);
-    if (isUuid(m.chat_id) && Number.isInteger(seq) && seq > 0) best.set(m.chat_id as string, Math.max(best.get(m.chat_id as string) ?? 0, seq));
+    if (isUuid(m.chat_id) && Number.isSafeInteger(seq) && seq > 0) best.set(m.chat_id as string, Math.max(best.get(m.chat_id as string) ?? 0, seq));
   }
   if (!best.size) return NextResponse.json({ moved: 0 });
   const { data, error } = await getSupabase().rpc("chat_mark_delivered", { p_user: u.uid, p_chats: [...best.keys()], p_seqs: [...best.values()] });

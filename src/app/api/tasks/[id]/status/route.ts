@@ -38,6 +38,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!own || !visible) return fail("Task not found", 404);
   if (!canChangeStatus(u, own)) return fail("Only an admin, the creator or an assignee can change this task's status", 403);
   if (to === own.status && !own.requested_status) return fail(`Already ${STATUS_META[to].label.toLowerCase()}`);
+  // Re-choosing the current status only clears the pending request (and unlinks a version link
+  // waiting on it): that is a withdraw, so only the requester or an admin may (as /review enforces).
+  if (to === own.status && own.requested_status && own.requested_by !== u.uid && u.role !== "admin") return fail("Only the requester can withdraw this request", 403);
 
   const sb = getSupabase();
   const actor = displayName(u.firstName, u.lastName) || u.email;

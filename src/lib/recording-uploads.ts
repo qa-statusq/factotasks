@@ -1,6 +1,7 @@
 import { getSupabase } from "@/lib/supabase";
 import { uploadStatus, uploadChunk, DriveError } from "@/lib/google-drive";
 import { RECORDING_SELECT, shapeRecording, loadRecording, type RecordingRow } from "@/lib/recordings";
+import { SIGN_IN_WAIT_MS } from "@/lib/recorder/upload";
 
 /**
  * Close an open upload with whatever has already arrived at the storage. Used when the
@@ -45,8 +46,12 @@ export async function closeUpload(rec: RecordingRow, durationSec?: number | null
   }
 }
 
-/** How long an open upload may sit without a chunk before it counts as abandoned (the browser sends one at least every 5 s). */
-const UPLOAD_IDLE_MS = 15 * 60_000;
+/**
+ * How long an open upload may sit without a chunk before it counts as abandoned (the browser sends one
+ * at least every 5 s) — longer than the recorder waits for a new sign-in after its session died, so a
+ * recording paused on that wait is never closed under it (its next chunk would get 409).
+ */
+const UPLOAD_IDLE_MS = SIGN_IN_WAIT_MS + 5 * 60_000;
 /** A recording that never received a byte within this time never started (the capture was refused or stopped at once). */
 const NEVER_STARTED_MS = 10 * 60_000;
 

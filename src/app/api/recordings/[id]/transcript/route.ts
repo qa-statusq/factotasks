@@ -45,10 +45,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /**
- * Body { action: "start" | "next" | "restart" }.
+ * Body { action: "start" | "next" | "restart" | "cancel" } — admins only.
  *   start / restart — queue the job and answer at once (the background runner and the cron do the
- *     work, so no page has to stay open). "restart" throws the old result away (admins, or anyone
- *     once it failed).
+ *     work, so no page has to stay open). "restart" throws the old result away.
+ *   cancel — the job and what it found so far are removed.
  *   next — do ONE unit of work and return { transcript, busy? } (what the runner calls).
  * A free-tier limit answers 429 { error, retry_after_sec, daily }; the job stays where it was.
  */
@@ -74,7 +74,6 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     let row = await loadTranscript(id);
     if (action === "restart") {
-      if (row && u.role !== "admin" && row.status !== "failed") return fail("Only an admin can redo this", 403);
       row = await startTranscript(t, u.uid);
       return memberJson(u, { transcript: shapeTranscript(row) });
     }

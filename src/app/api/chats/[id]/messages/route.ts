@@ -6,7 +6,7 @@ import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { displayName } from "@/lib/name";
-import { broadcast, cachedAccess, chatContext, chatForUser, memberIds, messageJson, notifyMessage, threadParticipants, chatGate } from "@/lib/chat/server";
+import { broadcast, cachedAccess, chatContext, chatForUser, memberIds, messageJson, notifyMessage, threadParticipants, chatGate, forgetChat } from "@/lib/chat/server";
 import { CHAT_LIMITS, taskNumbersIn, type ChatMessage } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
@@ -100,6 +100,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
         if (p && !p.is_active) return fail("This person has left the team — the chat is read-only", 400);
       }
     }
+  }
+  // The cached list (15 s) can miss someone who just joined (Discuss in chat, the app-members trigger) —
+  // a mention of a person not in it reads the members fresh before it is dropped.
+  if (ctx && Array.isArray(b.mentions) && b.mentions.some((x: unknown) => isUuid(x) && !members.includes(x))) {
+    members = await memberIds(id);
+    forgetChat(id);
   }
   const memberSet = new Set(members);
   let mentions = Array.isArray(b.mentions) ? [...new Set(b.mentions.filter((x: unknown): x is string => isUuid(x) && memberSet.has(x) && x !== u.uid))].slice(0, 50) : [];

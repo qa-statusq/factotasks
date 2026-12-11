@@ -894,5 +894,37 @@ console.log("\n— series groups drop people, Inbox links (060) —");
   assert(n.url === "/approvals", "notifications keep where a row leads (060)");
 }
 
+console.log("\n— read marks, read-only chats, trim (064) —");
+{
+  const a = (await one("insert into users (email, password_hash, first_name) values ('f64-a@x.com','h','Asha') returning id")).id;
+  const b = (await one("insert into users (email, password_hash, first_name) values ('f64-b@x.com','h','Bimal') returning id")).id;
+  const dm = (await one("select chat_open_dm($1,$2) id", [a, b])).id;
+  const msgs = [];
+  for (let i = 0; i < 4; i++) msgs.push((await json("select chat_send($1,$2,$3,null,null,'{}','{}','{}') j", [dm, a, "m" + i])).message);
+  await one("select chat_mark_read($1,$2,4) x", [dm, b]);
+  await one("select chat_mark_read($1,$2,2) x", [dm, b]);
+  const mark = await one("select last_read_seq::int s from chat_members where chat_id = $1 and user_id = $2", [dm, b]);
+  assert(mark.s === 4, "a read mark never moves back (064)");
+  await db.query("update chats set archived_at = now() where id = $1", [dm]);
+  let code = null;
+  try { await one("select chat_react($1,$2,'👍') x", [msgs[0].id, b]); } catch (e) { code = e.code; }
+  assert(code === "P0011", "no reactions in a read-only chat (064)");
+  code = null;
+  try { await one("select chat_pin($1,$2,true) x", [msgs[0].id, b]); } catch (e) { code = e.code; }
+  assert(code === "P0011", "no pins in a read-only chat (064)");
+  await db.query("update chats set archived_at = null where id = $1", [dm]);
+  const reply = (await json("select chat_send($1,$2,'fresh reply',$3,null,'{}','{}','{}') j", [dm, b, msgs[0].id])).message;
+  await db.query("update chat_messages set created_at = now() - interval '100 days' where id = any($1::uuid[])", [msgs.map((m) => m.id)]);
+  await one("select chat_trim(90, 500) x");
+  const kept = await one("select count(*)::int n from chat_messages where id = any($1::uuid[])", [[msgs[0].id, reply.id]]);
+  const gone = await one("select count(*)::int n from chat_messages where id = any($1::uuid[])", [msgs.slice(1).map((m) => m.id)]);
+  assert(kept.n === 2 && gone.n === 0, "trim keeps a thread with a recent reply, drops the rest (064)");
+  const att = { chat: dm, by: a };
+  await db.query("insert into chat_attachments (chat_id, uploaded_by, file_name, mime, size_bytes, drive_file_id) values ($1,$2,'a.png','image/png',1,'drive-064')", [att.chat, att.by]);
+  code = null;
+  try { await db.query("insert into chat_attachments (chat_id, uploaded_by, file_name, mime, size_bytes, drive_file_id) values ($1,$2,'a.png','image/png',1,'drive-064')", [att.chat, att.by]); } catch (e) { code = e.code; }
+  assert(code === "23505", "one attachment row per stored file (064)");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

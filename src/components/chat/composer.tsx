@@ -28,6 +28,14 @@ let uploadSeq = 0;
 const nextUploadKey = () => `up-${++uploadSeq}`;
 
 const draftKey = (chatId: string) => `ft-chat-draft:${chatId}`;
+function writeDraft(d: { id: string; text: string }) {
+  try {
+    if (d.text.trim()) localStorage.setItem(draftKey(d.id), d.text);
+    else localStorage.removeItem(draftKey(d.id));
+  } catch {
+    /* private mode */
+  }
+}
 /** "/" then a few words in an otherwise empty box: the quick replies, filtered by those words. */
 const SLASH = /^\/([^\n/]{0,40})$/;
 /** "@all" in the mention list. */
@@ -132,19 +140,28 @@ export function Composer({
   const memberMap = useMemo(() => new Map(members.map((x) => [x.id, x])), [members]);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  // The draft stays per chat (until sent).
+  // The draft stays per chat (until sent). The save still waiting when the composer goes (chat switched,
+  // panel closed) is written at once, so the last few letters typed aren't lost.
+  const pendingDraft = useRef<{ id: string; text: string } | null>(null);
   useEffect(() => {
+    if (editing) {
+      pendingDraft.current = null;
+      return;
+    }
+    pendingDraft.current = { id: draftId, text };
     const t = window.setTimeout(() => {
-      try {
-        if (editing) return;
-        if (text.trim()) localStorage.setItem(draftKey(draftId), text);
-        else localStorage.removeItem(draftKey(draftId));
-      } catch {
-        /* private mode */
-      }
+      if (pendingDraft.current) writeDraft(pendingDraft.current);
+      pendingDraft.current = null;
     }, 300);
     return () => window.clearTimeout(t);
   }, [text, draftId, editing]);
+  useEffect(
+    () => () => {
+      if (pendingDraft.current) writeDraft(pendingDraft.current);
+      pendingDraft.current = null;
+    },
+    [],
+  );
 
   // Grow with the text, up to about 8 lines.
   useEffect(() => {

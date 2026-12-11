@@ -133,7 +133,6 @@ export const CHAT_LIMITS = {
   editHours: 24,
   /** @all in a group this big or bigger: owners and admins only. */
   mentionAllOpenTo: 20,
-  pinned: 50,
 } as const;
 
 /** Quick reactions on every message. */

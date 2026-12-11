@@ -69,7 +69,8 @@ function AccountCard() {
     setBusy(false);
     if (ok) {
       toast("Profile updated");
-      if (data?.user) mutate("/api/auth/me", { user: data.user });
+      // PATCH answers the profile fields only (no series_ids / meeting_ids / chat): merge, never replace.
+      if (data?.user) mutate("/api/auth/me", { user: { ...me, ...data.user } as Me });
       else mutate("/api/auth/me");
       mutate("/api/users");
       mutate("/api/team");

@@ -67,7 +67,10 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
       result.unreadable.push({ app: app!.name, platform });
       return;
     }
-    const match = list.find((r) => compareVersions(r.version_name, listing.version) === 0); // "2.9" in the store = "2.9.0" here
+    // The exact version first; else the one row written differently ("2.9" in the store = "2.9.0" here). Two
+    // such rows ("3.0" and "3.0.0") are ambiguous: none is guessed — an admin marks the right one.
+    const same = list.filter((r) => compareVersions(r.version_name, listing.version) === 0);
+    const match = list.find((r) => normVersion(r.version_name) === normVersion(listing.version)) ?? (same.length === 1 ? same[0] : undefined);
     const label = `${app!.name} ${PLATFORM_META[platform].label} v${normVersion(listing.version)}`;
     if (match) {
       const released_at = listing.releasedAt && Date.parse(listing.releasedAt) <= Date.now() ? listing.releasedAt : new Date().toISOString();

@@ -138,14 +138,20 @@ export function useVoiceRecorder(onLimit: () => void) {
     limitRef.current = onLimit;
   }, [onLimit]);
 
+  // Bumped by every release (cancel, stop, unmount): a microphone granted after that is let go at once.
+  const gen = useRef(0);
   const release = useCallback(() => {
+    gen.current++;
     const r = rec.current;
-    if (!r) return;
-    window.clearInterval(r.tick);
-    cancelAnimationFrame(r.raf);
-    r.stream.getTracks().forEach((t) => t.stop());
-    void r.ctx?.close().catch(() => {});
-    rec.current = null;
+    if (r) {
+      window.clearInterval(r.tick);
+      cancelAnimationFrame(r.raf);
+      r.stream.getTracks().forEach((t) => t.stop());
+      void r.ctx?.close().catch(() => {});
+      rec.current = null;
+    }
+    // Always back to idle — also when Discard is pressed while the browser is still asking for the
+    // microphone (no recorder yet): start() then lets the late stream go and must not leave "Starting…".
     setState("idle");
     setSeconds(0);
     setLevel(0);
@@ -157,14 +163,28 @@ export function useVoiceRecorder(onLimit: () => void) {
     const fmt = recordingFormat();
     if (!fmt) return "This browser can't record voice notes";
     setState("starting");
+    const g = gen.current;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (e) {
-      setState("idle");
+      if (gen.current === g) setState("idle");
       return (e as Error)?.name === "NotAllowedError" ? "Allow the microphone for this site to record a voice note" : "Couldn't use the microphone";
     }
-    const mr = new MediaRecorder(stream, { mimeType: fmt.mime, audioBitsPerSecond: 32_000 });
+    // Cancelled or unmounted while the browser asked: don't leave the microphone on (and no timer).
+    if (gen.current !== g) {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
+    let mr: MediaRecorder;
+    try {
+      mr = new MediaRecorder(stream, { mimeType: fmt.mime, audioBitsPerSecond: 32_000 });
+    } catch {
+      // The browser can't record this format after all: let the microphone go, back to idle.
+      stream.getTracks().forEach((t) => t.stop());
+      setState("idle");
+      return "This browser can't record voice notes";
+    }
     const chunks: Blob[] = [];
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.start(1000);

@@ -10,6 +10,9 @@ vi.mock("@/lib/notify", () => ({ notifyUsers: vi.fn(async () => undefined) }));
 import { resyncShipStatus, setReleaseTasks } from "@/lib/releases";
 
 const admin: SessionUser = { uid: "admin-1", role: "admin", email: "a@x", tv: 0, mc: false };
+const member: SessionUser = { uid: "member-1", role: "member", email: "m@x", tv: 0, mc: false };
+/** Approval requests filed during the last world (task_request_status). */
+const requested: { task: string; to: string }[] = [];
 
 interface World {
   tasks: { id: string; status: string; requested_status?: string | null }[];
@@ -20,7 +23,13 @@ interface World {
 /** Answers the reads resyncShipStatus makes; records each status change it applies. */
 function world(w: World) {
   const applied: { task: string; to: string; note: string }[] = [];
+  requested.length = 0;
   const handler: Handler = (c: Call) => {
+    if (c.rpc === "task_request_status") {
+      const a = c.args as { p_task: string; p_to: string };
+      requested.push({ task: a.p_task, to: a.p_to });
+      return {};
+    }
     if (c.rpc === "task_apply_status") {
       const a = c.args as { p_task: string; p_to: string; p_note: string };
       applied.push({ task: a.p_task, to: a.p_to, note: a.p_note });
@@ -78,6 +87,28 @@ describe("resyncShipStatus", () => {
     });
     await resyncShipStatus(["byhand", "asking", "open"], admin, "x");
     expect(applied).toEqual([]);
+  });
+
+  it("a member's edit files a request for a move the policy guards instead of applying it", async () => {
+    const applied = world({ tasks: [{ id: "a", status: "partial" }], targets: [{ task_id: "a", released_at: "2026-11-01T06:30:00Z" }], logs: [shipStep("a", "todo", "partial")] });
+    const r = await resyncShipStatus(["a"], member, "apps changed", { policy: { mode: "done_only" } });
+    expect(applied).toEqual([]);
+    expect(requested).toEqual([{ task: "a", to: "done" }]);
+    expect(r).toEqual([{ id: "a", from: "partial", to: "done", requested: true }]);
+  });
+
+  it("a member's unguarded move still applies directly", async () => {
+    const applied = world({ tasks: [{ id: "a", status: "partial" }], targets: [{ task_id: "a", released_at: null }], logs: [shipStep("a", "in_progress", "partial")] });
+    await resyncShipStatus(["a"], member, "x", { policy: { mode: "done_only" } });
+    expect(applied.map((x) => x.to)).toEqual(["in_progress"]);
+    expect(requested).toEqual([]);
+  });
+
+  it("an admin (or no policy given) applies a guarded move directly", async () => {
+    const applied = world({ tasks: [{ id: "a", status: "partial" }], targets: [{ task_id: "a", released_at: "2026-11-01T06:30:00Z" }], logs: [shipStep("a", "todo", "partial")] });
+    await resyncShipStatus(["a"], admin, "x", { policy: { mode: "all" } });
+    expect(applied.map((x) => x.to)).toEqual(["done"]);
+    expect(requested).toEqual([]);
   });
 
   it("leaves a status that already matches what ships", async () => {
