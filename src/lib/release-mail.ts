@@ -266,8 +266,9 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
   if (claimErr) return { error: claimErr.message };
   if (!got?.length) return { skipped: "Already being sent" };
   try {
-    // "What's new" is written first when nobody wrote it (normally already done on release).
-    await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
+    // "What's new" is written once, at release: only the FIRST email may still write it (a retry when
+    // the release step was cut short). "Send again" never does, so notes someone cleared stay cleared.
+    if (!opts.force && !app.mail_sent_at) await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
     const d = await releaseMailData(releaseId);
     if (!d) {
       await sb.from("releases").update({ mail_claim: null }).eq("id", releaseId);
