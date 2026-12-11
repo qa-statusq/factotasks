@@ -26,33 +26,38 @@ describe("renderReleaseMail", () => {
     const m = renderReleaseMail(base);
     expect(m.subject).toBe("InOut X factoHR Admin 3.4.1 is live on Android");
     expect(m.text).toContain("InOut X factoHR Admin 3.4.1 is live on Google Play");
-    expect(m.text).toContain("Released on Friday, 11 December 2026 at 4:32 PM IST.");
+    expect(m.text).toContain("Friday, 11 December 2026 · 4:32 PM IST");
     expect(m.html).toContain("Open in Google Play");
   });
 
-  it("groups the tasks (features, fixes, other work) and escapes their text", () => {
+  it("lists features, fixes, then other work, each with its tag, and escapes their text", () => {
     const m = renderReleaseMail(base);
-    expect(m.text.indexOf("Features")).toBeLessThan(m.text.indexOf("Fixes"));
-    expect(m.text.indexOf("Fixes")).toBeLessThan(m.text.indexOf("Other work"));
+    expect(m.text).toContain("T-412  Offline punching <sync>  [Feature]");
+    expect(m.text.indexOf("T-412")).toBeLessThan(m.text.indexOf("T-421"));
+    expect(m.text.indexOf("T-421")).toBeLessThan(m.text.indexOf("T-440"));
+    expect(m.text).toContain("[Fix]");
+    expect(m.text).toContain("[Marketing]");
     expect(m.text).toContain("Included tasks (3)");
     expect(m.html).toContain("Offline punching &lt;sync&gt;");
     expect(m.html).not.toContain("<sync>");
   });
 
-  it("shows previous version, development time and team; no link into the panel", () => {
+  it("shows store, previous version, working days, task count and team; no link into the panel", () => {
     const m = renderReleaseMail(base);
-    expect(m.text).toContain("Platform: Android (build 341)");
-    expect(m.text).toContain("Previous version: 3.4.0, released 24 Nov 2026");
-    expect(m.text).toContain("Development: 8 working days");
+    expect(m.text).toContain("Store: Google Play");
+    expect(m.text).toContain("Previous version: 3.4.0");
+    expect(m.text).toContain("Working days: 8 days");
+    expect(m.text).toContain("Tasks: 3 shipped");
     expect(m.text).toContain("Team: Yash Parmar, Riya Shah");
     expect(m.html).not.toMatch(/hosted\.app\/(apps|releases|tasks)/);
   });
 
   it("names both days for a back-dated release and leaves out what is missing", () => {
     const m = renderReleaseMail({ ...base, releasedAt: "2026-12-09T06:00:00Z", notes: [], previous: null, workDays: null, team: [], storeUrl: null, build: null });
-    expect(m.text).toContain("Released on Wednesday, 9 December 2026 (marked released on 11 Dec 2026 at 4:32 PM IST).");
+    expect(m.text).toContain("Released Wednesday, 9 December 2026 · marked released 11 Dec 2026, 4:32 PM IST");
     expect(m.text).not.toContain("What's new");
-    expect(m.text).not.toContain("Previous version");
+    expect(m.text).toContain("Previous version: First release");
+    expect(m.text).not.toContain("Team:");
     expect(m.html).not.toContain("Open in");
   });
 
@@ -60,12 +65,21 @@ describe("renderReleaseMail", () => {
     expect(renderReleaseMail(base, { test: true }).subject).toMatch(/^\[Test\] /);
   });
 
-  it("plain header: green line, title and time; nothing to load but the logo, no animation", () => {
+  it("plain header: logo, title with the green store line, time; only the logo and the button arrow load, no animation, no SVG", () => {
     const { html } = renderReleaseMail(base);
-    expect(html).toContain("background:#1e8e3e");
-    expect(html).toContain("is live on Google Play");
-    expect(html).not.toMatch(/\.gif|@keyframes|animation:/);
-    expect(html.match(/<img /g)?.length).toBe(1);
+    expect(html).toContain("<span style=\"color:#1e8e3e\">is live on Google Play</span>");
+    expect(html).not.toMatch(/\.gif|@keyframes|animation:|<svg/);
+    expect(html.match(/<img /g)?.length).toBe(2);
+    expect(html).toContain("/brand/mail-arrow.png");
+    expect(renderReleaseMail({ ...base, storeUrl: null }).html.match(/<img /g)?.length).toBe(1);
+  });
+
+  it("phone layout: a media query stacks the numbers, swaps the task rows and widens the button", () => {
+    const { html } = renderReleaseMail(base);
+    expect(html).toContain("@media only screen and (max-width:520px)");
+    expect(html).toContain("class=\"ftd-d\"");
+    expect(html).toContain("class=\"ftd-m\"");
+    expect(html).toContain("class=\"ftd-btn\"");
   });
 });
 

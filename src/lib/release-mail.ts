@@ -34,12 +34,6 @@ const longDay = (iso: string) => fmt(iso, { weekday: "long", day: "numeric", mon
 const clock = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso)); // 4:32 PM
 const istKey = (iso: string) => fmt(iso, { year: "numeric", month: "2-digit", day: "2-digit" });
 
-const GROUPS: { name: string; types: string[] }[] = [
-  { name: "Features", types: ["feature"] },
-  { name: "Fixes", types: ["bug"] },
-  { name: "Improvements", types: ["improvement"] },
-  { name: "Other work", types: ["design", "qa", "release", "research", "marketing", "other"] },
-];
 
 export interface ReleaseMailData {
   app: string;
@@ -147,103 +141,150 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
 const STORE = { android: "Google Play", ios: "the App Store" } as const;
 const PLATFORM = { android: "Android", ios: "iOS" } as const;
 
-/** The release time line: the exact moment; a back-dated release names both days. */
+/** The time line under the title: the exact moment; a back-dated release names both days. */
 function releasedLine(d: ReleaseMailData): string {
   const backdated = istKey(d.releasedAt) !== istKey(d.markedAt);
-  return backdated ? `Released on ${longDay(d.releasedAt)} (marked released on ${dayOf(d.markedAt)} at ${clock(d.markedAt)} IST).` : `Released on ${longDay(d.markedAt)} at ${clock(d.markedAt)} IST.`;
+  return backdated ? `Released ${longDay(d.releasedAt)} · marked released ${dayOf(d.markedAt)}, ${clock(d.markedAt)} IST` : `${longDay(d.markedAt)} · ${clock(d.markedAt)} IST`;
 }
 
-function grouped(d: ReleaseMailData) {
-  return GROUPS.map((g) => ({ name: g.name, rows: d.tasks.filter((t) => g.types.includes(t.type) || (g.name === "Other work" && !GROUPS.some((x) => x.types.includes(t.type)))) })).filter((g) => g.rows.length);
+/** Task tags: Feature / Fix / Improvement in colour, every other kind in grey. */
+const TAGS: Record<string, { label: string; color: string; bg: string }> = {
+  feature: { label: "Feature", color: "#137333", bg: "#e6f4ea" },
+  bug: { label: "Fix", color: "#a50e0e", bg: "#fce8e6" },
+  improvement: { label: "Improvement", color: "#174ea6", bg: "#e8f0fe" },
+};
+const OTHER_TAG: Record<string, string> = { design: "Design", qa: "QA", release: "Release", research: "Research", marketing: "Marketing", other: "Other" };
+const tagOf = (type: string) => TAGS[type] ?? { label: OTHER_TAG[type] ?? "Other", color: "#3c4043", bg: "#f1f3f4" };
+const TYPE_ORDER = ["feature", "bug", "improvement"];
+
+/** The tasks in one list: features, fixes, improvements, then other work; by number within each. */
+function ordered(d: ReleaseMailData) {
+  const rank = (t: string) => (TYPE_ORDER.includes(t) ? TYPE_ORDER.indexOf(t) : TYPE_ORDER.length);
+  return [...d.tasks].sort((a, b) => rank(a.type) - rank(b.type) || a.number - b.number);
 }
 
-function facts(d: ReleaseMailData): [string, string][] {
+/** The four numbers under the title. */
+function stats(d: ReleaseMailData): [string, string][] {
   return [
-    ["Platform", PLATFORM[d.platform] + (d.build ? ` (build ${d.build})` : "")],
-    ...(d.previous ? ([["Previous version", `${d.previous.version}, released ${dayOf(d.previous.at)}`]] as [string, string][]) : []),
-    ...(d.workDays ? ([["Development", `${d.workDays} working ${d.workDays === 1 ? "day" : "days"}`]] as [string, string][]) : []),
-    ...(d.team.length ? ([["Team", d.team.join(", ")]] as [string, string][]) : []),
+    ["Store", d.platform === "android" ? "Google Play" : "App Store"],
+    ["Previous version", d.previous ? d.previous.version : "First release"],
+    ["Working days", d.workDays ? `${d.workDays} ${d.workDays === 1 ? "day" : "days"}` : "—"],
+    ["Tasks", d.tasks.length ? `${d.tasks.length} shipped` : "None"],
   ];
 }
 
-/** "What's new" with its small grey tag: AI summary, or Reviewed by <name>. */
-function notesHead(d: ReleaseMailData): string {
-  const tag = d.notesAi ? "AI summary" : d.notesReviewedBy ? `Reviewed by ${d.notesReviewedBy}` : "";
-  return `<div style="font-size:15px;font-weight:600;color:#202124">What's new${tag ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:16px;color:#5f6368;border:1px solid #dadce0;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(tag)}</span>` : ""}</div>`;
-}
+/**
+ * Phone layout (Gmail app, Apple Mail): the head's media query switches the classes below; mail apps that
+ * drop <style> show the desktop layout, which still reads well. Desktop-only blocks carry ftd-d, phone-only
+ * ones ftd-m (hidden until the query shows them).
+ */
+const MAIL_CSS = [
+  "@media only screen and (max-width:520px){",
+  ".ftd-pad{padding:20px 20px 28px!important}",
+  ".ftd-title{font-size:26px!important;line-height:1.2!important;padding-top:20px!important}",
+  ".ftd-stats{padding-top:20px!important}",
+  ".ftd-pair{display:block!important;width:100%!important;padding:0!important}",
+  ".ftd-pair2{padding-top:8px!important}",
+  ".ftd-notes{font-size:15px!important;line-height:1.55!important}",
+  ".ftd-d{display:none!important}",
+  ".ftd-m{display:block!important;max-height:none!important;overflow:visible!important}",
+  ".ftd-zid{display:block!important;width:auto!important;border-bottom:0!important;padding:11px 0 3px!important}",
+  ".ftd-zt{display:block!important;padding:0 0 11px!important}",
+  ".ftd-btn{display:block!important;text-align:center!important;font-size:15px!important;padding:14px 20px!important;border-radius:10px!important}",
+  "}",
+].join("");
 
 /**
  * The email: subject, HTML (tables + inline styles, so every mail app shows it the same) and plain text.
- * Top: a thin green line, the logo, then "<App> <version> is live on <store>" and the exact time —
- * no pictures to load beyond the small logo, no animation.
+ * Layout "D · Compact digest": logo row over a dark rule, "<App> <version>" and "is live on <store>" in
+ * green, the time, four numbers (2 × 2 on a phone), team, What's new, one task list with type tags,
+ * "Mark these done in Zoho", a dark store button with an arrow (a PNG: mail apps don't show SVG).
  */
 export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } = {}): { subject: string; html: string; text: string } {
-  const title = `${d.app} ${d.version} is live on ${STORE[d.platform]}`;
+  const store = STORE[d.platform];
   const subject = `${opts.test ? "[Test] " : ""}${d.app} ${d.version} is live on ${PLATFORM[d.platform]}`;
-  const groups = grouped(d);
+  const storeName = d.platform === "android" ? "Google Play" : "App Store";
+  const tasks = ordered(d);
   // "Mark these done in Zoho": one row per Zoho ID, only tasks that carry one.
-  const zohoRows = d.tasks.flatMap((t) => (t.zoho ?? []).map((z) => ({ z, t })));
+  const zohoRows = tasks.flatMap((t) => (t.zoho ?? []).map((z) => ({ z, t })));
+  const st = stats(d);
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
-  const rule = `<tr><td style="padding:28px 0"><div style="height:1px;line-height:1px;background:#e8eaed">&nbsp;</div></td></tr>`;
-  const h2 = (s: string) => `<div style="font-size:15px;font-weight:600;color:#202124">${esc(s)}</div>`;
+  const h2 = (s: string, extra = "") => `<div style="font-size:16px;line-height:1.4;font-weight:600;color:#202124">${esc(s)}${extra}</div>`;
+  const notesTag = d.notesAi ? "AI summary" : d.notesReviewedBy ? `Reviewed by ${d.notesReviewedBy}` : "";
+  const tag = (type: string) => {
+    const t = tagOf(type);
+    return `<span style="display:inline-block;font-size:11.5px;font-weight:600;line-height:18px;border-radius:4px;padding:0 7px;color:${t.color};background:${t.bg};white-space:nowrap">${t.label}</span>`;
+  };
+  const cell = ([k, v]: [string, string]) =>
+    `<div style="background:#f8f9fa;border-radius:10px;padding:11px 13px"><div style="font-size:12px;line-height:1.4;color:#5f6368">${esc(k)}</div><div style="margin-top:3px;font-size:16px;line-height:1.35;font-weight:600;color:#202124">${esc(v)}</div></div>`;
+  const pair = (x: [string, string], y: [string, string]) =>
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" style="width:50%;padding-right:4px;vertical-align:top">${cell(x)}</td><td width="50%" style="width:50%;padding-left:4px;vertical-align:top">${cell(y)}</td></tr></table>`;
+  const notesTagHtml = notesTag
+    ? `<span style="display:inline-block;margin-left:8px;font-size:11px;font-weight:500;line-height:17px;color:#5f6368;border:1px solid #dadce0;border-radius:4px;padding:0 6px;vertical-align:2px">${esc(notesTag)}</span>`
+    : "";
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
+  const taskRowsDesk = tasks
+    .map(
+      (t) =>
+        `<tr><td width="46" style="width:46px;padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.5;color:#80868b;white-space:nowrap;vertical-align:middle">T-${t.number}</td><td style="padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.5;color:#202124;vertical-align:middle">${esc(t.title)}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #e8eaed;vertical-align:middle;white-space:nowrap">${tag(t.type)}</td></tr>`,
+    )
+    .join("");
+  const taskRowsPhone = tasks
+    .map(
+      (t) =>
+        `<div style="padding:11px 0;border-bottom:1px solid #e8eaed"><div style="font-size:12.5px;line-height:18px;color:#80868b">T-${t.number}&nbsp;&nbsp;${tag(t.type)}</div><div style="margin-top:4px;font-size:15px;line-height:1.45;color:#202124">${esc(t.title)}</div></div>`,
+    )
+    .join("");
+  const tasksHtml = tasks.length
+    ? `<table class="ftd-d" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsDesk}</table><div class="ftd-m" style="display:none;max-height:0;overflow:hidden;mso-hide:all"><div style="margin-top:6px;border-top:1px solid #e8eaed">${taskRowsPhone}</div></div>`
+    : `<div style="margin-top:10px;font-size:14px;color:#5f6368">No tasks were linked to this version.</div>`;
+  const zohoHtml = zohoRows.length
+    ? `<tr><td style="padding-top:30px">${h2("Mark these done in Zoho")}<div style="margin-top:10px;background:#f8f9fa;border-radius:10px;padding:4px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${zohoRows
+        .map(
+          ({ z, t }) =>
+            `<tr><td class="ftd-zid" width="76" style="width:76px;padding:10px 14px 10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.45;font-weight:700;color:#202124;white-space:nowrap;vertical-align:top">${esc(z)}</td><td class="ftd-zt" style="padding:10px 0;border-bottom:1px solid #e8eaed;font-size:14px;line-height:1.45;color:#3c4043;vertical-align:top"><span style="color:#80868b">T-${t.number}</span>&nbsp;&nbsp;${esc(t.title)}</td></tr>`,
+        )
+        .join("")}</table></div></td></tr>`
+    : "";
+  const buttonHtml = d.storeUrl
+    ? `<tr><td style="padding-top:30px"><a class="ftd-btn" href="${esc(d.storeUrl)}" style="display:inline-block;background:#202124;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;line-height:20px;padding:12px 22px;border-radius:8px">Open in ${storeName}<img src="${SITE}/brand/mail-arrow.png" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;margin-left:8px;border:0;vertical-align:-3px"></a></td></tr>`
+    : "";
+
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="x-apple-disable-message-reformatting"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
 <body style="margin:0;padding:0;background:#ffffff">
-<div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))} ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" style="padding:36px 20px 40px">
+<div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))}. ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" class="ftd-pad" style="padding:28px 40px 40px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${font};color:#202124">
-<tr><td style="padding:0 0 24px"><div style="height:4px;line-height:4px;font-size:0;background:#1e8e3e;border-radius:2px">&nbsp;</div></td></tr>
-<tr><td style="padding:0 0 28px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="24" height="24" alt="" style="display:block;border:0;border-radius:6px"></td>
-<td style="vertical-align:middle;font-size:15px;color:#5f6368">FactoTasks</td></tr></table></td></tr>
-<tr><td style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</td></tr>
-<tr><td style="padding-top:8px;font-size:14px;line-height:1.6;color:#5f6368">${esc(releasedLine(d))}</td></tr>
-${
-  d.notes.length
-    ? `${rule}<tr><td>${notesHead(d)}<ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:#3c4043">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></td></tr>`
-    : ""
-}
-${rule}<tr><td>${h2(`Included tasks (${d.tasks.length})`)}${
-    groups.length
-      ? groups
-          .map(
-            (g) =>
-              `<div style="margin-top:16px;font-size:13px;color:#5f6368">${esc(g.name)}</div><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${g.rows
-                .map((t) => `<tr><td width="58" style="padding:5px 0;font-size:14px;line-height:1.5;color:#80868b;vertical-align:top;white-space:nowrap">T-${t.number}</td><td style="padding:5px 0;font-size:14px;line-height:1.5;color:#3c4043;vertical-align:top">${esc(t.title)}</td></tr>`)
-                .join("")}</table>`,
-          )
-          .join("")
-      : `<div style="margin-top:10px;font-size:14px;color:#5f6368">No tasks were linked to this version.</div>`
-  }</td></tr>
-${
-  zohoRows.length
-    ? `${rule}<tr><td>${h2("Mark these done in Zoho")}<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:12px;border-collapse:collapse"><tr><td style="padding:6px 16px 6px 0;font-size:12px;color:#5f6368;border-bottom:1px solid #e8eaed;white-space:nowrap">Zoho task</td><td style="padding:6px 0;font-size:12px;color:#5f6368;border-bottom:1px solid #e8eaed">Panel task</td></tr>${zohoRows
-        .map(({ z, t }) => `<tr><td style="padding:7px 16px 7px 0;font-size:14px;line-height:1.5;font-weight:600;color:#202124;vertical-align:top;white-space:nowrap;border-bottom:1px solid #f1f3f4">${esc(z)}</td><td style="padding:7px 0;font-size:14px;line-height:1.5;color:#3c4043;vertical-align:top;border-bottom:1px solid #f1f3f4"><span style="color:#80868b">T-${t.number}</span>&nbsp; ${esc(t.title)}</td></tr>`)
-        .join("")}</table></td></tr>`
-    : ""
-}
-${rule}<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border="0">${facts(d)
-    .map(([k, v]) => `<tr><td style="padding:3px 28px 3px 0;font-size:14px;line-height:1.5;color:#5f6368;white-space:nowrap;vertical-align:top">${esc(k)}</td><td style="padding:3px 0;font-size:14px;line-height:1.5;color:#202124;vertical-align:top">${esc(v)}</td></tr>`)
-    .join("")}</table></td></tr>
-${
-  d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a href="${esc(d.storeUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}</a></td></tr>`
-    : ""
-}
-<tr><td style="padding-top:40px;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</td></tr>
+<tr><td style="padding-bottom:14px;border-bottom:2px solid #202124"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="vertical-align:middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="22" height="22" alt="" style="display:block;width:22px;height:22px;border:0;border-radius:6px"></td><td style="vertical-align:middle;font-size:14px;font-weight:600;color:#202124">FactoTasks</td></tr></table></td>
+<td align="right" style="vertical-align:middle;font-size:12px;font-weight:500;letter-spacing:0.04em;text-transform:uppercase;color:#5f6368">Release</td>
+</tr></table></td></tr>
+<tr><td class="ftd-title" style="padding-top:24px;font-size:32px;line-height:1.15;font-weight:700;letter-spacing:-0.025em;color:#202124">${esc(`${d.app} ${d.version}`)}<br><span style="color:#1e8e3e">is live on ${esc(store)}</span></td></tr>
+<tr><td style="padding-top:10px;font-size:14px;line-height:1.5;color:#5f6368">${esc(releasedLine(d))}</td></tr>
+<tr><td class="ftd-stats" style="padding-top:22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td class="ftd-pair" width="50%" style="width:50%;padding-right:4px;vertical-align:top">${pair(st[0], st[1])}</td>
+<td class="ftd-pair ftd-pair2" width="50%" style="width:50%;padding-left:4px;vertical-align:top">${pair(st[2], st[3])}</td>
+</tr></table></td></tr>
+${d.team.length ? `<tr><td style="padding-top:12px;font-size:13.5px;line-height:1.5;color:#3c4043"><span style="color:#5f6368">Team</span>&nbsp;&nbsp;${esc(d.team.join(", "))}</td></tr>` : ""}
+${d.notes.length ? `<tr><td style="padding-top:30px">${h2("What's new", notesTagHtml)}<ul class="ftd-notes" style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.6;color:#3c4043">${d.notes.map((n) => `<li style="margin-bottom:4px">${esc(n)}</li>`).join("")}</ul></td></tr>` : ""}
+<tr><td style="padding-top:30px">${h2("Included tasks", ` <span style="font-weight:400;color:#5f6368">${d.tasks.length}</span>`)}${tasksHtml}</td></tr>
+${zohoHtml}
+${buttonHtml}
+<tr><td style="padding-top:34px"><div style="padding-top:16px;border-top:1px solid #e8eaed;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</div></td></tr>
 </table></td></tr></table></body></html>`;
 
   const text = [
-    title,
+    `${d.app} ${d.version} is live on ${store}`,
     releasedLine(d),
-    ...(d.notes.length ? ["", "What's new", ...d.notes.map((n) => `- ${n}`)] : []),
+    "",
+    ...st.map(([k, v]) => `${k}: ${v}`),
+    ...(d.team.length ? [`Team: ${d.team.join(", ")}`] : []),
+    ...(d.notes.length ? ["", `What's new${notesTag ? ` (${notesTag})` : ""}`, ...d.notes.map((n) => `- ${n}`)] : []),
     "",
     `Included tasks (${d.tasks.length})`,
-    ...groups.flatMap((g) => ["", g.name, ...g.rows.map((t) => `  T-${t.number}  ${t.title}`)]),
+    ...tasks.map((t) => `  T-${t.number}  ${t.title}  [${tagOf(t.type).label}]`),
     ...(zohoRows.length ? ["", "Mark these done in Zoho", ...zohoRows.map(({ z, t }) => `  ${z}  —  T-${t.number}  ${t.title}`)] : []),
-    "",
-    ...facts(d).map(([k, v]) => `${k}: ${v}`),
-    ...(d.storeUrl ? ["", `Open in ${d.platform === "android" ? "Google Play" : "App Store"}: ${d.storeUrl}`] : []),
+    ...(d.storeUrl ? ["", `Open in ${storeName}: ${d.storeUrl}`] : []),
     "",
     `You are receiving this as part of the ${d.app} release list.`,
     "Version Systems Pvt Ltd",
