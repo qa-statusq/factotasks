@@ -14,6 +14,7 @@ import { postJson } from "@/lib/http";
 import type { UserBrief } from "@/lib/types";
 
 type Conf = { to: string[]; on: boolean; ready: boolean; from: string | null; schema: boolean };
+const TEST_TO_KEY = "ft-release-test-to";
 const isEmail = (s: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(s.trim());
 
 /**
@@ -27,6 +28,14 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
   const { data, loading } = useCachedFetch<Conf>(key);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<null | "save" | "test">(null);
+  // Where test emails go (remembered on this browser; empty = the signed-in admin's own address).
+  const [testTo, setTestTo] = useState(() => {
+    try {
+      return typeof window === "undefined" ? "" : (localStorage.getItem(TEST_TO_KEY) ?? "");
+    } catch {
+      return "";
+    }
+  });
   const to = useMemo(() => data?.to ?? [], [data]);
   const byEmail = useMemo(() => new Map(users.map((u) => [u.email.toLowerCase(), u])), [users]);
   const memberIds = to.map((e) => byEmail.get(e)?.id).filter((x): x is string => !!x);
@@ -62,8 +71,13 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
   }
 
   async function test() {
+    const addr = testTo.trim();
+    if (addr && !isEmail(addr)) return toast(`“${addr}” isn't a valid email address`, "error");
+    try {
+      localStorage.setItem(TEST_TO_KEY, addr);
+    } catch {}
     setBusy("test");
-    const { ok, data: res } = await postJson<{ error?: string; to?: string }>(key, {});
+    const { ok, data: res } = await postJson<{ error?: string; to?: string }>(key, addr ? { to: addr } : {});
     setBusy(null);
     if (ok) toast(`Test email sent to ${res?.to}`);
     else toast(res?.error || "Couldn't send the test email", "error");
@@ -130,9 +144,19 @@ export function ReleaseMailCard({ appId, users }: { appId: string; users: UserBr
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
               <span className="text-[12.5px] text-ink-subtle">{to.length ? `${to.length} ${to.length === 1 ? "person gets" : "people get"} the email. Recipients don't see each other.` : "Nobody gets the email yet."}</span>
-              <Button variant="secondary" size="sm" onClick={() => void test()} disabled={!data.ready || !!busy}>
-                {busy === "test" ? <Spinner /> : "Send a test email to me"}
-              </Button>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <Input
+                  type="email"
+                  value={testTo}
+                  onChange={(e) => setTestTo(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && data.ready && !busy && void test()}
+                  placeholder="Test to (default: your email)"
+                  className="h-8 min-w-0 flex-1 text-[13px] sm:w-56"
+                />
+                <Button variant="secondary" size="sm" onClick={() => void test()} disabled={!data.ready || !!busy}>
+                  {busy === "test" ? <Spinner /> : "Send test email"}
+                </Button>
+              </div>
             </div>
           </>
         )}

@@ -61,17 +61,20 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
   return ok({ to: data.release_mail_to ?? [], on: data.release_mail_on !== false });
 }
 
-/** A test email to the admin who asked (never to the list). */
-async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+/** A test email to one address the admin types (default: their own), never to the list. */
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await admin();
   if (u instanceof NextResponse) return u;
   const { id } = await params;
   if (!isUuid(id)) return fail("App not found", 404);
   const limited = rateLimitedLocal(u.uid, "release-mail-test", 5, 600);
   if (limited) return limited;
-  const out = await sendTestMail(id, u.email);
+  const b = await readJsonObject(req);
+  const to = typeof b.to === "string" && b.to.trim() ? b.to.trim().toLowerCase() : u.email;
+  if (!isEmail(to) || to.length > 254) return fail(`“${to}” isn't a valid email address`);
+  const out = await sendTestMail(id, to);
   if ("error" in out) return fail(out.error, 502);
-  return ok({ to: u.email });
+  return ok({ to });
 }
 
 export const GET = withErrors(handleGET);
