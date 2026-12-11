@@ -17,6 +17,7 @@ import { SectionBoundary } from "@/components/section-boundary";
 import { postJson, deleteJson } from "@/lib/http";
 import { istTime, istDate } from "@/lib/time";
 import { When } from "@/components/ui/live-time";
+import { Skeleton } from "@/components/ui/skeleton";
 import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -524,7 +525,19 @@ export function MeetingRecordingsCard({ meetingId }: { meetingId: string }) {
         {list.length > 0 && <span className="rounded-full bg-canvas px-1.5 text-[11px] font-medium tabular-nums text-ink-muted">{list.length}</span>}
         <Link href="/recordings" className="ml-auto text-[11.5px] font-medium text-ink-subtle hover:text-ink">All recordings</Link>
       </h2>
-      <RecordingList recordings={list} cacheKey={key} emptyText={data && !data.enabled ? "Recording isn't set up on this server yet." : "None yet. Use Record meeting above, or the record button while presenting."} />
+      {data ? (
+        <RecordingList recordings={list} cacheKey={key} emptyText={!data.enabled ? "Recording isn't set up on this server yet." : "None yet. Use Record meeting above, or the record button while presenting."} />
+      ) : (
+        // Loading: a row the size of a recording, so the boxes below don't jump when it arrives.
+        <div className="flex items-start gap-3 py-2.5" aria-hidden>
+          <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-1/2" />
+            <Skeleton className="h-3 w-3/4" />
+            <Skeleton className="mt-1 h-7 w-40 rounded-md" />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

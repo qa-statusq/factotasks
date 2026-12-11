@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Skeleton } from "@/components/ui/skeleton";
 import { likelyTask } from "@/lib/action-match";
 import { Collapse } from "@/components/ui/collapse";
 import { cn } from "@/lib/cn";
@@ -71,8 +72,11 @@ export function MeetingFollowUp({
   }>(momKey, { enabled: finalized || !!given?.tasks.length });
   const mom = momData?.mom ?? null;
 
+  // A closed meeting always has this part: its space is held while it loads, so the page never jumps.
+  if (!given) return finalized ? <FollowUpSkeleton mom /> : null;
   // An open meeting has its agenda to work on; this starts once it is closed (or tasks are linked early).
-  if (!given || (!finalized && !given.tasks.length)) return null;
+  if (!finalized && !given.tasks.length) return null;
+  const momWaiting = !momData && (finalized || !!given.checked);
   return (
     <>
       <SectionBoundary name="meeting-given">
@@ -86,6 +90,7 @@ export function MeetingFollowUp({
           onMom={refreshMom}
         />
       </SectionBoundary>
+      {momWaiting && <FollowUpSkeleton />}
       {/* Admins and MOM editors once the list is checked (or a draft exists); everyone else once it's final. */}
       {mom &&
         (isAdmin || mom.can_edit
@@ -105,6 +110,28 @@ export function MeetingFollowUp({
           </SectionBoundary>
         )}
     </>
+  );
+}
+
+/** Placeholder while the tasks check (and the MOM) load: about their size, so nothing below moves. */
+function FollowUpSkeleton({ mom = false }: { mom?: boolean }) {
+  const block = (lines: number) => (
+    <section className="rounded-xl border border-line bg-surface p-4" aria-hidden>
+      <Skeleton className="h-4 w-48" />
+      <div className="mt-3 flex flex-col gap-2">
+        {Array.from({ length: lines }, (_, i) => (
+          <Skeleton key={i} className={i % 3 === 2 ? "h-3 w-2/3" : "h-3 w-full"} />
+        ))}
+      </div>
+    </section>
+  );
+  return mom ? (
+    <>
+      {block(2)}
+      {block(9)}
+    </>
+  ) : (
+    block(9)
   );
 }
 

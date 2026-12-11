@@ -64,12 +64,31 @@ export default function MeetingPage() {
       }
     },
   });
+  // The meeting's own parts load together with the meeting itself (the cards below read these same
+  // cache entries), and the page shows once they are all in: a long MOM or the recordings arriving
+  // later would otherwise push everything around while someone is already reading or scrolling.
+  // A slow part never holds the page for more than PARTS_WAIT_MS after the meeting itself.
+  const given = useCachedFetch(`/api/meetings/${id}/given`);
+  const mom = useCachedFetch(`/api/meetings/${id}/mom`);
+  const recs = useCachedFetch(`/api/meetings/${id}/recordings`);
+  const files = useCachedFetch(`/api/meetings/${id}/attachments`);
+  const partsIn = [given, mom, recs, files].every((p) => p.data !== undefined || !!p.error);
+  const [waited, setWaited] = useState(false);
+  const haveMeeting = !!data;
+  useEffect(() => {
+    if (!haveMeeting) return;
+    const t = setTimeout(() => setWaited(true), PARTS_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [haveMeeting]);
   useDocumentTitle(data ? `${data.meeting.title} · FactoTasks` : "Meeting · FactoTasks");
-  if (loading) return <PanelSkeleton />;
+  if (loading || (data && !partsIn && !waited)) return <PanelSkeleton />;
   if (error && !data) return <LoadError title="Couldn't load this meeting" onRetry={refresh} />;
   if (!data) return null;
   return <MeetingScreen pack={data} cacheKey={key} />;
 }
+
+/** Longest the page waits for the meeting's parts after the meeting itself has arrived. */
+const PARTS_WAIT_MS = 1500;
 
 function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string }) {
   const leave = useLeave();
