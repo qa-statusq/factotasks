@@ -17,7 +17,8 @@ import { istDayKey } from "@/lib/ist";
 import { istDate } from "@/lib/time";
 import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
-import { IconPlay, IconSearch, IconPresentation } from "@/components/ui/icons";
+import { IconPlay, IconSearch, IconPresentation, IconChevronRight } from "@/components/ui/icons";
+import Link from "next/link";
 import type { Recording } from "@/lib/types";
 
 
@@ -138,10 +139,30 @@ function RecordingsView() {
           ) : (
             <div className="flex flex-col gap-4">
               {groups.map((g) => (
-                <section key={g.meeting?.id ?? g.items[0].meeting_id} className="overflow-hidden rounded-xl border border-line bg-surface">
+                <section
+                  key={g.meeting?.id ?? g.items[0].meeting_id}
+                  // The whole card opens its meeting — except the controls in it (play, share, rename …), the
+                  // dialogs they open (portals: React bubbles their clicks here, the DOM doesn't contain them)
+                  // and a click that ends a text selection.
+                  onClick={(e) => {
+                    const t = e.target as HTMLElement;
+                    if (!g.meeting || !e.currentTarget.contains(t) || t.closest("button, a, input, textarea, select, label, [role=dialog], [data-no-open]")) return;
+                    if (window.getSelection()?.toString()) return;
+                    router.push(`/meetings/${g.meeting.id}`);
+                  }}
+                  className={`overflow-hidden rounded-xl border border-line bg-surface ${g.meeting ? "cursor-pointer transition-colors hover:border-ink-subtle/40" : ""}`}
+                >
                   <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/80 bg-canvas/50 px-4 py-2.5">
                     <IconPresentation size={15} className="shrink-0" style={g.meeting?.series ? { color: g.meeting.series.color } : undefined} />
-                    <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold text-ink" title={g.meeting?.title}>{g.meeting?.title ?? "Meeting"}</h2>
+                    <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold text-ink" title={g.meeting?.title}>
+                      {g.meeting ? (
+                        <Link href={`/meetings/${g.meeting.id}`} className="hover:text-brand-700 hover:underline">
+                          {g.meeting.title}
+                        </Link>
+                      ) : (
+                        "Meeting"
+                      )}
+                    </h2>
                     <span className="shrink-0 text-[12px] text-ink-subtle">
                       {g.meeting && !g.meeting.title.includes(istDate(g.meeting.held_at)) ? `${istDate(g.meeting.held_at)} · ` : ""}
                       {g.items.length} recording{g.items.length === 1 ? "" : "s"}
@@ -150,6 +171,11 @@ function RecordingsView() {
                       <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-ink-subtle" title={g.items[0].recorder.name}>
                         <Avatar user={g.items[0].recorder} size="xs" /> <span className="min-w-0 truncate">{g.items[0].recorder.name}</span>
                       </span>
+                    )}
+                    {g.meeting && (
+                      <Link href={`/meetings/${g.meeting.id}`} className="inline-flex shrink-0 items-center gap-0.5 text-[12px] font-medium text-brand-700 hover:underline">
+                        Open meeting <IconChevronRight size={13} />
+                      </Link>
                     )}
                   </header>
                   <div className="px-4">
