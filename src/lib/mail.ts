@@ -17,6 +17,8 @@ export class MailError extends Error {
     message: string,
     /** False when retrying can't help (not set up, wrong password, bad address). */
     readonly retry: boolean,
+    /** True when the connection broke AFTER the message was handed over: it may have arrived, so it is never sent again on its own. */
+    readonly maybeSent = false,
   ) {
     super(message);
   }
@@ -75,13 +77,22 @@ export async function sendMail(m: Mail): Promise<void> {
     });
   } catch (e) {
     if (e instanceof MailError) throw e;
-    const err = e as { code?: string; responseCode?: number; message?: string };
+    const err = e as { code?: string; command?: string; responseCode?: number; message?: string };
     // 535 / EAUTH: wrong user or App Password — no retry helps. 5xx on a recipient: a bad address.
     if (err.code === "EAUTH" || err.responseCode === 535) {
       transport = null;
       throw new MailError("The mail account refused the sign-in: check SMTP_USER and the App Password", false);
     }
-    const permanent = typeof err.responseCode === "number" && err.responseCode >= 500 && err.responseCode !== 554;
+    // The server answered with an error, or it failed before the message went over (connecting,
+    // signing in, naming sender / recipients): surely not delivered. A connection that dropped or
+    // timed out without an answer once the message was on its way: it may have been delivered.
+    const answered = typeof err.responseCode === "number";
+    const beforeMessage = /^(CONN|EHLO|HELO|STARTTLS|AUTH|MAIL|RCPT)/i.test(err.command ?? "") || ["EDNS", "EENVELOPE", "ECONFIG"].includes(err.code ?? "");
+    if (!answered && !beforeMessage) {
+      transport = null;
+      throw new MailError("The mail server stopped answering after the email was handed over, so it may have arrived. It won't be sent again on its own: check an inbox on the list before using Send again", false, true);
+    }
+    const permanent = answered && err.responseCode! >= 500 && err.responseCode !== 554;
     throw new MailError(`The email couldn't be sent (${err.message ?? "unknown error"})`, !permanent);
   }
 }

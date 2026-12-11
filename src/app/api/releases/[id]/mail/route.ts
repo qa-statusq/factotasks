@@ -14,7 +14,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   if (denied) return denied;
   const { id } = await params;
   if (!isUuid(id)) return fail("Version not found", 404);
-  const { data, error } = await getSupabase().from("releases").select("status, marked_released_at, mail_sent_at, mail_sent_to, mail_tries, mail_error, app:apps(release_mail_on, release_mail_to)").eq("id", id).maybeSingle();
+  const { data, error } = await getSupabase().from("releases").select("status, marked_released_at, mail_sent_at, mail_sent_to, mail_tries, mail_error, mail_claim, app:apps(release_mail_on, release_mail_to)").eq("id", id).maybeSingle();
   if (error) return /mail_|column/.test(error.message) ? ok({ schema: false }) : serverError(error);
   if (!data) return fail("Version not found", 404);
   const app = (Array.isArray(data.app) ? data.app[0] : data.app) as { release_mail_on: boolean; release_mail_to: string[] | null } | null;
@@ -29,6 +29,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     sent_to: data.mail_sent_to,
     tries: data.mail_tries,
     error: data.mail_error,
+    // A send that started over 5 minutes ago and never finished: it may or may not have arrived.
+    cut_off: !!data.mail_claim && Date.now() - Date.parse(data.mail_claim as string) > 5 * 60_000,
+    // The server dropped the line after taking the message: it may have arrived.
+    maybe_sent: !data.mail_sent_at && /may have arrived/.test((data.mail_error as string | null) ?? ""),
   });
 }
 

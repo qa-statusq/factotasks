@@ -186,10 +186,10 @@ T-n"; app groups show the next
   PostgREST's 1000-row cap with `selectPaged` (lib/supabase.ts).
 - Release emails (062, `lib/release-mail.ts`, `lib/mail.ts`): when a version is marked released (`applyReleased`, so manual and
   store check alike) the app's list (`apps.release_mail_to`, switch `release_mail_on`, Settings tab of the app) gets ONE plain
-  Google-style email (green "is live" panel: confetti, tick and button shine move in Apple Mail, stand still elsewhere) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
+  Google-style email (green "is live" panel: confetti, tick and store-button shine are animated GIFs in public/brand/mail-*.gif, made by `node scripts/make-mail-gifs.mjs` — Gmail plays GIFs, never CSS animation) in Bcc from `SMTP_USER` over SMTP (nodemailer, Gmail App Password; ~500/day on Gmail, ~2,000 on Workspace):
   exact time (marked_released_at, IST; back-dated releases name both days), What's new (store notes), every shipped task grouped
   Features / Fixes / Improvements / Other work, previous version, working days, team, store button. Internal only, no panel links.
-  Once per version (`mail_sent_at`, `mail_claim`); failures retried by the store-check cron (3 tries, 24 h); release sheet shows
+  Once per version: every sender takes `mail_claim` in the DB first (automatic: only when unclaimed, unsent, tries < 3; a claim never released = outcome unknown, never taken over automatically); a dropped line after the message went over = "may have arrived" (`MailError.maybeSent`), never retried; Send again (admin) refused within 10 min of a send and warns when a send was cut off; surely-unsent failures retried by the store-check cron (3 tries, 24 h); release sheet shows
   the status + Send again (admins); "Send a test email to me" on the app's card.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (internal types qa/release/research/marketing never; nothing user-facing = "Bug fixes and performance improvements"; fallback: titles; Android 500 chars), written AUTOMATICALLY on release when none exist (`ensureStoreNotes`, before the chat post and the email; never over hand-written notes); edit / copy in the release sheet; added under the

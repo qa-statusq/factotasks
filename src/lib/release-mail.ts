@@ -16,6 +16,8 @@ import { doneTasksOf, ensureStoreNotes, writeNotes } from "./release-notes";
 
 const SITE = (process.env.PUBLIC_URL?.trim() || "https://factotasks--pf-balance-vspl.asia-southeast1.hosted.app").replace(/\/+$/, "");
 const MAX_TRIES = 3;
+/** "Send again" is refused this soon after a send (double clicks, two admins at once). */
+export const RESEND_COOLDOWN_MS = 10 * 60_000;
 /** The cron only retries versions released this recently (no old releases mailed the day email is switched on). */
 const RETRY_WINDOW_MS = 24 * 3600_000;
 const DAY_SEC = 9 * 3600;
@@ -155,26 +157,11 @@ function facts(d: ReleaseMailData): [string, string][] {
 
 /** The email: subject, HTML (tables + inline styles, so every mail app shows it the same) and plain text. */
 /**
- * The celebration panel's motion (Apple Mail plays it; Gmail / Outlook show the same panel standing still).
- * Everything moving uses transform only, so a client that ignores the styles keeps the same layout:
- * the confetti is a still strip of coloured pieces, the tick a plain green circle, the shine span empty.
+ * The celebration panel's motion is three small animated GIFs (public/brand/mail-*.gif, made by
+ * scripts/make-mail-gifs.mjs): Gmail, Apple Mail and Outlook web/phone play GIFs, while CSS animation
+ * only runs in Apple Mail. Outlook on Windows shows each GIF's first frame, drawn to read as finished.
  */
-const CONFETTI_COLORS = ["#34a853", "#fbbc04", "#4285f4", "#ea4335", "#34a853", "#fbbc04", "#4285f4", "#ea4335", "#34a853", "#fbbc04"];
-const CONFETTI = CONFETTI_COLORS.map(
-  (c, i) => `<span class="ftc" style="display:inline-block;width:7px;height:10px;margin:2px 0 0 ${i ? 44 : 6}px;border-radius:2px;background:${c};animation-delay:${((i * 0.37) % 2.4).toFixed(2)}s"></span>`,
-).join("");
-const MOTION_CSS = [
-  "@keyframes ftfall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(190px) rotate(320deg)}}",
-  "@keyframes ftpop{0%,12%{transform:scale(.4);opacity:0}32%{transform:scale(1.12);opacity:1}42%,100%{transform:scale(1);opacity:1}}",
-  "@keyframes ftshine{0%{left:-60%}55%,100%{left:130%}}",
-  "@media (prefers-reduced-motion:no-preference){",
-  ".ftc{animation:ftfall 3s linear infinite}",
-  ".ftk{animation:ftpop 3s ease-out infinite}",
-  ".ftbtn{position:relative;overflow:hidden}",
-  ".ftsh{position:absolute;top:0;bottom:0;width:40%;background:rgba(255,255,255,.35);transform:skewX(-20deg);animation:ftshine 2.8s ease-in-out infinite}",
-  "}",
-  "@media (max-width:480px){.ftk-cell,.ftt-cell{display:block!important;width:100%!important}.ftt-cell{padding-top:14px!important}}",
-].join("");
+const MAIL_CSS = "@media (max-width:480px){.ftk-cell,.ftt-cell{display:block!important;width:100%!important}.ftt-cell{padding-top:14px!important}}";
 
 export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } = {}): { subject: string; html: string; text: string } {
   const title = `${d.app} ${d.version} is now live on ${STORE[d.platform]}`;
@@ -184,7 +171,7 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
   const rule = `<tr><td style="padding:28px 0"><div style="height:1px;line-height:1px;background:#e8eaed">&nbsp;</div></td></tr>`;
   const h2 = (s: string) => `<div style="font-size:15px;font-weight:600;color:#202124">${esc(s)}</div>`;
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title><style>${MOTION_CSS}</style></head>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title><style>${MAIL_CSS}</style></head>
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${esc(releasedLine(d))} ${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} included.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff"><tr><td align="center" style="padding:36px 20px 40px">
@@ -192,13 +179,14 @@ export function renderReleaseMail(d: ReleaseMailData, opts: { test?: boolean } =
 <tr><td style="padding:0 0 36px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="padding-right:8px;vertical-align:middle"><img src="${SITE}/brand/icon-192.png" width="24" height="24" alt="" style="display:block;border:0;border-radius:6px"></td>
 <td style="vertical-align:middle;font-size:15px;color:#5f6368">FactoTasks</td></tr></table></td></tr>
-<tr><td style="padding:0"><div class="ftb" style="background:#e6f4ea;border-radius:12px;padding:0 24px 24px;overflow:hidden">
-<div style="height:14px;line-height:0;font-size:0;white-space:nowrap">${CONFETTI}</div>
+<tr><td style="padding:0"><div style="background:#e6f4ea;border-radius:12px;overflow:hidden">
+<img src="${SITE}/brand/mail-confetti.gif" width="560" alt="" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:12px 12px 0 0">
+<div style="padding:4px 24px 24px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td class="ftk-cell" width="60" style="width:60px;padding-top:8px;vertical-align:top"><div class="ftk" style="width:40px;height:40px;border-radius:20px;background:#137333;color:#ffffff;font-size:22px;font-weight:700;line-height:40px;text-align:center">&#10003;</div></td>
-<td class="ftt-cell" style="padding-top:8px;vertical-align:top"><div style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</div>
+<td class="ftk-cell" width="64" style="width:64px;vertical-align:top"><img src="${SITE}/brand/mail-tick.gif" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0"></td>
+<td class="ftt-cell" style="vertical-align:top;padding-top:4px"><div style="font-size:24px;line-height:1.35;font-weight:500;color:#202124">${esc(title)}</div>
 <div style="padding-top:8px;font-size:14px;line-height:1.6;color:#3c4043">${esc(releasedLine(d))}</div></td>
-</tr></table></div></td></tr>
+</tr></table></div></div></td></tr>
 ${
   d.notes.length
     ? `${rule}<tr><td>${h2("What's new")}<ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:#3c4043">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></td></tr>`
@@ -221,7 +209,7 @@ ${rule}<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border
     .join("")}</table></td></tr>
 ${
   d.storeUrl
-    ? `<tr><td style="padding-top:30px"><a class="ftbtn" href="${esc(d.storeUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}<span class="ftsh"></span></a></td></tr>`
+    ? `<tr><td style="padding-top:30px"><a href="${esc(d.storeUrl)}" style="display:inline-block;background-color:#1a73e8;background-image:url('${SITE}/brand/mail-shine.gif');background-position:center center;background-repeat:no-repeat;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 22px;border-radius:4px">Open in ${d.platform === "android" ? "Google Play" : "App Store"}</a></td></tr>`
     : ""
 }
 <tr><td style="padding-top:40px;font-size:12px;line-height:1.6;color:#80868b">You are receiving this as part of the ${esc(d.app)} release list.<br>© ${fmt(d.markedAt, { year: "numeric" })} Version Systems Pvt Ltd</td></tr>
@@ -253,34 +241,42 @@ export type SendResult = { sent: number } | { skipped: string } | { error: strin
 export async function sendReleaseMail(releaseId: string, opts: { force?: boolean } = {}): Promise<SendResult> {
   if (!mailReady()) return { skipped: "Email isn't set up" };
   const sb = getSupabase();
-  const { data: app } = await sb.from("releases").select("mail_sent_at, mail_tries, app:apps(release_mail_on, release_mail_to)").eq("id", releaseId).maybeSingle();
+  const { data: app } = await sb.from("releases").select("mail_sent_at, mail_tries, mail_claim, app:apps(release_mail_on, release_mail_to)").eq("id", releaseId).maybeSingle();
   if (!app) return { skipped: "Version not found" };
   const a = (Array.isArray(app.app) ? app.app[0] : app.app) as { release_mail_on: boolean; release_mail_to: string[] | null } | null;
   if (!opts.force && (app.mail_sent_at || !a?.release_mail_on)) return { skipped: app.mail_sent_at ? "Already sent" : "Release emails are off for this app" };
   if (!(a?.release_mail_to ?? []).some(isEmail)) return { skipped: "Nobody is on this app's release list" };
-  // Claim: one sender at a time (two instances, a cron run and a manual mark at once).
-  const stale = new Date(Date.now() - 5 * 60_000).toISOString();
-  let claim = sb.from("releases").update({ mail_claim: new Date().toISOString() }).eq("id", releaseId).or(`mail_claim.is.null,mail_claim.lt.${stale}`);
-  if (!opts.force) claim = claim.is("mail_sent_at", null);
+  if (opts.force && app.mail_sent_at && Date.now() - Date.parse(app.mail_sent_at as string) < RESEND_COOLDOWN_MS) {
+    return { skipped: "It was sent a few minutes ago. Wait 10 minutes before sending it again" };
+  }
+  // Claim — the one guard every sender passes, in the database, so two instances, the cron and a
+  // manual mark can never both send: the row is taken only while nobody holds it and (automatic
+  // sends) nothing was sent. A claim that was never let go means a send whose outcome is unknown
+  // (the server stopped mid-send): automatic sends never take it over; only "Send again" by an
+  // admin may, and only after 10 minutes.
+  let claim = sb.from("releases").update({ mail_claim: new Date().toISOString() }).eq("id", releaseId);
+  claim = opts.force
+    ? claim.or(`mail_claim.is.null,mail_claim.lt.${new Date(Date.now() - RESEND_COOLDOWN_MS).toISOString()}`)
+    : claim.is("mail_claim", null).is("mail_sent_at", null).lt("mail_tries", MAX_TRIES);
   const { data: got, error: claimErr } = await claim.select("id");
   if (claimErr) return { error: claimErr.message };
-  if (!got?.length) return { skipped: "Already being sent" };
+  if (!got?.length) return { skipped: app.mail_claim ? "It is being sent, or a send was cut off. Check an inbox before using Send again" : "Already sent" };
+  let d: ReleaseMailData;
   try {
     // "What's new" is written once, at release: only the FIRST email may still write it (a retry when
     // the release step was cut short). "Send again" never does, so notes someone cleared stay cleared.
     if (!opts.force && !app.mail_sent_at) await ensureStoreNotes(releaseId).catch((e) => console.error("[release-mail] notes:", e));
-    const d = await releaseMailData(releaseId);
-    if (!d) {
+    const data = await releaseMailData(releaseId);
+    if (!data) {
       await sb.from("releases").update({ mail_claim: null }).eq("id", releaseId);
       return { skipped: "This version isn't released" };
     }
-    const m = renderReleaseMail(d);
-    await sendMail({ to: [mailFrom()!], bcc: d.to, ...m });
-    await sb.from("releases").update({ mail_sent_at: new Date().toISOString(), mail_sent_to: d.to.length, mail_error: null, mail_claim: null }).eq("id", releaseId);
-    return { sent: d.to.length };
+    d = data;
+    await sendMail({ to: [mailFrom()!], bcc: d.to, ...renderReleaseMail(d) });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    const giveUp = e instanceof MailError && !e.retry;
+    const maybeSent = e instanceof MailError && e.maybeSent;
+    const giveUp = maybeSent || (e instanceof MailError && !e.retry);
     await sb
       .from("releases")
       .update({ mail_tries: giveUp ? MAX_TRIES : (app.mail_tries ?? 0) + 1, mail_error: msg.slice(0, 500), mail_claim: null })
@@ -288,6 +284,16 @@ export async function sendReleaseMail(releaseId: string, opts: { force?: boolean
     console.error("[release-mail]", releaseId, msg);
     return { error: msg };
   }
+  // Sent: record it. A failed write is tried again; if it never lands the claim stays held, so
+  // nothing automatic sends it a second time (the status then reads "cut off").
+  const at = new Date().toISOString();
+  for (let i = 0; i < 4; i++) {
+    const { error } = await sb.from("releases").update({ mail_sent_at: at, mail_sent_to: d.to.length, mail_error: null, mail_tries: 0, mail_claim: null }).eq("id", releaseId);
+    if (!error) return { sent: d.to.length };
+    await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+  }
+  console.error("[release-mail]", releaseId, "sent, but couldn't record it");
+  return { sent: d.to.length };
 }
 
 /** A test email to one person, built from the app's newest released version (or a short sample). */
@@ -324,6 +330,7 @@ export async function retryReleaseMails(deadline: number): Promise<number> {
     .select("id")
     .eq("status", "released")
     .is("mail_sent_at", null)
+    .is("mail_claim", null)
     .lt("mail_tries", MAX_TRIES)
     .gte("marked_released_at", since)
     .order("marked_released_at", { ascending: false })

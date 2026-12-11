@@ -60,14 +60,12 @@ describe("renderReleaseMail", () => {
     expect(renderReleaseMail(base, { test: true }).subject).toMatch(/^\[Test\] /);
   });
 
-  it("has the celebration panel; motion only through classes, so still clients keep the layout", () => {
+  it("has the celebration panel: the motion is GIFs (Gmail plays those), never CSS animation", () => {
     const { html } = renderReleaseMail(base);
-    expect(html).toContain("@keyframes ftfall");
-    expect(html).toContain("prefers-reduced-motion:no-preference");
-    expect(html.match(/class="ftc"/g)?.length).toBe(10);
-    expect(html).toContain('class="ftk"');
-    // no animation or positioning written inline: a client that drops <style> shows a plain panel
-    expect(html).not.toMatch(/style="[^"]*(animation:|position:)/);
+    expect(html).toContain("/brand/mail-confetti.gif");
+    expect(html).toContain("/brand/mail-tick.gif");
+    expect(html).toContain("/brand/mail-shine.gif");
+    expect(html).not.toMatch(/@keyframes|animation:/);
   });
 });
 
