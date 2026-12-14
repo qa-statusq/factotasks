@@ -1,5 +1,7 @@
 import { getSupabase, selectPaged } from "./supabase";
 import { notifyUsers } from "./notify";
+import { countReleaseRequests } from "./release-requests";
+import { countTaskEdits } from "./task-edits";
 import { notifyPrefKey } from "./notify-kinds";
 import { istDayStartUtc, shiftYmd } from "./ist";
 import { dateTimeParts } from "./time";
@@ -104,7 +106,7 @@ export async function buildMyDay(today: string, staleTeam: { count: number; days
   const ids = new Set(users.map((u) => u.id));
   const anyAdmin = users.some((u) => u.role === "admin");
 
-  const [tasksRes, holdRes, taskReqRes, relReqRes, meetingsRes, settings] = await Promise.all([
+  const [tasksRes, holdRes, taskReqRes, relReqRes, newRelReqs, taskEdits, meetingsRes, settings] = await Promise.all([
     // Page by page: PostgREST cuts an answer at 1000 rows without an error (overdue counts would come up short).
     selectPaged(
       (from, to) =>
@@ -121,6 +123,8 @@ export async function buildMyDay(today: string, staleTeam: { count: number; days
     anyAdmin ? sb.from("tasks").select("id", { count: "exact", head: true }).eq("status", "on_hold") : Promise.resolve({ count: 0 }),
     anyAdmin ? sb.from("tasks").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0 }),
     anyAdmin ? sb.from("releases").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0 }),
+    anyAdmin ? countReleaseRequests() : Promise.resolve(0),
+    anyAdmin ? countTaskEdits() : Promise.resolve(0),
     sb.from("meetings").select("id, title, held_at, series_id").gte("held_at", dayStart).lt("held_at", dayEnd).order("held_at").limit(50),
     getSettings(),
   ]);
@@ -159,7 +163,7 @@ export async function buildMyDay(today: string, staleTeam: { count: number; days
   const mentions = await mentionChats(ids, settings.chat_access === "off" ? null : settings.chat_access);
 
   const team: TeamFacts = { onHold: holdRes.count ?? 0, overdue: teamOverdue, stale: staleTeam.count, staleDays: staleTeam.days };
-  const approvals = (taskReqRes.count ?? 0) + (relReqRes.count ?? 0);
+  const approvals = (taskReqRes.count ?? 0) + (relReqRes.count ?? 0) + newRelReqs + taskEdits;
   const out: MyDayMessage[] = [];
   for (const u of users) {
     const d = due.get(u.id);

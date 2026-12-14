@@ -9,7 +9,7 @@ import type { TaskOwnership } from "./task-access";
 import type { TaskCard } from "./types";
 import { parseZohoIds } from "./zoho";
 
-interface TaskPatch {
+export interface TaskPatch {
   title?: string;
   description?: string | null;
   type?: string;

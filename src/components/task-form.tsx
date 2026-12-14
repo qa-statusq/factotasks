@@ -13,6 +13,7 @@ import { prettyDate } from "@/components/release-format";
 import { LabelChip, AppTile, ZohoChip } from "@/components/ui/task-chips";
 import { Spinner, LoadError } from "@/components/ui/misc";
 import { useSession } from "@/components/providers/session-provider";
+import { useNeedsApproval } from "@/lib/use-policy";
 import { useToast } from "@/components/ui/toast";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
@@ -305,8 +306,10 @@ export function TaskFormSheet({
     prune(targets.length ? targets : ids.map((app_id) => ({ app_id, platform: "android" as const })));
   };
   const [due, setDue] = useState(initial?.due_date ?? "");
-  // A due date, once set, is the admins' to move (the server enforces it too): members may add one, not change it.
-  const dueLocked = mode === "edit" && !!initial?.due_date && me?.role !== "admin";
+  // A member's edit goes to an admin for approval (068) — then the due date may be asked for too.
+  const editAsks = useNeedsApproval() && mode === "edit";
+  // Saved at once, a due date, once set, is the admins' to move (the server enforces it too): members may add one, not change it.
+  const dueLocked = mode === "edit" && !!initial?.due_date && me?.role !== "admin" && !editAsks;
   const [labels, setLabels] = useState<string[]>(initial?.labels ?? []);
   const [labelDraft, setLabelDraft] = useState("");
   const [zoho, setZoho] = useState<string[]>(initial?.zoho_ids ?? []);
@@ -480,7 +483,7 @@ export function TaskFormSheet({
         </Button>
       )}
       <Button onClick={() => void run("primary")} disabled={!!busy}>
-        {busy === "primary" ? <Spinner /> : mode === "create" ? "Create task" : "Save changes"}
+        {busy === "primary" ? <Spinner /> : mode === "create" ? "Create task" : editAsks ? "Send for approval" : "Save changes"}
       </Button>
     </div>
   );
@@ -488,7 +491,7 @@ export function TaskFormSheet({
   return (
     <Sheet
       title={mode === "create" ? "New task" : "Edit task"}
-      description={mode === "create" ? "Describe the work, pick where it ships and who's on it." : "Status is changed from the task page, not here."}
+      description={mode === "create" ? "Describe the work, pick where it ships and who's on it." : editAsks ? "Your changes go to an admin for approval; the task stays as it is until they approve. Status is changed from the task page." : "Status is changed from the task page, not here."}
       onClose={close}
       footer={footer}
     >

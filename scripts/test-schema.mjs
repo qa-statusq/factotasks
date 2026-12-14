@@ -959,5 +959,40 @@ console.log("\n— panel posts (066) —");
   assert(p.kind === "system" && p.post === true && p.task_numbers.length === 1, "a post is a system line with its T-numbers (066)");
 }
 
+console.log("\n— release requests (067) —");
+{
+  const app = await one("select a.id, m.user_id from apps a join app_members m on m.app_id = a.id limit 1");
+  const rel = await one("select id from releases where app_id = $1 limit 1", [app.id]);
+  const ins = (kind, releaseId, version) => db.query("insert into release_requests (kind, app_id, release_id, platform, version_name, requested_by) values ($1, $2, $3, 'android', $4, $5)", [kind, app.id, releaseId, version, app.user_id]);
+  await ins("create", null, "9.9.9-req");
+  let code = null;
+  try { await ins("create", null, "9.9.9-req"); } catch (e) { code = e.code; }
+  assert(code === "23505", "one waiting new version per app, platform and name (067)");
+  code = null;
+  try { await ins("create", rel?.id ?? null, "9.9.8-req"); } catch (e) { code = e.code; }
+  assert(code === "23514" || !rel, "a new-version request has no release (067)");
+  if (rel) {
+    await ins("edit", rel.id, "x");
+    code = null;
+    try { await ins("edit", rel.id, "x"); } catch (e) { code = e.code; }
+    assert(code === "23505", "one waiting task change per release (067)");
+  }
+  const priv = await one("select has_table_privilege('anon','release_requests','select') a");
+  assert(priv.a === false, "release requests are closed to the public API (067)");
+  await db.query("delete from release_requests");
+}
+
+console.log("\n— task edit requests (068) —");
+{
+  const t = await one("select id, created_by from tasks where created_by is not null limit 1");
+  await db.query("insert into task_edit_requests (task_id, patch, requested_by) values ($1, '{\"title\":\"x\"}', $2)", [t.id, t.created_by]);
+  let code = null;
+  try { await db.query("insert into task_edit_requests (task_id, patch, requested_by) values ($1, '{}', $2)", [t.id, t.created_by]); } catch (e) { code = e.code; }
+  assert(code === "23505", "one waiting edit per task (068)");
+  const priv = await one("select has_table_privilege('anon','task_edit_requests','select') a");
+  assert(priv.a === false, "task edits are closed to the public API (068)");
+  await db.query("delete from task_edit_requests");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

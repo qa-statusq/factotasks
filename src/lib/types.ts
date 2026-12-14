@@ -150,6 +150,8 @@ export interface TaskDetail extends TaskCard {
   attachments: TaskAttachment[];
   /** (065) Large files the storage cleanup removed long after the task closed (names only). */
   removed_files?: { id: string; file_name: string; size_bytes: number; removed_at: string }[];
+  /** (068) A member's edit waiting for an admin, old → new per field. */
+  pending_edit?: TaskEditRequest | null;
   meeting_notes: TaskMeetingNote[];
   /** Meetings this task is pinned to, newest first. */
   meetings: TaskMeetingLink[];
@@ -212,6 +214,44 @@ export interface Release {
   requested_by: UserBrief | null;
   requested_at: string | null;
   request_note: string | null;
+}
+
+/** A member's new version, or change to a version's task list, waiting for an admin (067). */
+/** One field of a waiting task edit: what it is now → what was asked (068). */
+export interface TaskEditChange {
+  field: string;
+  label: string;
+  kind: "text" | "date" | "list";
+  from: string | string[] | null;
+  to: string | string[] | null;
+}
+
+/** A member's edit to a task waiting for an admin (068). */
+export interface TaskEditRequest {
+  task: TaskCard;
+  changes: TaskEditChange[];
+  note: string | null;
+  requested_by: UserBrief | null;
+  requested_at: string;
+}
+
+export interface ReleaseRequest {
+  id: string;
+  kind: "create" | "edit";
+  app: { id: string; name: string; color: string; icon_url: string | null } | null;
+  platform: "android" | "ios";
+  version_name: string;
+  /** create: the fields asked for. */
+  fields: { build_number?: string | null; status?: Release["status"]; planned_date?: string | null; description?: string | null; notes?: string | null };
+  /** The full task list asked for. */
+  tasks: ReleaseTaskLite[];
+  /** edit: the version as it is now, and what the request adds / takes out. */
+  release: Release | null;
+  added: ReleaseTaskLite[];
+  removed: ReleaseTaskLite[];
+  note: string | null;
+  requested_by: UserBrief | null;
+  requested_at: string;
 }
 
 export interface ReleaseTaskLite {

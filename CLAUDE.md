@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-066 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-068 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -234,6 +234,16 @@ T-n"; app groups show the next
   verified (browsers can't force the "share system audio" toggle); silence/ended warnings while recording.
 - A released version shows in ONE meeting: the one whose window holds `releases.marked_released_at` (042, set by trigger;
   `released_at` is the release day, often back-dated), or while it still carries an open task of that meeting.
+- Release requests (067, `lib/release-requests.ts`, `/api/release-requests`): under any approval policy but "none" a MEMBER's new
+  version, or change to a version's task list, goes to `release_requests` (nothing created / relinked yet); version name, code,
+  dates and notes still save at once. Approvals lists each in full (fields, every task with description + status; edits as
+  adds / takes out); approve runs `createRelease` / `setReleaseTasks` as an admin's own save (claimed by deleting the row, put
+  back if it fails); send back / withdraw drop it. Without 067 the older path applies (below).
+- Task edit requests (068, `lib/task-edits.ts`, `/api/task-edits`): under any approval policy but "none" a MEMBER's edit of a task
+  (any field, apps, people) goes to `task_edit_requests` (one per task, a newer edit merges in; only fields that really differ are
+  kept) and the task stays as it is. Approvals and the task page show each field Now → Asked for (`components/edit-changes.tsx`
+  ChangeTable, names resolved); approve replays it as the admin's save (`applyTaskEdit`, same code as a direct save), row claimed by
+  delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

@@ -3,14 +3,14 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
-import { isUuid } from "@/lib/validate";
-import { STATUS_META, isTaskStatus, taskRef } from "@/lib/domain";
-import { resyncShipStatus } from "@/lib/releases";
-import { taskPatch, validateTaskRefs, syncTargets, loadOwnership, loadCard, involved, syncGeneralApps, autoOrigin, meetingNotHeldYet } from "@/lib/tasks";
+import { cleanText, isUuid } from "@/lib/validate";
+import { LIMITS, taskRef } from "@/lib/domain";
+import { applyTaskEdit, fileTaskEdit, editsMissing, listTaskEdits } from "@/lib/task-edits";
+import { taskPatch, validateTaskRefs, loadOwnership, loadCard, involved, autoOrigin, meetingNotHeldYet } from "@/lib/tasks";
 import { canSeeTask, visibleAppIds } from "@/lib/visibility";
 import { deleteFile } from "@/lib/google-drive";
 import { canApprove, canChangeStatus, canDeleteTask, canEditTask } from "@/lib/task-access";
-import { adminIds, notifyUsers } from "@/lib/notify";
+import { notifyUsers } from "@/lib/notify";
 import { getSettings } from "@/lib/settings";
 import { displayName } from "@/lib/name";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
@@ -61,6 +61,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     // (065) Files the storage cleanup removed: their names stay on the task. Allowed to fail (before 065).
     sb.from("task_removed_files").select("attachment_id, file_name, size_bytes, removed_at").eq("task_id", id).order("removed_at", { ascending: true }).limit(200),
   ]);
+  // (068) A member's edit waiting for an admin: old → new per field. Allowed to fail (before 068).
+  const pendingEdit = await listTaskEdits(id).then((l) => l[0] ?? null).catch(() => null);
   if (main.error) return serverError(main.error);
   if (!main.data || !visible) return fail("Task not found", 404);
   for (const r of [log, comments, attachments, notes, pins]) if (r.error) return serverError(r.error);
@@ -97,6 +99,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
       created_at: r.created_at as string,
       uploaded_by: embeddedUser(r.uploader),
     })),
+    pending_edit: pendingEdit,
     removed_files: removedFiles.error ? [] : (removedFiles.data || []).map((r) => ({ id: r.attachment_id as string, file_name: r.file_name as string, size_bytes: Number(r.size_bytes ?? 0), removed_at: r.removed_at as string })),
     meeting_notes: (notes.data || []).filter((r) => { const mt = embedded<{ id?: string; series_id?: string | null }>(r.meeting); return inSeries(mt?.series_id, mt?.id); }).map((r) => ({
       id: r.id as string,
@@ -143,9 +146,11 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const b = await readJsonObject(req);
   const v = taskPatch(b, true);
   if ("error" in v) return fail(v.error);
-  // A due date, once set, is the admins' to move: a member may add one to a task
-  // that has none, never change or clear it. (Resending the same date is fine.)
-  if (u.role !== "admin" && "due_date" in v.patch && own.due_date && v.patch.due_date !== own.due_date) {
+  // A member's edit waits for an admin under any approval policy but "none" (068).
+  const asks = u.role !== "admin" && (await getSettings(true)).approval_policy.mode !== "none";
+  // Saved at once, a due date, once set, is the admins' to move: a member may add one to a task
+  // that has none, never change or clear it. (Resending the same date is fine.) As a request, an admin decides.
+  if (!asks && u.role !== "admin" && "due_date" in v.patch && own.due_date && v.patch.due_date !== own.due_date) {
     return fail("Only an admin can change the due date once it is set", 403);
   }
   if (Object.keys(v.patch).length === 0 && !v.assignees) return fail("Nothing to update");
@@ -168,62 +173,26 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const refErr = await validateTaskRefs(v.patch, v.assignees, { id }, await visibleAppIds(u));
   if (refErr) return fail(refErr);
 
-  const sb = getSupabase();
-  const { targets, general_app_ids, ...cols } = v.patch;
-  if (Object.keys(cols).length) {
-    const { error } = await sb.from("tasks").update(cols).eq("id", id);
-    if (error) return serverError(error);
-  }
-  // Becoming an app task clears its general apps; becoming a general task about apps clears its targets.
-  let added: string[] = [];
-  try {
-    if (targets) await syncTargets(id, targets);
-    if (general_app_ids) await syncGeneralApps(id, targets?.length ? [] : general_app_ids);
-    else if (targets?.length) await syncGeneralApps(id, []);
-    if (general_app_ids?.length && !targets) await syncTargets(id, []);
-    if (v.assignees) {
-      const next = new Set(v.assignees);
-      const cur = new Set(own.assignee_ids);
-      added = [...next].filter((x) => !cur.has(x));
-      const removed = [...cur].filter((x) => !next.has(x));
-      if (removed.length) {
-        const { error: e } = await sb.from("task_assignees").delete().eq("task_id", id).in("user_id", removed);
-        if (e) throw e;
-      }
-      if (added.length) {
-        const { error: e } = await sb.from("task_assignees").upsert(added.map((uid) => ({ task_id: id, user_id: uid, assigned_by: u.uid })), { onConflict: "task_id,user_id", ignoreDuplicates: true });
-        if (e) throw e;
-      }
+  if (asks) {
+    try {
+      const waiting = await fileTaskEdit(u, id, own, v.patch, v.assignees, cleanText(b.note, LIMITS.note) || null);
+      if (!waiting) return fail("Nothing to update");
+      return memberJson(u, { task: await loadCard(id), pending: true, fields: waiting });
+    } catch (e) {
+      if (!editsMissing(e)) return serverError(e);
+      // Without 068: saved at once, as before.
     }
+  }
+
+  let card: TaskCard | null;
+  let fields: string[];
+  try {
+    ({ card, fields } = await applyTaskEdit(u, id, own, v.patch, v.assignees));
   } catch (e) {
     // A part of the edit that failed must not come back as saved.
     return serverError(e);
   }
-  // Apps changed: a removed app may have been a shipped one, so Partly released / Done that
-  // shipping set is re-derived from what the task ships on now.
-  // A member's edit never applies a move the approval policy guards: it is filed as a request.
-  const resynced = targets || general_app_ids?.length
-    ? await resyncShipStatus([id], u, "apps changed", u.role === "admin" ? {} : { policy: (await getSettings(true)).approval_policy })
-    : [];
-  const asked = resynced.find((r) => r.requested);
-  const card = await loadCard(id);
-  const actor = displayName(u.firstName, u.lastName) || u.email;
-  const fields = [...Object.keys(v.patch), ...(v.assignees ? ["assignees"] : [])];
-  after(async () => {
-    await logActivity({ action: "task.update", entityType: "task", entityId: id, summary: `Edited ${taskRef(own.number)} (${fields.join(", ")})`, metadata: { number: own.number } });
-    if (asked && isTaskStatus(asked.to)) {
-      await notifyUsers({
-        userIds: await adminIds(),
-        kind: "task.requested",
-        taskId: id,
-        actorId: u.uid,
-        message: `${actor} wants ${taskRef(own.number)} “${own.title}” marked ${STATUS_META[asked.to].label} — needs your approval`,
-      });
-    }
-    if (added.length) {
-      await notifyUsers({ userIds: added, kind: "task.assigned", taskId: id, actorId: u.uid, message: `${actor} assigned you ${taskRef(own.number)} “${own.title}”` });
-    }
-  });
+  after(() => logActivity({ action: "task.update", entityType: "task", entityId: id, summary: `Edited ${taskRef(own.number)} (${fields.join(", ")})`, metadata: { number: own.number } }));
   return memberJson(u, { task: card });
 }
 

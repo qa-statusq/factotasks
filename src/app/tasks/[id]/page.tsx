@@ -17,6 +17,7 @@ import { PriorityBadge, TypeBadge, PlatformBadge, LabelChip, TargetChips, Releas
 import { DueChip } from "@/components/task-list";
 import { StatusMenu } from "@/components/status-menu";
 import { TaskFormSheet, type TaskFormValues } from "@/components/task-form";
+import { ChangeTable } from "@/components/edit-changes";
 import { TaskAttachments } from "@/components/task-attachments";
 import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
@@ -147,8 +148,16 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
       setEditing(false);
       return null;
     }
-    const { ok, data } = await postJson<{ task?: TaskDetail; error?: string }>(cacheKey, changed, "PATCH");
+    const { ok, data } = await postJson<{ task?: TaskDetail; error?: string; pending?: boolean }>(cacheKey, changed, "PATCH");
     if (!ok) return data?.error || "Couldn't save the task.";
+    // A member's edit waits for an admin (068): the task stays as it is meanwhile.
+    if (data?.pending) {
+      toast("Sent for approval", "info", "An admin will see each change (now → asked for). The task updates once they approve.");
+      setEditing(false);
+      mutate(cacheKey);
+      mutate("/api/notifications?limit=1");
+      return null;
+    }
     toast("Saved");
     setEditing(false);
     if (data?.task) {
@@ -226,6 +235,7 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
       </div>
 
       {pending && <RequestBanner task={task} isAdmin={isAdmin} iRequested={iRequested} cacheKey={cacheKey} />}
+      {task.pending_edit && <EditRequestBanner task={task} isAdmin={isAdmin} cacheKey={cacheKey} />}
       <PendingReleaseBanner task={task} />
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -292,6 +302,69 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
       {editing && (
         <TaskFormSheet mode="edit" initial={editInitial ?? undefined} onClose={() => setEditing(false)} onSubmit={save} />
       )}
+    </div>
+  );
+}
+
+/** A member's edit waiting for an admin: each change, now → asked for; approve / send back / withdraw here too. */
+function EditRequestBanner({ task, isAdmin, cacheKey }: { task: TaskDetail; isAdmin: boolean; cacheKey: string }) {
+  const { toast } = useToast();
+  const { prompt, confirm } = useDialog();
+  const { me } = useSession();
+  const [busy, setBusy] = useState<string | null>(null);
+  const edit = task.pending_edit!;
+  const who = edit.requested_by ? [edit.requested_by.first_name, edit.requested_by.last_name].filter(Boolean).join(" ") || edit.requested_by.email : "Someone";
+  const mine = edit.requested_by?.id === me?.id;
+
+  async function act(action: "approve" | "reject" | "withdraw") {
+    if (busy) return;
+    let note: string | null = null;
+    if (action === "reject") {
+      note = await prompt({ title: `Send the edit of ${taskRef(task.number)} back`, message: "Tell them what to fix (optional).", placeholder: "e.g. Keep the due date as it is", confirmLabel: "Send back" });
+      if (note === null) return;
+    }
+    if (action === "withdraw" && !(await confirm({ title: "Withdraw your edit?", message: "The task stays as it is." }))) return;
+    setBusy(action);
+    const { ok, data } = await postJson<{ error?: string }>(`/api/task-edits/${task.id}`, { action, note });
+    setBusy(null);
+    if (ok) {
+      toast(action === "approve" ? "Edit approved" : action === "reject" ? "Edit sent back" : "Edit withdrawn");
+      mutate(cacheKey);
+      refreshTaskViews();
+      mutate("/api/task-edits");
+      mutate("/api/notifications?limit=1");
+    } else toast(data?.error || "Failed", "error");
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 break-words text-sm text-ink">
+          <b>{who}</b> wants to edit this task
+          <span className="text-ink-subtle">
+            {" "}
+            · <When iso={edit.requested_at} />
+          </span>
+          {!isAdmin && <div className="mt-0.5 text-xs text-ink-subtle">An admin reviews it; the task changes once approved.</div>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {isAdmin ? (
+            <>
+              <Button size="sm" variant="secondary" onClick={() => act("reject")} disabled={!!busy}>
+                {busy === "reject" ? <Spinner /> : "Send back"}
+              </Button>
+              <Button size="sm" onClick={() => act("approve")} disabled={!!busy}>
+                {busy === "approve" ? <Spinner /> : "Approve edit"}
+              </Button>
+            </>
+          ) : mine ? (
+            <Button size="sm" variant="secondary" onClick={() => act("withdraw")} disabled={!!busy}>
+              {busy === "withdraw" ? <Spinner /> : "Withdraw"}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <ChangeTable changes={edit.changes} className="bg-surface" />
     </div>
   );
 }

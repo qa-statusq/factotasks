@@ -31,7 +31,17 @@ export function invalidateReleases(appId?: string) {
 }
 
 /** What a save that ships the version did, as one toast. */
-export function reportSave(toast: ReturnType<typeof useToast>["toast"], res: { mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[] } | null, version: string, fallback: string) {
+export function reportSave(toast: ReturnType<typeof useToast>["toast"], res: { mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[]; pending?: boolean; tasks_requested?: boolean } | null, version: string, fallback: string) {
+  // A member's new version waits for an admin: nothing is created until they approve.
+  if (res?.pending) {
+    toast(`v${version} sent for approval`, "info", "An admin will review it with its tasks. It appears in the releases once approved.");
+    return;
+  }
+  // A member changed the task list: that part waits; the other changes (version name, code…) are saved.
+  if (res?.tasks_requested) {
+    toast(`v${version} — task changes sent for approval`, "info", res.mode === "requested" ? "Marking it released waits for an admin too." : "Your other changes are saved. The task list changes once an admin approves.");
+    return;
+  }
   // A member unticked a task that already shipped in this version: only an admin can take it out.
   if (res?.kept?.length) {
     toast(`v${version} saved`, "info", `Still in this version (already shipped — only an admin can remove it): ${res.kept.join(", ")}.`);

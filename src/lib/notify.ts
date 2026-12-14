@@ -72,6 +72,7 @@ const TITLE_FOR: Record<string, string> = {
   "task.mom": "Meeting note",
   "meeting.note": "Meeting note",
   "release.requested": "Release approval needed",
+  "release.approved": "Release approved",
   "release.rejected": "Release sent back",
   "release.released": "Released",
   "release.store_ahead": "New version on the store",

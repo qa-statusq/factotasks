@@ -12,7 +12,7 @@ import { sendReleaseMail } from "./release-mail";
 import { needsApproval } from "./settings";
 import type { Release, ReleaseTaskLite } from "./types";
 
-interface ReleasePatch {
+export interface ReleasePatch {
   app_id?: string;
   platform?: "android" | "ios";
   version_name?: string;

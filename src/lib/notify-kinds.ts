@@ -6,7 +6,7 @@
  */
 export const NOTIFY_CATEGORIES = [
   { key: "assigned", label: "Assigned to me", hint: "A task is given to you", kinds: ["task.assigned"], urgent: true },
-  { key: "approvals", label: "Approvals", hint: "Requests waiting for you, and decisions on yours", kinds: ["task.requested", "release.requested", "task.approved", "task.rejected", "release.rejected"], urgent: true },
+  { key: "approvals", label: "Approvals", hint: "Requests waiting for you, and decisions on yours", kinds: ["task.requested", "release.requested", "task.approved", "task.rejected", "release.approved", "release.rejected"], urgent: true },
   { key: "comments", label: "Comments and meeting notes", hint: "Someone comments, attaches a file or notes something on your task", kinds: ["task.comment", "task.attachment", "task.mom", "meeting.note", "meeting.schedule"], urgent: true },
   { key: "reminders", label: "Due-date reminders", hint: "Your open task is due tomorrow or overdue", kinds: ["task.due"], urgent: true },
   { key: "nudges", label: "Check-ins on quiet tasks", hint: "A task you're working on has had no update for a few working days", kinds: ["task.stale"], urgent: false },

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
+import { countReleaseRequests } from "@/lib/release-requests";
+import { countTaskEdits } from "@/lib/task-edits";
 import { getSupabase } from "@/lib/supabase";
 import { serverError, memberJson, withErrors } from "@/lib/api";
 import { USER_BRIEF_COLS, embedded, embeddedUser } from "@/lib/users";
@@ -38,10 +40,12 @@ async function handleGET(req: NextRequest) {
   };
   const list = page(true).then(async (r) => (r.error && /url/i.test(r.error.message ?? "") ? await page(false) : r));
 
-  const [unreadRes, approvalsRes, releaseReqRes, listRes] = await Promise.all([
+  const [unreadRes, approvalsRes, releaseReqRes, newReleaseReqs, taskEditReqs, listRes] = await Promise.all([
     sb.from("notifications").select("id", { count: "exact", head: true }).eq("user_id", u.uid).is("read_at", null),
     u.role === "admin" ? sb.from("tasks").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0, error: null }),
     u.role === "admin" ? sb.from("releases").select("id", { count: "exact", head: true }).not("requested_status", "is", null) : Promise.resolve({ count: 0, error: null }),
+    u.role === "admin" ? countReleaseRequests() : Promise.resolve(0),
+    u.role === "admin" ? countTaskEdits() : Promise.resolve(0),
     list,
   ]);
   if (listRes.error) return serverError(listRes.error);
@@ -60,7 +64,7 @@ async function handleGET(req: NextRequest) {
   }));
   return memberJson(u, {
     unread: unreadRes.count ?? 0,
-    approvals: (approvalsRes.count ?? 0) + (releaseReqRes.count ?? 0),
+    approvals: (approvalsRes.count ?? 0) + (releaseReqRes.count ?? 0) + newReleaseReqs + taskEditReqs,
     notifications,
     hasMore,
   });

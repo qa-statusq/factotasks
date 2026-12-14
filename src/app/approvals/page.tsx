@@ -19,13 +19,19 @@ import { taskRef } from "@/lib/domain";
 import { cn } from "@/lib/cn";
 import { prettyDate } from "@/components/release-format";
 import { IconUserCheck, IconRocket, IconCheck } from "@/components/ui/icons";
-import type { Release, TaskCard } from "@/lib/types";
+import { ReleaseRequestCard } from "@/components/release-request-card";
+import { ChangeTable } from "@/components/edit-changes";
+import Link from "next/link";
+import { RELEASE_STATUS_META } from "@/lib/domain";
+import type { Release, ReleaseRequest, TaskCard, TaskEditRequest } from "@/lib/types";
 
 export default function ApprovalsPage() {
   const router = useRouter();
   const { me, isAdmin, loading: sessionLoading, error: sessionError, refresh: sessionRefresh } = useSession();
   const { data, loading, error, refresh } = useCachedFetch<{ tasks: TaskCard[] }>(isAdmin ? "/api/tasks?scope=approvals&sort=updated" : null);
   const { data: rd, loading: rLoading, error: rError, refresh: rRefresh } = useCachedFetch<{ releases: Release[] }>(isAdmin ? "/api/releases?scope=requests" : null);
+  const { data: qd, loading: qLoading, error: qError, refresh: qRefresh } = useCachedFetch<{ requests: ReleaseRequest[] }>(isAdmin ? "/api/release-requests" : null);
+  const { data: ed, loading: eLoading, error: eError, refresh: eRefresh } = useCachedFetch<{ edits: TaskEditRequest[] }>(isAdmin ? "/api/task-edits" : null);
   const { toast } = useToast();
   const { prompt, confirm } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
@@ -73,6 +79,8 @@ export default function ApprovalsPage() {
   function done() {
     mutatePrefix("/api/tasks");
     mutatePrefix("/api/releases");
+    mutate("/api/release-requests");
+    mutate("/api/task-edits");
     mutate("/api/dashboard");
     mutate("/api/notifications?limit=1");
   }
@@ -111,16 +119,56 @@ export default function ApprovalsPage() {
     } else toast(res?.error || "Couldn't update the release", "error");
   }
 
+  /** A member's new version or task-list change: approve = created / relinked exactly as asked. */
+  async function decideRequest(r: ReleaseRequest, action: "approve" | "reject") {
+    if (busy) return;
+    let note: string | null = null;
+    const what = r.kind === "create" ? `${r.app?.name ?? ""} v${r.version_name}` : `the task changes of v${r.version_name}`;
+    if (action === "reject") {
+      note = await prompt({ title: `Send ${what} back`, message: "Tell them what to fix (optional).", placeholder: "e.g. Version code should be 245", confirmLabel: "Send back" });
+      if (note === null) return;
+    }
+    setBusy(r.id);
+    const { ok, data: res } = await postJson<{ error?: string; closed?: number }>(`/api/release-requests/${r.id}`, { action, note });
+    setBusy(null);
+    if (ok) {
+      if (action === "approve") toast(r.kind === "create" ? `v${r.version_name} added` : `v${r.version_name} tasks updated`, "success", res?.closed ? `${res.closed} task${res.closed === 1 ? "" : "s"} marked done.` : undefined);
+      else toast("Request sent back");
+      done();
+    } else toast(res?.error || "Couldn't decide the request", "error");
+  }
+
+  /** A member's task edit: approve = applied as asked. */
+  async function decideEdit(e: TaskEditRequest, action: "approve" | "reject") {
+    if (busy) return;
+    let note: string | null = null;
+    if (action === "reject") {
+      note = await prompt({ title: `Send the edit of ${taskRef(e.task.number)} back`, message: "Tell them what to fix (optional).", placeholder: "e.g. Keep the due date as it is", confirmLabel: "Send back" });
+      if (note === null) return;
+    }
+    setBusy(`edit:${e.task.id}`);
+    const { ok, data: res } = await postJson<{ error?: string }>(`/api/task-edits/${e.task.id}`, { action, note });
+    setBusy(null);
+    if (ok) {
+      toast(action === "approve" ? `${taskRef(e.task.number)} updated` : "Edit sent back");
+      done();
+    } else toast(res?.error || "Couldn't decide the edit", "error");
+  }
+
   const tasks = data?.tasks ?? [];
+  const edits = ed?.edits ?? [];
   const releases = rd?.releases ?? [];
-  const nothing = tasks.length === 0 && releases.length === 0;
-  const total = tasks.length + releases.length;
+  const requests = qd?.requests ?? [];
+  const nothing = tasks.length === 0 && releases.length === 0 && requests.length === 0 && edits.length === 0;
+  const total = tasks.length + releases.length + requests.length + edits.length;
 
   /** Every request at once, in order: tasks, then releases (each release also ships its linked tasks). */
   async function approveAll() {
     if (busy || total < 2) return;
     const shipping = releases.reduce((n, r) => n + (r.tasks ?? []).filter((t) => !t.released_at).length, 0);
     const parts = [
+      edits.length ? `${edits.length} task edit${edits.length === 1 ? "" : "s"} will be applied.` : "",
+      requests.length ? `${requests.length} release request${requests.length === 1 ? "" : "s"} (new versions / task changes) will be applied.` : "",
       tasks.length ? `${tasks.length} task status change${tasks.length === 1 ? "" : "s"} will be applied.` : "",
       releases.length ? `${releases.length} release${releases.length === 1 ? "" : "s"} will be marked released${shipping ? `, shipping ${shipping} linked task${shipping === 1 ? "" : "s"}` : ""}.` : "",
     ].filter(Boolean);
@@ -128,6 +176,16 @@ export default function ApprovalsPage() {
     setBusy("all");
     let ok = 0;
     const failed: string[] = [];
+    for (const e of edits) {
+      const res = await postJson(`/api/task-edits/${e.task.id}`, { action: "approve", note: null });
+      if (res.ok) ok++;
+      else failed.push(`${taskRef(e.task.number)} edit`);
+    }
+    for (const q of requests) {
+      const res = await postJson(`/api/release-requests/${q.id}`, { action: "approve", note: null });
+      if (res.ok) ok++;
+      else failed.push(`${q.app?.name ?? "App"} v${q.version_name}`);
+    }
     for (const t of tasks) {
       const r = await postJson(`/api/tasks/${t.id}/review`, { action: "approve", note: null });
       if (r.ok) ok++;
@@ -148,7 +206,7 @@ export default function ApprovalsPage() {
     <div className="flex flex-col gap-5 animate-fade-in">
       <PageHeader
         title="Approvals"
-        description="Status changes and releases your teammates have requested. Approving applies them; sending back clears the request with your note."
+        description="Status changes, task edits, new versions and release changes your teammates have requested. Approving applies them; sending back clears the request with your note."
         actions={
           total > 1 ? (
             <Button onClick={approveAll} disabled={!!busy}>
@@ -157,14 +215,65 @@ export default function ApprovalsPage() {
           ) : undefined
         }
       />
-      {loading || rLoading || sessionLoading ? (
+      {loading || rLoading || qLoading || eLoading || sessionLoading ? (
         <ListSkeleton rows={5} />
-      ) : (error && !data) || (rError && !rd) ? (
-        <LoadError title="Couldn't load the queue" onRetry={() => { refresh(); rRefresh(); }} />
+      ) : (error && !data) || (rError && !rd) || (qError && !qd) || (eError && !ed) ? (
+        <LoadError title="Couldn't load the queue" onRetry={() => { refresh(); rRefresh(); qRefresh(); eRefresh(); }} />
       ) : nothing ? (
         <EmptyState icon={<IconUserCheck size={20} />} title="Nothing waiting for you" description="When a teammate marks a task done or a version released, it shows up here for a quick review." />
       ) : (
         <>
+          {edits.length > 0 && (
+            <Card className="overflow-hidden">
+              <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
+                <IconUserCheck size={15} className="text-ink-subtle" /> Task edits <span className="font-normal text-ink-subtle">{edits.length}</span>
+              </header>
+              <ul className="divide-y divide-line/70">
+                {edits.map((e) => {
+                  const who = e.requested_by ? [e.requested_by.first_name, e.requested_by.last_name].filter(Boolean).join(" ") || e.requested_by.email : "a teammate";
+                  const isBusy = busy === `edit:${e.task.id}`;
+                  return (
+                    <li key={e.task.id} className="flex flex-col gap-2 px-4 py-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <Link href={`/tasks/${e.task.id}`} className="break-words text-sm font-semibold text-ink hover:underline">
+                            <span className="tabular-nums text-ink-subtle">{taskRef(e.task.number)}</span> {e.task.title}
+                          </Link>
+                          <p className="mt-0.5 break-words text-[12px] text-ink-muted">
+                            Edit by {who}
+                            {"\u00a0· "}
+                            <When iso={e.requested_at} />
+                            {e.note ? `\u00a0· “${e.note}”` : ""}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => decideEdit(e, "reject")} disabled={isBusy}>
+                            Send back
+                          </Button>
+                          <Button size="sm" onClick={() => decideEdit(e, "approve")} disabled={isBusy}>
+                            {isBusy ? <Spinner /> : "Approve edit"}
+                          </Button>
+                        </div>
+                      </div>
+                      <ChangeTable changes={e.changes} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          )}
+          {requests.length > 0 && (
+            <Card className="overflow-hidden">
+              <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
+                <IconRocket size={15} className="text-ink-subtle" /> New versions & task changes <span className="font-normal text-ink-subtle">{requests.length}</span>
+              </header>
+              <ul className="divide-y divide-line/70">
+                {requests.map((q) => (
+                  <ReleaseRequestCard key={q.id} r={q} busy={busy === q.id} onDecide={decideRequest} />
+                ))}
+              </ul>
+            </Card>
+          )}
           {releases.length > 0 && (
             <Card className="overflow-hidden">
               <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
@@ -183,7 +292,10 @@ export default function ApprovalsPage() {
                               {r.app?.name} v{r.version_name}
                             </span>
                             <PlatformBadge platform={r.platform} />
-                            <span className="text-[12px] text-ink-subtle">→ Released{r.planned_date ? ` · ${prettyDate(r.planned_date)}` : ""}</span>
+                            <span className="text-[12px] text-ink-subtle">
+                              Status {RELEASE_STATUS_META[r.status].label} → <b className="font-medium text-ink">Released</b>
+                              {r.planned_date ? ` · ${prettyDate(r.planned_date)}` : ""}
+                            </span>
                           </div>
                           <p className="mt-0.5 break-words text-[12px] text-ink-muted">
                             Requested by {r.requested_by?.name ?? "a teammate"}

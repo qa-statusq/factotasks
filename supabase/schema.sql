@@ -221,6 +221,29 @@ alter table releases add column if not exists request_note text;
 create index if not exists releases_requested_idx on releases (requested_at) where requested_status is not null;
 create index if not exists releases_released_idx on releases (released_at desc) where released_at is not null;
 create index if not exists releases_created_idx on releases (created_at desc); -- (043) releases list / history order
+-- (067) A member's new release, or a change to a release's task list, waits for an admin in release_requests:
+-- approve = created / relinked as an admin's own save would; send back or withdraw = dropped.
+create table if not exists release_requests (
+  id            uuid primary key default gen_random_uuid(),
+  kind          text not null check (kind in ('create', 'edit')),
+  app_id        uuid not null references apps(id) on delete cascade,
+  release_id    uuid references releases(id) on delete cascade,
+  platform      text not null check (platform in ('android', 'ios')),
+  version_name  text not null,
+  payload       jsonb not null default '{}'::jsonb,   -- create: the release fields as sent
+  task_ids      uuid[] not null default '{}',          -- the full task list asked for
+  note          text,
+  requested_by  uuid not null references users(id) on delete cascade,
+  requested_at  timestamptz not null default now(),
+  check ((kind = 'create') = (release_id is null))
+);
+-- One waiting change per release (a newer one replaces it); one waiting new version per app + platform + name.
+create unique index if not exists release_requests_edit_uidx on release_requests (release_id) where release_id is not null;
+create unique index if not exists release_requests_create_uidx on release_requests (app_id, platform, version_name) where kind = 'create';
+create index if not exists release_requests_at_idx on release_requests (requested_at);
+alter table release_requests enable row level security;
+revoke all on table release_requests from anon, authenticated;
+grant all on table release_requests to service_role;
 drop trigger if exists releases_touch on releases;
 create trigger releases_touch before update on releases for each row execute function touch_updated_at();
 -- (042) WHEN a version was marked released (released_at is the release DAY — often back-dated to the
@@ -430,6 +453,20 @@ create table if not exists task_status_log (
   created_at  timestamptz not null default now()
 );
 create index if not exists task_status_log_task_idx on task_status_log (task_id, created_at desc);
+
+-- (068) A member's edit to a task waits in task_edit_requests until an admin approves (one per task, merged).
+create table if not exists task_edit_requests (
+  task_id       uuid primary key references tasks(id) on delete cascade,
+  patch         jsonb not null default '{}'::jsonb,   -- the cleaned fields, as an admin's save would apply them
+  assignees     uuid[],                                -- the full list of people asked for (null = unchanged)
+  note          text,
+  requested_by  uuid not null references users(id) on delete cascade,
+  requested_at  timestamptz not null default now()
+);
+create index if not exists task_edit_requests_at_idx on task_edit_requests (requested_at);
+alter table task_edit_requests enable row level security;
+revoke all on table task_edit_requests from anon, authenticated;
+grant all on table task_edit_requests to service_role;
 
 create table if not exists task_comments (
   id         uuid primary key default gen_random_uuid(),

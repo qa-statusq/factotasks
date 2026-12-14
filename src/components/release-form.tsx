@@ -138,6 +138,9 @@ export function ReleaseFormSheet({ release, apps, appId, initial, onClose }: { r
   ];
   const shipping = status === "released" && release?.status !== "released";
   const willAsk = shipping && !isAdmin && needsApproval;
+  // A member's new version, or change to a version's task list, waits for an admin.
+  const asksNew = !release && !isAdmin && needsApproval;
+  const asksTasks = !!release && !isAdmin && needsApproval && !same(taskIds, snapshot.task_ids);
 
   async function save() {
     if (busy) return;
@@ -159,7 +162,7 @@ export function ReleaseFormSheet({ release, apps, appId, initial, onClose }: { r
     }
     setBusy(true);
     setError("");
-    const { ok, data } = release ? await postJson<{ error?: string; mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[] }>(`/api/releases/${release.id}`, body, "PATCH") : await postJson<{ error?: string; mode?: string; closed?: number }>("/api/releases", body);
+    const { ok, data } = release ? await postJson<{ error?: string; mode?: string; closed?: number; asked?: number; skipped?: string[]; kept?: string[]; tasks_requested?: boolean }>(`/api/releases/${release.id}`, body, "PATCH") : await postJson<{ error?: string; mode?: string; closed?: number; pending?: boolean }>("/api/releases", body);
     if (!ok) {
       setBusy(false);
       setError(data?.error || "Couldn't save the release.");
@@ -186,7 +189,7 @@ export function ReleaseFormSheet({ release, apps, appId, initial, onClose }: { r
             Cancel
           </Button>
           <Button onClick={save} disabled={busy}>
-            {busy ? <Spinner /> : shipping ? (willAsk ? "Request release" : "Save & release") : release ? "Save changes" : "Add release"}
+            {busy ? <Spinner /> : asksNew ? "Send for approval" : shipping ? (willAsk ? "Request release" : "Save & release") : release ? (asksTasks ? "Save & request task changes" : "Save changes") : "Add release"}
           </Button>
         </div>
       }
@@ -225,7 +228,14 @@ export function ReleaseFormSheet({ release, apps, appId, initial, onClose }: { r
             <ReleaseTaskPicker appId={app} platform={platform} releaseId={release?.id} value={taskIds} onChange={setTaskIds} />
           </Field>
         ) : null}
-        {shipping && (
+        {(asksNew || asksTasks) && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-800 ring-1 ring-inset ring-amber-100">
+            {asksNew
+              ? `A new version needs an admin's approval. They'll see every detail and the ${taskIds.length} task${taskIds.length === 1 ? "" : "s"} you picked; it's created once they approve.`
+              : "Changing the tasks in this version needs an admin's approval. Version name, version code and the other details save now; the task list changes once they approve."}
+          </p>
+        )}
+        {shipping && !asksNew && (
           <p className={cn("rounded-lg px-3 py-2 text-[13px] ring-1 ring-inset", willAsk ? "bg-amber-50 text-amber-800 ring-amber-100" : "bg-emerald-50 text-emerald-800 ring-emerald-100")}>
             {willAsk
               ? `Marking it released needs an admin's approval. They'll see the ${taskIds.length} linked task${taskIds.length === 1 ? "" : "s"} that will be marked done when they approve.`

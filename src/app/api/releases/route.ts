@@ -3,13 +3,15 @@ import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
-import { isUniqueViolation, isUuid, oneOf } from "@/lib/validate";
-import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, applyReleased, AlreadyReleased, RELEASE_SELECT as SELECT, shapeRelease } from "@/lib/releases";
+import { cleanText, isUniqueViolation, isUuid, oneOf } from "@/lib/validate";
+import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, RELEASE_SELECT as SELECT, shapeRelease } from "@/lib/releases";
 import { getSettings, needsApproval } from "@/lib/settings";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { adminIds, notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
-import { PLATFORM_META } from "@/lib/domain";
+import { LIMITS, PLATFORM_META } from "@/lib/domain";
+import { createRelease, fileCreateRequest, requestsMissing, Conflict } from "@/lib/release-requests";
+import type { Release } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -38,9 +40,9 @@ async function handleGET(req: NextRequest) {
 
 /**
  * Create a release (admin, or a member of the app).
- * Body: release fields + task_ids? (the tasks in this version).
- * Creating it straight as "released" closes those tasks — or, for a member
- * under an approval policy, parks a request for an admin instead.
+ * Body: release fields + task_ids? (the tasks in this version) + note?.
+ * A MEMBER under any approval policy but "none" files a request instead (067): nothing is created
+ * until an admin approves (mode "requested"). Creating it straight as "released" closes its tasks.
  */
 async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
@@ -58,46 +60,47 @@ async function handlePOST(req: NextRequest) {
   if (p.platform === "android" && !app.has_android) return fail("This app doesn't ship on Android");
   if (p.platform === "ios" && !app.has_ios) return fail("This app doesn't ship on iOS");
 
-  const wantsReleased = p.status === "released";
   const settings = await getSettings(true);
-  const mustAsk = wantsReleased && u.role !== "admin" && needsApproval(settings.approval_policy, "done");
-  // Created "released" by an admin: saved as planned first, then applyReleased moves it — its update is
-  // guarded on "not released yet", so inserting it released would make that step fail (500) and leave
-  // the version released with its tasks still open and unstamped.
-  const insert: Record<string, unknown> = { ...p, status: mustAsk ? "submitted" : wantsReleased ? "planned" : (p.status ?? "planned"), created_by: u.uid };
-  if (mustAsk) Object.assign(insert, { requested_status: "released", requested_by: u.uid, requested_at: new Date().toISOString() });
-  if (wantsReleased && !mustAsk) delete insert.released_at; // applyReleased stamps it (with the date given, if any)
-  else if (!wantsReleased) delete insert.released_at;
-
-  const { data, error } = await sb.from("releases").insert(insert).select(SELECT).single();
-  if (error) {
-    if (isUniqueViolation(error)) return NextResponse.json({ error: `v${p.version_name} already exists for ${p.platform} on this app` }, { status: 409 });
-    return serverError(error);
+  if (u.role !== "admin" && settings.approval_policy.mode !== "none") {
+    try {
+      await fileCreateRequest(u, p, ids, { name: app.name as string }, cleanText(b.note, LIMITS.note) || null);
+      return memberJson(u, { release: null, mode: "requested", closed: 0, pending: true });
+    } catch (e) {
+      if (e instanceof Conflict) return fail(e.message, 409);
+      if (!requestsMissing(e)) return serverError(e);
+      // Without 067: saved at once, as before (only "released" waits for an admin).
+    }
   }
-  const created = shapeRelease(data as unknown as Record<string, unknown>);
-  if (ids) await setReleaseTasks(created.id, created.app_id, created.platform, ids);
 
+  // Without 067 a member asking for "released" parks that on the release itself (the older way).
+  const mustAsk = p.status === "released" && u.role !== "admin" && needsApproval(settings.approval_policy, "done");
+  let rel: Release;
   let closed = 0;
   let mode: "applied" | "requested" | "saved" = "saved";
-  if (wantsReleased && !mustAsk) {
-    const r = await applyReleased({ id: created.id, app_id: created.app_id, platform: created.platform, version_name: created.version_name, planned_date: created.planned_date, released_at: typeof p.released_at === "string" ? p.released_at : null, app_name: app.name as string }, u, { kind: "change" }).catch((e) => ({ error: e as unknown }));
-    if ("error" in r) {
-      // The store check released it in the same moment (and told everyone): released, as asked — no second notice.
-      if (r.error instanceof AlreadyReleased) mode = "saved";
-      else {
-        const { data: now } = await sb.from("releases").select("status").eq("id", created.id).maybeSingle();
-        // Never moved: the version exists as Planned — say so (a retry would only hit "already exists").
-        if (now?.status !== "released") return fail(`v${created.version_name} was saved as Planned but couldn't be marked released — open it and mark it released`, 500);
-        return serverError(r.error);
-      }
-    } else {
-      closed = r.closed.length;
-      mode = "applied";
+  if (mustAsk) {
+    const insert: Record<string, unknown> = { ...p, status: "submitted", created_by: u.uid, requested_status: "released", requested_by: u.uid, requested_at: new Date().toISOString() };
+    delete insert.released_at;
+    const { data, error } = await sb.from("releases").insert(insert).select(SELECT).single();
+    if (error) {
+      if (isUniqueViolation(error)) return NextResponse.json({ error: `v${p.version_name} already exists for ${p.platform} on this app` }, { status: 409 });
+      return serverError(error);
     }
-  } else if (mustAsk) mode = "requested";
+    rel = shapeRelease(data as unknown as Record<string, unknown>);
+    if (ids) await setReleaseTasks(rel.id, rel.app_id, rel.platform, ids);
+    const { data: fresh } = await sb.from("releases").select(SELECT).eq("id", rel.id).maybeSingle();
+    if (fresh) rel = shapeRelease(fresh as unknown as Record<string, unknown>);
+    mode = "requested";
+  } else {
+    try {
+      const out = await createRelease(u, p, ids, { name: app.name as string });
+      ({ rel, closed, mode } = out);
+    } catch (e) {
+      if (isUniqueViolation(e as { code?: string })) return NextResponse.json({ error: `v${p.version_name} already exists for ${p.platform} on this app` }, { status: 409 });
+      if (e instanceof Error && !("code" in e) && /saved as Planned/.test(e.message)) return fail(e.message, 500);
+      return serverError(e);
+    }
+  }
 
-  const { data: fresh } = await sb.from("releases").select(SELECT).eq("id", created.id).maybeSingle();
-  const rel = fresh ? shapeRelease(fresh as unknown as Record<string, unknown>) : created;
   const label = `${app.name} ${PLATFORM_META[rel.platform].label} v${rel.version_name}`;
   const actor = displayName(u.firstName, u.lastName) || u.email;
   after(async () => {
@@ -112,7 +115,7 @@ async function handlePOST(req: NextRequest) {
       await notifyUsers({ userIds: await adminIds(), kind: "release.requested", actorId: u.uid, message: `${actor} wants ${label} marked released — ${rel.task_count ?? 0} linked task${(rel.task_count ?? 0) === 1 ? "" : "s"} would be closed. Needs your approval` });
     } else if (mode === "applied") {
       const { data: members } = await sb.from("app_members").select("user_id").eq("app_id", rel.app_id);
-      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, tag: `release:${created.id}`, message: `${actor} marked ${label} as released` });
+      await notifyUsers({ userIds: (members || []).map((m) => m.user_id as string), kind: "release.released", actorId: u.uid, tag: `release:${rel.id}`, message: `${actor} marked ${label} as released` });
     }
   });
   return memberJson(u, { release: rel, mode, closed });

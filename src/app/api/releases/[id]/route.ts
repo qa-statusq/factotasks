@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { cleanText, isUniqueViolation, isUuid } from "@/lib/validate";
 import { releasePatch, canManageApp, parseTaskIds, setReleaseTasks, settleShippedTasks, applyReleased, AlreadyReleased, openReleaseTasks, resyncShipStatus, RELEASE_SELECT, shapeRelease } from "@/lib/releases";
 import { getSettings, needsApproval } from "@/lib/settings";
+import { fileEditRequest, requestsMissing } from "@/lib/release-requests";
 import { canSeeApp } from "@/lib/visibility";
 import { adminIds, notifyUsers } from "@/lib/notify";
 import { displayName } from "@/lib/name";
@@ -46,8 +47,9 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const v = releasePatch(b, true);
   if ("error" in v) return fail(v.error);
   const p = v.patch;
-  const ids = parseTaskIds(b);
-  if (ids && "error" in ids) return fail(ids.error);
+  const parsed = parseTaskIds(b);
+  if (parsed && "error" in parsed) return fail(parsed.error);
+  let ids = parsed;
   const note = cleanText(b.note, LIMITS.note) || null;
   if (Object.keys(p).length === 0 && !ids) return fail("Nothing to update");
   const app = (Array.isArray(cur.app) ? cur.app[0] : cur.app) as { name: string; has_android: boolean; has_ios: boolean } | null;
@@ -65,6 +67,26 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   // be able to approve a version that was cancelled meanwhile.
   if (p.status && !wantsReleased && cur.requested_status) Object.assign(p, { requested_status: null, requested_by: null, requested_at: null, request_note: null });
   const settings = await getSettings(true);
+  // A MEMBER's change to the task list waits for an admin (067); everything else (version name, version
+  // code, dates, notes) saves now. Without 067 it applies at once, as before.
+  let tasksRequested = false;
+  if (ids && u.role !== "admin" && settings.approval_policy.mode !== "none") {
+    const { data: linked, error: lErr } = await sb.from("task_targets").select("task_id").eq("release_id", id);
+    if (lErr) return serverError(lErr);
+    const have = new Set((linked ?? []).map((r) => r.task_id as string));
+    const want = new Set(ids);
+    const change = { added: ids.filter((t) => !have.has(t)).length, removed: [...have].filter((t) => !want.has(t)).length };
+    if (!change.added && !change.removed) ids = null;
+    else {
+      try {
+        await fileEditRequest(u, { id, app_id: cur.app_id as string, platform: cur.platform as "android" | "ios", version_name: (p.version_name as string | undefined) ?? (cur.version_name as string) }, ids, { name: app?.name ?? "App" }, note, change);
+        tasksRequested = true;
+        ids = null;
+      } catch (e) {
+        if (!requestsMissing(e)) return serverError(e);
+      }
+    }
+  }
   const mustAsk = wantsReleased && u.role !== "admin" && needsApproval(settings.approval_policy, "done");
   // A member adding tasks to a version that is ALREADY out: where the resulting status needs approval
   // they go to an admin (see below). A task already waiting on a request can't carry a second one —
@@ -200,7 +222,9 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const label = `${app?.name ?? "App"} ${PLATFORM_META[rel.platform].label} v${rel.version_name}`;
   const actor = displayName(u.firstName, u.lastName) || u.email;
   const pendingCount = mode === "requested" ? (await openReleaseTasks(id)).length : 0;
+  const nothingElse = !Object.keys(p).length && !ids && mode === "saved";
   after(async () => {
+    if (nothingElse) return; // only the task change, which logged its own request
     const what = [...Object.keys(p).filter((k) => !k.startsWith("requested") && k !== "request_note"), ...(ids ? ["tasks"] : [])];
     await logActivity({
       action: mode === "requested" ? "release.request" : "release.update",
@@ -225,7 +249,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
       }
     }
   });
-  return memberJson(u, { release: rel, mode, closed: closed.length, asked: asked.length, skipped: skipped.map((s) => taskRef(s.number)), kept: kept.map((n) => taskRef(n)) });
+  return memberJson(u, { release: rel, mode, closed: closed.length, tasks_requested: tasksRequested, asked: asked.length, skipped: skipped.map((s) => taskRef(s.number)), kept: kept.map((n) => taskRef(n)) });
 }
 
 /** Delete (admin only). Linked tasks keep existing — their release link is cleared. */
