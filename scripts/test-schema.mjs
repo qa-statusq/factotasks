@@ -946,5 +946,18 @@ console.log("\n— storage cleanup (065) —");
   assert(t.n >= 7, "removed task files are remembered (065)");
 }
 
+console.log("\n— panel posts (066) —");
+{
+  const m = await one("select cm.chat_id, cm.user_id from chat_members cm limit 1");
+  await db.query("update chat_members set last_read_seq = (select last_seq from chats where id = $1) where chat_id = $1 and user_id = $2", [m.chat_id, m.user_id]);
+  const unread = async () => (await json("select chat_list($1) j", [m.user_id])).find((c) => c.id === m.chat_id).unread;
+  await db.query("select chat_system($1, 'Someone added Someone')", [m.chat_id]);
+  assert((await unread()) === 0, "a membership line stays quiet (066)");
+  await db.query("select chat_post($1, '📊 App · Week of 7 Dec', array[1,1,0])", [m.chat_id]);
+  assert((await unread()) === 1, "a panel post counts as unread (066)");
+  const p = await one("select kind, post, task_numbers from chat_messages where chat_id = $1 order by seq desc limit 1", [m.chat_id]);
+  assert(p.kind === "system" && p.post === true && p.task_numbers.length === 1, "a post is a system line with its T-numbers (066)");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

@@ -2078,6 +2078,8 @@ create table if not exists chat_messages (
   created_at    timestamptz not null default now(),
   unique (chat_id, seq)
 );
+-- 066: a post from the panel (weekly digest, "is live") counts as unread like a person's message.
+alter table chat_messages add column if not exists post boolean not null default false;
 create unique index if not exists chat_messages_client_idx on chat_messages (sender_id, client_id) where client_id is not null;
 create index if not exists chat_messages_parent_idx on chat_messages (parent_id, seq) where parent_id is not null;
 create index if not exists chat_messages_created_idx on chat_messages (created_at);
@@ -2554,7 +2556,7 @@ create or replace function chat_list(p_user uuid) returns jsonb language sql sta
       c.last_seq, c.last_message_at, coalesce(c.last_message_at, c.created_at) as sort_at, c.archived_at,
       m.role, m.last_read_seq, m.notify, m.muted_until, m.pinned_at,
       (select count(*) from (select 1 from chat_messages u where u.chat_id = c.id and u.seq > m.last_read_seq and (u.parent_id is null or u.also_in_chat)
-        and u.kind = 'text' and u.sender_id is distinct from p_user and u.deleted_at is null limit 99) z) as unread,
+        and (u.kind = 'text' or u.post) and u.sender_id is distinct from p_user and u.deleted_at is null limit 99) z) as unread,
       exists (select 1 from chat_messages u where u.chat_id = c.id and u.seq > m.last_read_seq and p_user = any(u.mentions) and u.deleted_at is null) as mentioned,
       (select count(*) from chat_members cm where cm.chat_id = c.id) as member_count,
       case when c.kind = 'dm' then (
@@ -3205,6 +3207,26 @@ end $$;
 
 revoke all on function chat_system_tasks(uuid, text, int[]) from public, anon, authenticated;
 grant execute on function chat_system_tasks(uuid, text, int[]) to service_role;
+
+-- =====================================================================
+-- PANEL POSTS (066)
+-- =====================================================================
+-- 066: A post from the panel in a group (weekly digest, "is live") counts as unread like a person's
+-- message: chat_messages.post marks it, chat_list counts it. Membership lines ("X added Y", renames)
+-- stay quiet. Re-runnable.
+
+-- A post from the panel: a system line that counts as unread, with the T-numbers it names (task cards).
+create or replace function chat_post(p_chat uuid, p_body text, p_tasks int[] default '{}') returns void language plpgsql as $$
+declare v_seq bigint;
+begin
+  update chats set last_seq = last_seq + 1, last_message_at = now() where id = p_chat returning last_seq into v_seq;
+  if v_seq is null then return; end if;
+  insert into chat_messages (chat_id, seq, kind, body, task_numbers, post)
+  values (p_chat, v_seq, 'system', left(p_body, 4000), coalesce((select array_agg(distinct x) from unnest((coalesce(p_tasks, '{}'))[1:20]) x where x > 0), '{}'), true);
+end $$;
+
+revoke all on function chat_post(uuid, text, int[]) from public, anon, authenticated;
+grant execute on function chat_post(uuid, text, int[]) to service_role;
 
 -- =====================================================================
 -- CHAT QUICK REPLIES (059)

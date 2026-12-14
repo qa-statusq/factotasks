@@ -1,8 +1,11 @@
 import { getSupabase } from "@/lib/supabase";
 import { broadcast, memberIds, pushPanelPost } from "@/lib/chat/server";
 
-/** Without migration 058 the T-numbers are dropped and the plain chat_system line is written. */
+/** Without migration 066 the post is written the older way (it then doesn't count as unread); without
+ *  058 the T-numbers are dropped too and the plain chat_system line is written. */
+let postRpcOffUntil = 0;
 let tasksRpcOffUntil = 0;
+const missing = (error: unknown) => (error as { code?: string } | null)?.code === "PGRST202";
 
 /**
  * A line from the panel in an app's group chat (e.g. "InOut 3.4.1 is live on Android"). Best effort:
@@ -18,10 +21,17 @@ export async function announceInAppChat(appId: string, body: string, opts: { max
     if (!data?.id) return false;
     const text = body.slice(0, Math.min(4000, Math.max(1, opts.max ?? 400)));
     let posted = false;
-    if (opts.tasks?.length && Date.now() >= tasksRpcOffUntil) {
+    // A post counts as unread in the group like a person's message (066).
+    if (Date.now() >= postRpcOffUntil) {
+      const { error } = await sb.rpc("chat_post", { p_chat: data.id, p_body: text, p_tasks: (opts.tasks ?? []).slice(0, 20) });
+      if (!error) posted = true;
+      else if (missing(error)) postRpcOffUntil = Date.now() + 10 * 60_000;
+      else throw error;
+    }
+    if (!posted && opts.tasks?.length && Date.now() >= tasksRpcOffUntil) {
       const { error } = await sb.rpc("chat_system_tasks", { p_chat: data.id, p_body: text, p_tasks: opts.tasks.slice(0, 20) });
       if (!error) posted = true;
-      else if ((error as { code?: string }).code === "PGRST202") tasksRpcOffUntil = Date.now() + 10 * 60_000;
+      else if (missing(error)) tasksRpcOffUntil = Date.now() + 10 * 60_000;
       else throw error;
     }
     if (!posted) {

@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-065 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-066 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -211,7 +211,8 @@ T-n"; app groups show the next
 - Group posts from the panel (`announceInAppChat` with `push`): the weekly digest is a title, summary, then sections with one
   "• T-n title" per line (`composeDigest`); the chat renders such list posts as a card (`PanelPost`, no task cards). Digest and
   "is live" posts push to the group (`pushPanelPost`: chat mute / mentions-only / viewing respected); release notices and the
-  "is live" push share tag `release:<id>` so a device shows one.
+  "is live" push share tag `release:<id>` so a device shows one. 066: posts go in through `chat_post` (`chat_messages.post`)
+  and count as unread in the group like a person's message; membership lines ("X added Y", renames) stay quiet.
 - Recorder: sound always goes through one AudioContext mixer (even one source), so the recorded track never ends; a microphone unplugged
   and plugged back in (or a switched input) is re-opened and swapped in (`capture.swapMic`, `watchMic` in use-recorder: devicechange +
   2 s poll; the mic the recording started with is preferred when it comes back) without stopping the recording.
