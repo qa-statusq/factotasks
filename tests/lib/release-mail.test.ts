@@ -52,8 +52,14 @@ describe("renderReleaseMail", () => {
     expect(m.html).not.toMatch(/hosted\.app\/(apps|releases|tasks)/);
   });
 
+  it("shows when it went live on the store, not when the panel noticed it", () => {
+    const m = renderReleaseMail({ ...base, releasedAt: "2026-12-14T10:15:08Z", markedAt: "2026-12-14T10:30:29Z" });
+    expect(m.text).toContain("Monday, 14 December 2026 · 3:45 PM IST");
+    expect(m.text).not.toContain("4:00 PM");
+  });
+
   it("names both days for a back-dated release and leaves out what is missing", () => {
-    const m = renderReleaseMail({ ...base, releasedAt: "2026-12-09T06:00:00Z", notes: [], previous: null, workDays: null, team: [], storeUrl: null, build: null });
+    const m = renderReleaseMail({ ...base, releasedAt: "2026-12-09T06:30:00Z", releasedExact: false, notes: [], previous: null, workDays: null, team: [], storeUrl: null, build: null });
     expect(m.text).toContain("Released Wednesday, 9 December 2026 · marked released 11 Dec 2026, 4:32 PM IST");
     expect(m.text).not.toContain("What's new");
     expect(m.text).toContain("Previous version: First release");

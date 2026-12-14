@@ -144,11 +144,20 @@ export async function doneTasksOf(releaseId: string): Promise<NotesTask[]> {
 }
 
 /** Write notes from the tasks: Gemini when set up, else (or on failure) the titles. */
+const AI_NOTES_CAP_MS = 45_000;
+
 export async function writeNotes(appName: string, platform: "android" | "ios", tasks: NotesTask[]): Promise<{ notes: string; ai: boolean }> {
   const max = platform === "android" ? PLAY_NOTES_MAX : STORE_NOTES_MAX;
   if (geminiConfigured()) {
     try {
-      return { notes: await aiNotes(appName, platform, tasks), ai: true };
+      // Hard cap on top of the AI's own deadline: past it the titles are used, so the email never waits on the AI.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const capped = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("AI notes took too long")), AI_NOTES_CAP_MS); });
+      try {
+        return { notes: await Promise.race([aiNotes(appName, platform, tasks), capped]), ai: true };
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (e) {
       console.error("[release-notes] AI:", e instanceof GeminiError ? `${e.status} ${e.message}` : e);
     }

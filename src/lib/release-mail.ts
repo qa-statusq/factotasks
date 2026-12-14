@@ -42,8 +42,10 @@ export interface ReleaseMailData {
   platform: "android" | "ios";
   /** The moment it was marked released (exact time). */
   markedAt: string;
-  /** The release day (may be back-dated). */
+  /** When it went live: the store's own time (store check) or when it was marked; a back-dated manual release is that day. */
   releasedAt: string;
+  /** False when only the release DAY is known (a manual release back-dated to its planned date): no clock time is shown for it. */
+  releasedExact?: boolean;
   storeUrl: string | null;
   notes: string[];
   /** "AI summary" tag, or "Reviewed by <name>" when a person saved the notes. */
@@ -69,7 +71,7 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
   const sb = getSupabase();
   const { data: r, error } = await sb
     .from("releases")
-    .select("id, app_id, platform, version_name, build_number, status, released_at, marked_released_at, store_notes, app:apps(name, android_package, appstore_url, release_mail_to)")
+    .select("id, app_id, platform, version_name, build_number, status, planned_date, released_at, marked_released_at, store_notes, app:apps(name, android_package, appstore_url, release_mail_to)")
     .eq("id", releaseId)
     .maybeSingle();
   if (error) throw error;
@@ -127,6 +129,8 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
     platform: r.platform as "android" | "ios",
     markedAt,
     releasedAt: (r.released_at as string | null) ?? markedAt,
+    // A manual release dated to its (past) planned day is stamped at noon IST of that day: a day, not a time.
+    releasedExact: !(r.planned_date && r.released_at && Date.parse(r.released_at as string) === Date.parse(`${r.planned_date as string}T06:30:00Z`)),
     storeUrl: r.platform === "android" ? (app?.android_package ? playUrl(app.android_package) : null) : app?.appstore_url || null,
     notes: noteLines(r.store_notes as string | null),
     ...(await notesLabel(await readStoreNotes(releaseId).catch(() => null)).then((l) => ({ notesAi: l.ai, notesReviewedBy: l.reviewedBy })).catch(() => ({}))),
@@ -142,10 +146,14 @@ export async function releaseMailData(releaseId: string): Promise<ReleaseMailDat
 const STORE = { android: "Google Play", ios: "the App Store" } as const;
 const PLATFORM = { android: "Android", ios: "iOS" } as const;
 
-/** The time line under the title: the exact moment; a back-dated release names both days. */
-function releasedLine(d: ReleaseMailData): string {
-  const backdated = istKey(d.releasedAt) !== istKey(d.markedAt);
-  return backdated ? `Released ${longDay(d.releasedAt)} · marked released ${dayOf(d.markedAt)}, ${clock(d.markedAt)} IST` : `${longDay(d.markedAt)} · ${clock(d.markedAt)} IST`;
+/**
+ * The time line under the title: when the version went live (the store's own time when the store check
+ * found it, not the moment the panel noticed). When only the day is known (back-dated to its planned
+ * day), that day and when it was marked released.
+ */
+export function releasedLine(d: Pick<ReleaseMailData, "releasedAt" | "markedAt" | "releasedExact">): string {
+  if (d.releasedExact !== false) return `${longDay(d.releasedAt)} · ${clock(d.releasedAt)} IST`;
+  return istKey(d.releasedAt) === istKey(d.markedAt) ? `${longDay(d.releasedAt)} · marked released ${clock(d.markedAt)} IST` : `Released ${longDay(d.releasedAt)} · marked released ${dayOf(d.markedAt)}, ${clock(d.markedAt)} IST`;
 }
 
 /** Task tags: Feature / Fix / Improvement in colour, every other kind in grey. */
