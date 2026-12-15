@@ -982,6 +982,12 @@ console.log("\n— release requests (067) —");
   await db.query("delete from release_requests");
 }
 
+{
+  // The one-per-version index is partial, so ON CONFLICT (release_id) can't use it: the app must not upsert on it.
+  let code = null;
+  try { await db.query("insert into release_requests (kind, app_id, release_id, platform, version_name, requested_by) select 'edit', r.app_id, r.id, r.platform, r.version_name, u.id from releases r, users u limit 1 on conflict (release_id) do nothing"); } catch (e) { code = e.code; }
+  assert(code === "42P10", "release_requests: ON CONFLICT (release_id) is refused (partial index) — the code updates, else inserts (067)");
+}
 console.log("\n— task edit requests (068) —");
 {
   const t = await one("select id, created_by from tasks where created_by is not null limit 1");

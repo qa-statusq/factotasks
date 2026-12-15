@@ -84,6 +84,14 @@ describe("officePreview", () => {
     expect(convertToPdf).toHaveBeenCalledTimes(1);
   });
 
+  it("a document too large for Google to export: a quiet refusal, not converted again on every open", async () => {
+    vi.mocked(convertToPdf).mockRejectedValueOnce(Object.assign(new Error("Making the preview failed (403): This file is too large to be exported."), { status: 403 }));
+    const a = { ...att(), id: "att-big" };
+    await expect(officePreview("task_attachments", a)).rejects.toMatchObject({ quiet: true });
+    await expect(officePreview("task_attachments", a)).rejects.toMatchObject({ quiet: true });
+    expect(convertToPdf).toHaveBeenCalledTimes(1);
+  });
+
   it("a failed conversion is not cached: the next view tries again", async () => {
     vi.mocked(convertToPdf).mockRejectedValueOnce(new Error("drive down"));
     const a = att();

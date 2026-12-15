@@ -146,6 +146,8 @@ export function serverError(e: unknown, fallback = "Something went wrong. Please
  * never the storage service behind it.
  */
 export function storageFail(e: unknown, message: string) {
+  // An expected refusal (e.g. a document too large to preview): the caller's message, no error logged.
+  if ((e as { quiet?: boolean } | null)?.quiet) return fail(message, 422);
   console.error("[storage]", e);
   record(e, { kind: "storage" });
   return fail(message, 502);

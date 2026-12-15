@@ -104,7 +104,17 @@ export async function fileCreateRequest(u: SessionUser, p: ReleasePatch, ids: st
 export async function fileEditRequest(u: SessionUser, rel: { id: string; app_id: string; platform: "android" | "ios"; version_name: string }, ids: string[], app: AppRow, note: string | null, change: { added: number; removed: number }): Promise<void> {
   const sb = getSupabase();
   const row = { kind: "edit", app_id: rel.app_id, release_id: rel.id, platform: rel.platform, version_name: rel.version_name, payload: {}, task_ids: ids, note, requested_by: u.uid, requested_at: new Date().toISOString() };
-  const { error } = await sb.from("release_requests").upsert(row, { onConflict: "release_id" });
+  // No upsert: the one-per-version index is partial (release_id is null on new-version requests), and
+  // ON CONFLICT can't target a partial index (42P10). Replace the waiting one, else add one; two members
+  // asking at the same moment meet the unique index and the later one replaces the first.
+  const write = async () => {
+    const { data: upd, error: uErr } = await sb.from("release_requests").update(row).eq("release_id", rel.id).select("id");
+    if (uErr) throw uErr;
+    if (upd?.length) return null;
+    return (await sb.from("release_requests").insert(row)).error;
+  };
+  let error = await write();
+  if ((error as { code?: string } | null)?.code === "23505") error = await write();
   if (error) throw error;
   const label = releaseLabel(app.name, rel.platform, rel.version_name);
   const actor = displayName(u.firstName, u.lastName) || u.email;

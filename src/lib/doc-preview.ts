@@ -20,6 +20,16 @@ const GOOGLE_TYPE: Record<string, string> = {
 };
 export const isOfficeDoc = (mime: string) => Object.hasOwn(GOOGLE_TYPE, mime);
 
+/**
+ * A document Google can't turn into a PDF (its PDF would be over Google's 10 MB export limit). Expected,
+ * not a fault: the viewer offers the download. `quiet` keeps it out of the error log.
+ */
+export class PreviewUnavailable extends Error {
+  readonly quiet = true;
+}
+/** Attachments found too large to preview on this instance: not converted again on every open. */
+const tooLarge = new Set<string>();
+
 /** Preview sizes, so serving a range doesn't ask Drive every time. */
 const sizes = new Map<string, number>();
 /** One conversion per file at a time on this instance (two viewers opening it share it). */
@@ -41,11 +51,19 @@ export async function officePreview(table: "task_attachments" | "meeting_attachm
       // The kept preview is gone (removed by hand in Drive): make it again below.
     }
   }
+  if (tooLarge.has(att.id)) throw new PreviewUnavailable("This document is too large to preview");
   let job = running.get(att.id);
   if (!job) {
     job = (async () => {
       const folder = await ensureFolder(PREVIEWS_FOLDER);
-      const made = await convertToPdf(att.drive_file_id, GOOGLE_TYPE[att.mime], att.file_name.replace(/\.[^.]+$/, ""), folder);
+      const made = await convertToPdf(att.drive_file_id, GOOGLE_TYPE[att.mime], att.file_name.replace(/\.[^.]+$/, ""), folder).catch((e) => {
+        // Google's refusal (DriveError 403 "This file is too large to be exported"): no use trying again.
+        if ((e as { status?: number }).status === 403 && /too large/i.test((e as Error).message)) {
+          tooLarge.add(att.id);
+          throw new PreviewUnavailable("This document is too large to preview");
+        }
+        throw e;
+      });
       await getSupabase().from(table).update({ preview_file_id: made.id }).eq("id", att.id);
       sizes.set(made.id, made.size);
       return made;
