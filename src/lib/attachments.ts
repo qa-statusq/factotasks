@@ -56,6 +56,11 @@ export function mimeByName(fileName: string): string | null {
   return BY_EXT[(fileName.split(".").pop() || "").toLowerCase()] ?? null;
 }
 
+/** Containers the name decides between (never stored as such). */
+const OLE2 = "x-ole2";
+const RTF = "x-rtf";
+const OLD_OFFICE = new Set(["application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"]);
+
 /** Sniff the real type from magic bytes. Returns null when unrecognised. */
 function sniffMime(bytes: Uint8Array): string | null {
   const b = bytes;
@@ -66,6 +71,9 @@ function sniffMime(bytes: Uint8Array): string | null {
   if (b.length >= 6 && (str(0, 6) === "GIF87a" || str(0, 6) === "GIF89a")) return "image/gif";
   if (b.length >= 5 && str(0, 5) === "%PDF-") return "application/pdf";
   if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05 || b[2] === 0x07)) return "application/zip"; // zip family (docx/xlsx/pptx/apk/aab/ipa too)
+  // Old Office files (.doc / .xls / .ppt): an OLE2 compound file.
+  if (b.length >= 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 && b[4] === 0xa1 && b[5] === 0xb1 && b[6] === 0x1a && b[7] === 0xe1) return OLE2;
+  if (b.length >= 5 && str(0, 5) === "{\\rtf") return RTF;
   if (b.length >= 12 && str(4, 4) === "ftyp") {
     // ISO-BMFF: the brand tells photos (HEIC/AVIF) from movies (mp4/mov).
     const brand = str(8, 4).toLowerCase();
@@ -93,12 +101,16 @@ export function resolveMime(bytes: Uint8Array, fileName: string, declared: strin
   const byExt = BY_EXT[ext] || null;
   const sniffed = sniffMime(bytes);
   if (sniffed === "application/zip") return byExt && (byExt.startsWith("application/vnd.") || byExt === "application/msword" || byExt === "application/octet-stream") ? byExt : "application/zip";
+  // An old Office file is only accepted under its own kind of name (.doc / .xls / .ppt).
+  if (sniffed === OLE2) return byExt && OLD_OFFICE.has(byExt) ? byExt : null;
+  // Word also saves RTF under .doc.
+  if (sniffed === RTF && byExt === "application/msword") return byExt;
   if (sniffed === "video/mp4") return byExt === "video/quicktime" || byExt === "audio/mp4" ? byExt : "video/mp4";
   // The same container carries sound only: a voice note keeps its audio type (named .weba).
   if (sniffed === "video/webm" && byExt === "audio/webm") return byExt;
   // Phone photo formats the browsers here can't show: ask for JPEG/PNG instead.
   if (sniffed === "image/heic" || sniffed === "image/avif") return null;
-  if (sniffed) return sniffed;
+  if (sniffed && sniffed !== RTF) return sniffed;
   // Nothing binary recognised: text-ish types by extension only (never trust `declared` alone).
   if (byExt && (byExt.startsWith("text/") || byExt === "application/json" || byExt === "image/svg+xml")) {
     // Reject anything that looks binary for a text extension.

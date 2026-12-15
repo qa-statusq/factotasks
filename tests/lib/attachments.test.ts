@@ -23,3 +23,24 @@ describe("resolveMime: voice notes", () => {
     expect(resolveMime(bytes(0x00, 0x01, 0x02, 0x03), "fake.weba", "audio/webm")).toBeNull();
   });
 });
+
+describe("resolveMime: old Office files", () => {
+  const OLE = bytes(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0);
+  it("accepts .doc / .xls / .ppt (OLE2 compound files)", () => {
+    expect(resolveMime(OLE, "Spec.doc", "application/msword")).toBe("application/msword");
+    expect(resolveMime(OLE, "Sheet.XLS", null)).toBe("application/vnd.ms-excel");
+    expect(resolveMime(OLE, "Deck.ppt", null)).toBe("application/vnd.ms-powerpoint");
+  });
+  it("accepts RTF saved as .doc", () => {
+    expect(resolveMime(bytes(...ascii("{\\rtf1\\ansi")), "Letter.doc", null)).toBe("application/msword");
+  });
+  it("refuses an OLE2 / RTF file under any other name", () => {
+    expect(resolveMime(OLE, "thing.png", null)).toBeNull();
+    expect(resolveMime(OLE, "noext", null)).toBeNull();
+    expect(resolveMime(bytes(...ascii("{\\rtf1")), "a.png", null)).toBeNull();
+    expect(resolveMime(bytes(...ascii("{\\rtf1")), "a.txt", null)).toBe("text/plain");
+  });
+  it("still refuses a .doc that isn't one", () => {
+    expect(resolveMime(bytes(0x00, 0x01, 0x02, 0x03), "fake.doc", "application/msword")).toBeNull();
+  });
+});
