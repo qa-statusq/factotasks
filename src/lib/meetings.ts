@@ -49,7 +49,7 @@ export function defaultTitle(heldAt: Date, seriesName = "Weekly sync"): string {
 }
 
 export async function loadMeeting(id: string) {
-  const { data } = await getSupabase().from("meetings").select("id, title, held_at, status, created_by, series_id, app_ids").eq("id", id).maybeSingle();
+  const { data } = await getSupabase().from("meetings").select("id, title, held_at, status, finalized_at, created_by, series_id, app_ids").eq("id", id).maybeSingle();
   return data;
 }
 

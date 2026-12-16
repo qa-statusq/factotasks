@@ -125,12 +125,15 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     changes.push("closing");
   }
   if (b.status === "finalized" && cur.status !== "finalized") {
+    // Closed again after a reopen: the FIRST close stays the meeting's end, so work done in
+    // between (and its scope) is never pulled into it — the next meeting keeps it.
+    const firstClose = (cur as { finalized_at?: string | null }).finalized_at ?? null;
     patch.status = "finalized";
-    patch.finalized_at = new Date().toISOString();
+    patch.finalized_at = firstClose ?? new Date().toISOString();
     changes.push("closed");
     // Closing freezes the scope the meeting was run with (while open it follows its series).
     const sid = (patch.series_id as string | undefined) ?? (cur as { series_id?: string | null }).series_id ?? null;
-    if (sid && !("app_ids" in patch)) {
+    if (sid && !firstClose && !("app_ids" in patch)) {
       const { data: ser } = await getSupabase().from("meeting_series").select("app_ids").eq("id", sid).maybeSingle();
       if (ser) patch.app_ids = ser.app_ids ?? [];
     }
@@ -140,11 +143,10 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
       const { data: other } = await getSupabase().from("meetings").select("id, title").eq("series_id", sid).eq("status", "open").neq("id", id).limit(1).maybeSingle();
       if (other) return fail(`Only one meeting of a series can be open at a time — close “${other.title}” first, then reopen this one.`, 409);
     }
+    // finalized_at (the first close) is kept: it still ends this meeting's window and starts the next
+    // one's, so reopening (to add a file or a note) never moves tasks between meetings. The
+    // after-meeting task check is kept for the same reason — the list doesn't change.
     patch.status = "open";
-    patch.finalized_at = null;
-    // (041) Reopened: its after-meeting task list is open again (the check is redone after the next close).
-    patch.tasks_checked_at = null;
-    patch.tasks_checked_by = null;
     // Reopened by hand = stays open until closed by hand; otherwise the sweep would close it again at once.
     if (!("auto_close" in patch)) patch.auto_close = false;
     changes.push("reopened");

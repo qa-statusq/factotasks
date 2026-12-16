@@ -63,10 +63,12 @@ export async function canAccessSeries(u: Pick<SessionUser, "uid" | "role">, seri
  */
 async function finalizeMeeting(id: string, extra: Record<string, unknown> = {}): Promise<{ error: { message: string } | null; skipped?: boolean }> {
   const sb = getSupabase();
-  const { data: cur } = await sb.from("meetings").select("id, series_id, status").eq("id", id).maybeSingle();
+  const { data: cur } = await sb.from("meetings").select("id, series_id, status, finalized_at").eq("id", id).maybeSingle();
   if (!cur || cur.status === "finalized") return { error: null };
-  const patch: Record<string, unknown> = { ...extra, status: "finalized", finalized_at: new Date().toISOString() };
-  if (cur.series_id && !("app_ids" in patch)) {
+  // Closed before (then reopened): the first close stays its end, and the scope it was closed with.
+  const firstClose = (cur.finalized_at as string | null) ?? null;
+  const patch: Record<string, unknown> = { ...extra, status: "finalized", finalized_at: firstClose ?? new Date().toISOString() };
+  if (cur.series_id && !firstClose && !("app_ids" in patch)) {
     const { data: ser } = await sb.from("meeting_series").select("app_ids").eq("id", cur.series_id as string).maybeSingle();
     if (ser) patch.app_ids = ser.app_ids ?? [];
   }

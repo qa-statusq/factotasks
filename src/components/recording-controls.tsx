@@ -50,9 +50,9 @@ function CheckFailed({ onCancel }: { onCancel: () => void }) {
   return null;
 }
 
-/** True on the meeting's day in India and any day after, while the meeting is still open. */
+/** True on the meeting's day in India and any day after — open or closed. */
 export function canRecordMeeting(m: { status: "open" | "finalized"; held_at: string }): boolean {
-  if (m.status !== "open") return false;
+  // A closed meeting can still be recorded (a follow-up talk) — no reopening needed.
   return istDayKey(new Date().toISOString()) >= istDayKey(m.held_at);
 }
 
