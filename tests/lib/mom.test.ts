@@ -63,12 +63,20 @@ const WINDOW_FROM = "2026-11-19T05:30:00Z";
 const A = app("app-a", "Alpha");
 const B = app("app-b", "Beta");
 
-type Db = { mom: unknown; cards: TaskCard[]; given: string[]; pending: string[]; carried?: string[]; template?: "timeline" | "points"; series: { name: string; recur_weekday: number | null } | null; packError?: boolean };
+type Db = { mom: unknown; cards: TaskCard[]; given: string[]; pending: string[]; carried?: string[]; template?: "timeline" | "points"; series: { name: string; recur_weekday: number | null } | null; packError?: boolean; links?: Record<string, string | null> };
 let state: Db;
 let saved: unknown;
 
 const handler: Handler = (c: Call) => {
-  if (c.rpc === "meeting_pack") return state.packError ? { error: { message: "x" } } : { data: { pending: state.pending.map((id) => ({ id })), carried: state.carried ?? [], window: { from: WINDOW_FROM } } };
+  if (c.rpc === "meeting_pack")
+    return state.packError
+      ? { error: { message: "x" } }
+      : { data: { ...(state.links ? { meeting: { id: MID, series_id: "s1" } } : {}), pending: state.pending.map((id) => ({ id })), carried: state.carried ?? [], window: { from: WINDOW_FROM } } };
+  // lib/meeting-split: which series each task is attached to.
+  if (c.table === "tasks" && String(c.ops[0][1][0]).includes("origin_meeting_id")) {
+    const ids = c.ops.find((o) => o[0] === "in")![1][1] as string[];
+    return { data: ids.map((id) => ({ id, series_id: state.links?.[id] ?? null, origin_meeting_id: null, app_ids: [], assignee_ids: [] })) };
+  }
   if (c.table === "meeting_series" && c.ops[0][0] === "select" && String(c.ops[0][1][0]).includes("mom_template")) return { data: { mom_template: state.template ?? "timeline" } };
   if (c.table === "meetings" && c.ops[0][0] === "select" && String(c.ops[0][1][0]).includes("mom_editor_ids")) return { data: { mom_editor_ids: ["e1", "", "e2"] } };
   if (c.table === "meetings" && c.ops[0][0] === "select") {
@@ -183,6 +191,21 @@ describe("buildMom", () => {
     state.mom = null;
     const withOpen = ok(await buildMom(MID, { deadline: DEADLINE, includeOpen: true, signer: "A" }));
     expect(withOpen.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([1, 2]);
+  });
+
+  it("a series meeting: includeOpen adds only its own open tasks; includeOthers the apps' others", async () => {
+    state.cards = [mk(1, { status: "todo" }), mk(2, { status: "todo" }), mk(3, { status: "todo" })];
+    state.given = ["k1"];
+    state.pending = ["k1", "k2", "k3"];
+    state.links = { k1: "s1", k2: "s1", k3: "s-other" };
+    const open = ok(await buildMom(MID, { deadline: DEADLINE, includeOpen: true, signer: "A" }));
+    expect(open.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([1, 2]);
+    expect(open.include_others).toBe(false);
+    state.mom = null;
+    const all = ok(await buildMom(MID, { deadline: DEADLINE, includeOpen: true, includeOthers: true, signer: "A" }));
+    expect(all.draft!.groups[0].sections[0].lines.map((l) => l.number)).toEqual([1, 2, 3]);
+    expect(all.include_others).toBe(true);
+    state.links = undefined;
   });
 
   it("sorts lines by priority, then due date, then number", async () => {

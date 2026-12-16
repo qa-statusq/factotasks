@@ -20,7 +20,8 @@ import type { DeckPack, MeetingNote, TaskCard } from "@/lib/types";
 const ymd = (s: string) => fmtYmd(s, { year: true });
 
 export function MinutesDoc({ pack, onBack }: { pack: DeckPack; onBack: () => void }) {
-  const agenda = useMemo(() => (pack ? buildAgenda(pack, { dedupe: true }) : []), [pack]);
+  // The printed minutes are this meeting's own: apps with only other meetings' tasks are left out.
+  const agenda = useMemo(() => (pack ? buildAgenda(pack, { dedupe: true }).filter((g) => g.pending.length || g.done.length || g.releases.length) : []), [pack]);
   const labels = useMemo(() => (pack ? nameLabels(packPeople(pack)) : new Map<string, string>()), [pack]);
   const notes = useMemo(() => (pack ? notesByTask(pack.notes) : new Map<string, MeetingNote[]>()), [pack]);
   const p = pack;

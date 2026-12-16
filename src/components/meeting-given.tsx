@@ -105,6 +105,7 @@ export function MeetingFollowUp({
               onChange={refreshMom}
               actionsLeft={given.action_items.filter((it) => !likelyTask(it, given.tasks)).length}
               decisionsCount={given.decisions?.length ?? 0}
+              seriesMeeting={!!meeting.series_id}
             />
             </div>
           </SectionBoundary>

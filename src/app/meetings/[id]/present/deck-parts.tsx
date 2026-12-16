@@ -220,6 +220,7 @@ const TH = "bg-canvas px-[1.3cqw] py-[0.9cqw] text-left text-[0.95cqw] font-semi
 /* Same look as a table header, for a panel caption that is not a <th>. */
 const PANEL_SCROLL = PANEL.replace("overflow-hidden", "min-h-0 max-h-full overflow-y-auto overflow-x-hidden overscroll-contain");
 const TD = "px-[1.3cqw] py-[1.1cqw] align-top text-[1.35cqw] leading-snug";
+const TD_OTHER = "px-[1.3cqw] py-[0.7cqw] align-top text-[1.15cqw] leading-snug";
 const BADGE = "inline-flex items-center whitespace-nowrap rounded-full px-[1cqw] py-[0.4cqw] text-[1.05cqw] font-bold leading-none";
 const BADGE_SM = "inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-[0.8cqw] py-[0.3cqw] text-[0.95cqw] font-bold leading-none";
 
@@ -343,8 +344,14 @@ export function TaskTable({
   currentApp,
   showApp,
   matrix,
+  others = [],
+  othersLabel,
 }: {
   rows: { t: TaskCard; done: boolean }[];
+  /** The app's tasks that don't belong to this meeting: listed apart under the meeting's own, greyed. */
+  others?: TaskCard[];
+  /** Heading of that part, e.g. "Other factoTime tasks". */
+  othersLabel?: string;
   notes: Map<string, MeetingNote[]>;
   labels: Map<string, string>;
   /** The app this slide belongs to: the task's platforms on it are shown. */
@@ -433,6 +440,33 @@ export function TaskTable({
                 <td className={cn(TD, "tabular-nums", due?.tone === "danger" ? "font-semibold text-red-600" : due?.tone === "warning" ? "font-semibold text-amber-700" : "text-ink-muted")}>{t.due_date ? fmtYmd(t.due_date) : <span className="text-ink-subtle">—</span>}</td>
                 <td className={cn(TD, "text-right")}>
                   <span className={cn(BADGE, DECK_STATUS[t.status])}>{STATUS_META[t.status].label}</span>
+                </td>
+              </tr>
+            );
+          })}
+          {others.length > 0 && (
+            <tr>
+              <td colSpan={showApp ? 6 : 5} className="border-y border-line bg-canvas px-[1.3cqw] py-[0.8cqw] text-[0.95cqw] font-semibold uppercase tracking-[0.16em] text-ink-subtle">
+                {othersLabel ?? "Other tasks"} <span className="font-normal normal-case tracking-normal">· not attached to this meeting</span>
+              </td>
+            </tr>
+          )}
+          {others.map((t) => {
+            const due = dueInfo(t.due_date, t.status);
+            return (
+              <tr key={t.id} className="border-b border-line/50 text-ink-muted last:border-b-0">
+                <td className={cn(TD_OTHER, "whitespace-nowrap tabular-nums text-ink-subtle")}>{taskRef(t.number)}</td>
+                {showApp && <td className={TD_OTHER} />}
+                <td className={cn(TD_OTHER, "pr-[1.6cqw]")}>
+                  <span className="mr-[0.8cqw] break-words">{t.title}</span>
+                  <span className="inline-block whitespace-nowrap rounded-full bg-canvas px-[0.7cqw] py-[0.1cqw] align-middle text-[0.9cqw] font-semibold text-ink-subtle ring-1 ring-inset ring-line">{t.series?.name ?? "No meeting"}</span>
+                </td>
+                <td className={TD_OTHER}>
+                  <Owners users={t.assignees} labels={labels} />
+                </td>
+                <td className={cn(TD_OTHER, "tabular-nums", due?.tone === "danger" ? "text-red-600" : "")}>{t.due_date ? fmtYmd(t.due_date) : <span className="text-ink-subtle">—</span>}</td>
+                <td className={cn(TD_OTHER, "text-right")}>
+                  <span className={cn(BADGE, DECK_STATUS[t.status], "opacity-70")}>{STATUS_META[t.status].label}</span>
                 </td>
               </tr>
             );

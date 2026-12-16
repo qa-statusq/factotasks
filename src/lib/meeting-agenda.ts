@@ -9,6 +9,9 @@ export interface AgendaGroup {
   iconUrl: string | null;
   pending: TaskCard[];
   done: TaskCard[];
+  /** The app's tasks that don't belong to this meeting (pack.others): shown apart, not counted. */
+  otherPending: TaskCard[];
+  otherDone: TaskCard[];
   releases: MeetingPack["releases"];
   carried: number;
   overdue: number;
@@ -49,7 +52,7 @@ export function buildAgenda(pack: MeetingPack, opts: { dedupe?: boolean } = {}):
     let g = map.get(key);
     if (!g) {
       const name = key === SHARED_KEY ? "Across apps" : app?.name ?? "General";
-      g = { key, name, color: app?.color ?? (key === SHARED_KEY ? "#0f766e" : "#94a3b8"), iconUrl: app?.icon_url ?? null, pending: [], done: [], releases: [], carried: 0, overdue: 0 };
+      g = { key, name, color: app?.color ?? (key === SHARED_KEY ? "#0f766e" : "#94a3b8"), iconUrl: app?.icon_url ?? null, pending: [], done: [], otherPending: [], otherDone: [], releases: [], carried: 0, overdue: 0 };
       map.set(key, g);
     }
     return g;
@@ -100,24 +103,39 @@ export function buildAgenda(pack: MeetingPack, opts: { dedupe?: boolean } = {}):
     seen.add(t.id);
     for (const g of groupsOf(t)) g.done.push(t);
   }
+  // The apps' tasks that belong to another meeting (or none): kept apart, never counted.
+  for (const [list, key] of [[pack.others?.pending ?? [], "otherPending"], [pack.others?.done ?? [], "otherDone"]] as const) {
+    for (const t of list) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      for (const g of groupsOf(t)) g[key].push(t);
+    }
+  }
   for (const r of pack.releases) groupFor(r.app).releases.push(r);
   const urgency = (t: TaskCard) => (overdueIds.has(t.id) ? 0 : 1);
   for (const g of map.values()) {
     g.pending.sort((a, b) => (b.carry ?? 0) - (a.carry ?? 0) || urgency(a) - urgency(b) || a.number - b.number);
     g.done.sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || ""));
+    g.otherPending.sort((a, b) => a.number - b.number);
+    g.otherDone.sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || ""));
     g.releases.sort((a, b) => (b.released_at || b.planned_date || "").localeCompare(a.released_at || a.planned_date || ""));
   }
-  const groups = [...map.values()].filter((g) => g.pending.length || g.done.length || g.releases.length);
+  const groups = [...map.values()].filter((g) => g.pending.length || g.done.length || g.releases.length || g.otherPending.length || g.otherDone.length);
   return groups.sort((a, b) => rank(a.key) - rank(b.key) || a.name.localeCompare(b.name));
 }
 
 /** One flat list for a slide: by status (done → in progress → … → cancelled), newest first within a status. */
-export function deckRows(g: AgendaGroup): TaskCard[] {
+export function deckRows(g: Pick<AgendaGroup, "pending" | "done"> & Partial<AgendaGroup>): TaskCard[] {
   const pos = (s: TaskStatus) => {
     const i = DECK_STATUS_ORDER.indexOf(s);
     return i === -1 ? DECK_STATUS_ORDER.length : i;
   };
   return [...g.pending, ...g.done].sort((a, b) => pos(a.status) - pos(b.status) || (b.created_at || "").localeCompare(a.created_at || ""));
+}
+
+/** The app's other tasks (not this meeting's), in the same order as deckRows. */
+export function deckOtherRows(g: AgendaGroup): TaskCard[] {
+  return deckRows({ pending: g.otherPending, done: g.otherDone });
 }
 
 /** A task's targets grouped per app, Android before iOS — the release matrix of the deck. */

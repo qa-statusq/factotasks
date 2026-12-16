@@ -429,6 +429,9 @@ export interface MeetingPack {
   people: (UserBrief & { done: number; pending: number; in_progress: number; carried: number; overdue: number })[];
   apps: { id: string; name: string; color: string; icon_url?: string | null; has_android: boolean; has_ios: boolean; done: number; pending: number; carried: number }[];
   notes: MeetingNote[];
+  /** Tasks of the covered apps that don't belong to this (series) meeting — attached to another series
+   * or to none. Shown apart; never counted in the figures above. Empty for a one-time meeting. */
+  others?: { pending: TaskCard[]; done: TaskCard[] };
 }
 
 /** A meeting pack with the workspace name, as the deck and the printed minutes use it. */

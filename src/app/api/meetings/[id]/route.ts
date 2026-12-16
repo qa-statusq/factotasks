@@ -7,6 +7,7 @@ import { cleanLine, cleanText, isUniqueViolation, isUuid, parseUuidList } from "
 import { LIMITS } from "@/lib/domain";
 import { getSettings } from "@/lib/settings";
 import { loadMeeting, normalizeScope } from "@/lib/meetings";
+import { splitMeetingPack, type SplittablePack } from "@/lib/meeting-split";
 import { NO_APPS_ID, isNoApps } from "@/lib/meeting-agenda";
 import { deleteFile } from "@/lib/google-drive";
 import { canAccessMeeting, closeOverdueMeetings } from "@/lib/series-access";
@@ -26,8 +27,10 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   // A member's view (their tasks, their apps' releases, no workload, no approvals) is built in SQL.
   const [{ data, error }, settings] = await Promise.all([getSupabase().rpc("meeting_pack", { p_meeting: id, ...(u.role === "admin" ? {} : { p_user: u.uid }) }), getSettings()]);
   if (error) return serverError(error);
-  const pack = data as (Record<string, unknown> & { meeting?: { id?: string } }) | null;
-  if (!pack?.meeting?.id) return fail("Meeting not found", 404);
+  const raw = data as (Record<string, unknown> & { meeting?: { id?: string } }) | null;
+  if (!raw?.meeting?.id) return fail("Meeting not found", 404);
+  // This meeting's own tasks vs the covered apps' other tasks (shown apart, not counted).
+  const pack = (await splitMeetingPack(raw as unknown as SplittablePack)) as unknown as Record<string, unknown>;
   // A member's pack lists only apps they belong to; the "no apps" marker isn't one, so put it back.
   if (u.role !== "admin" && isNoApps(cur.app_ids as string[] | null)) (pack.meeting as Record<string, unknown>).app_ids = [NO_APPS_ID];
   // (038) A one-time meeting's own people (admins edit them on the meeting page).

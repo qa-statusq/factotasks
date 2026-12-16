@@ -306,7 +306,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           {agenda.length === 0 ? (
             <EmptyState icon={<IconPresentation size={20} />} title="Nothing to discuss yet" description="Tasks created or completed and releases since the last meeting show up here, app by app." />
           ) : (
-            agenda.map((g) => <AppSection key={g.key} group={g} notes={notes} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={setNoteTask} meetingId={m.id} />)
+            agenda.map((g) => <AppSection key={g.key} group={g} notes={notes} labels={labels} cacheKey={cacheKey} readOnly={readOnly} canUnpin={canUnpin} onNote={setNoteTask} meetingId={m.id} canPin={isAdmin || !finalized} />)
           )}
 
         </div>
@@ -402,7 +402,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "su
   );
 }
 
-function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onNote, meetingId }: { group: AgendaGroup; notes: Map<string, MeetingNote[]>; labels: Map<string, string>; cacheKey: string; readOnly: boolean; canUnpin: boolean; onNote: (t: TaskCard) => void; meetingId: string }) {
+function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onNote, meetingId, canPin }: { group: AgendaGroup; notes: Map<string, MeetingNote[]>; labels: Map<string, string>; cacheKey: string; readOnly: boolean; canUnpin: boolean; onNote: (t: TaskCard) => void; meetingId: string; canPin: boolean }) {
   const [showDone, setShowDone] = useState(g.done.length <= 5);
   const [allOpen, setAllOpen] = useState(false);
   const OPEN_PEEK = 10;
@@ -418,6 +418,7 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onN
           {SEP}
           <span className="text-emerald-700">{g.done.length} done</span>
           {g.releases.length ? `${SEP}${g.releases.length} release${g.releases.length === 1 ? "" : "s"}` : ""}
+          {g.otherPending.length + g.otherDone.length ? <span className="text-ink-subtle">{SEP}+{g.otherPending.length + g.otherDone.length} other</span> : null}
         </span>
       </header>
       {g.releases.length > 0 && (
@@ -454,7 +455,66 @@ function AppSection({ group: g, notes, labels, cacheKey, readOnly, canUnpin, onN
           )}
         </>
       )}
+      <OtherTasks group={g} labels={labels} cacheKey={cacheKey} meetingId={meetingId} canPin={canPin} />
     </section>
+  );
+}
+
+/**
+ * The app's tasks that don't belong to this meeting (attached to another meeting series, or to
+ * none): folded under the meeting's own, never counted. "Pin" brings one into this meeting.
+ */
+function OtherTasks({ group: g, labels, cacheKey, meetingId, canPin }: { group: AgendaGroup; labels: Map<string, string>; cacheKey: string; meetingId: string; canPin: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [pinning, setPinning] = useState<string | null>(null);
+  const { toast } = useToast();
+  const rows = [...g.otherPending, ...g.otherDone];
+  if (!rows.length) return null;
+  async function pin(t: TaskCard) {
+    setPinning(t.id);
+    const r = await postJson(`/api/meetings/${meetingId}/tasks`, { task_id: t.id });
+    setPinning(null);
+    if (r.ok) {
+      mutate(cacheKey);
+      toast(`${taskRef(t.number)} pinned to this meeting`);
+    } else toast(r.data?.error || "Couldn't pin it", "error");
+  }
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-1.5 border-t border-line/70 bg-canvas/50 px-4 py-1.5 text-left text-[12px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+        <IconChevronDown size={13} className={cn("shrink-0 transition-transform", !open && "-rotate-90")} />
+        <span className="min-w-0">
+          {rows.length} other {g.name} task{rows.length === 1 ? "" : "s"}
+          <span className="font-normal text-ink-subtle"> · not attached to this meeting</span>
+        </span>
+      </button>
+      {open && (
+        <ul className="divide-y divide-line/60 border-t border-line/70 bg-canvas/30">
+          {rows.map((t) => (
+            <li key={t.id} className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-center sm:gap-3 sm:px-4">
+              <div className="min-w-0 sm:flex-1">
+                <Link href={`/tasks/${t.id}`} className="break-words text-[13px] text-ink-muted hover:text-brand-700">
+                  <span className="mr-1.5 text-[11.5px] whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
+                  {t.title}
+                </Link>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-subtle">
+                  <span className="min-w-0 break-words">{ownerText(t.assignees, labels) || "unassigned"}</span>
+                  {t.series ? <SeriesBadge series={t.series} /> : <span className="rounded-full bg-canvas px-1.5 ring-1 ring-inset ring-line">No meeting</span>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 sm:shrink-0">
+                <StatusBadge status={t.status} />
+                {canPin && (
+                  <button type="button" onClick={() => pin(t)} disabled={pinning === t.id} className="tap inline-flex items-center gap-1 text-[11.5px] font-medium text-brand-700 [--tap:28px] hover:text-brand-800 disabled:opacity-50" title="Add it to this meeting's own tasks">
+                    <IconLink size={12} /> Pin to this meeting
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

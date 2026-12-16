@@ -53,7 +53,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
 /**
  * Body:
- *   { action: "make", deadline?, include_open?, include_done?, actions?: "none" | "extra" | "only", decisions?: boolean }   admins; MOM editors twice per meeting each
+ *   { action: "make", deadline?, include_open?, include_others?, include_done?, actions?: "none" | "extra" | "only", decisions?: boolean }   admins; MOM editors twice per meeting each
  *   { action: "save", draft }                                     admins and MOM editors
  *   { action: "finalize" }                                        admins and MOM editors
  *   { action: "unfinalize" }                                      admins and MOM editors
@@ -81,6 +81,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     r = await buildMom(m.id, {
       deadline,
       includeOpen: keep && typeof b.include_open !== "boolean" ? undefined : b.include_open === true,
+      includeOthers: keep && typeof b.include_others !== "boolean" ? undefined : b.include_others === true,
       includeDone: keep && typeof b.include_done !== "boolean" ? undefined : b.include_done === true,
       actions: b.actions === "extra" || b.actions === "only" ? b.actions : "none",
       decisions: keep && typeof b.decisions !== "boolean" ? undefined : b.decisions === true,

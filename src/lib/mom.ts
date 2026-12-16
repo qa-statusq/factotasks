@@ -7,6 +7,7 @@ import type { TaskCard } from "./types";
 import { meetingActionState } from "./transcript/actions";
 import { likelyTask } from "./action-match";
 import { spokenDue } from "./task-drafts";
+import { splitMeetingPack, type SplittablePack } from "./meeting-split";
 
 /**
  * What the recording's action items add to the MOM:
@@ -72,6 +73,8 @@ export interface MomDraft {
   deadline: string;
   include_done: boolean;
   include_open: boolean;
+  /** Open tasks of the meeting's apps that belong to ANOTHER meeting (or none). Absent = no. */
+  include_others?: boolean;
   /** Absent on drafts made before action items could be included (= none). */
   actions?: MomActions;
   /** The recording's decisions are in (a "Decisions:" section per app). Absent = no. */
@@ -88,6 +91,7 @@ interface MomState {
   deadline?: string;
   include_done?: boolean;
   include_open?: boolean;
+  include_others?: boolean;
   actions?: MomActions;
   decisions?: boolean;
   draft?: MomDraft | null;
@@ -121,6 +125,8 @@ export interface MomView {
   deadline: string;
   include_done: boolean;
   include_open: boolean;
+  /** Open tasks of the meeting's apps not attached to this meeting (saved setting). */
+  include_others: boolean;
   actions: MomActions;
   /** Include the recording's decisions (saved setting). */
   decisions: boolean;
@@ -306,6 +312,7 @@ function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView
     deadline: c.deadline ?? defaultDue,
     include_done: !!c.include_done,
     include_open: !!c.include_open,
+    include_others: !!c.include_others,
     actions: c.actions === "extra" || c.actions === "only" ? c.actions : "none",
     decisions: !!c.decisions,
     template,
@@ -338,7 +345,7 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; actions?: MomActions; decisions?: boolean; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; includeOthers?: boolean; actions?: MomActions; decisions?: boolean; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
@@ -353,6 +360,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     if (opts.deadline == null && state.deadline) opts = { ...opts, deadline: state.deadline };
     if (opts.includeDone == null) opts = { ...opts, includeDone: !!state.include_done };
     if (opts.includeOpen == null) opts = { ...opts, includeOpen: !!state.include_open };
+    if (opts.includeOthers == null) opts = { ...opts, includeOthers: !!state.include_others };
     if (opts.decisions == null) opts = { ...opts, decisions: !!state.decisions };
   }
   if (opts.countFor && (state.makes?.[opts.countFor] ?? 0) >= (opts.makeLimit ?? Infinity))
@@ -383,6 +391,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const deadline = opts.deadline && /^\d{4}-\d{2}-\d{2}$/.test(opts.deadline) ? opts.deadline : defaultDeadline(heldYmd, series?.recur_weekday ?? null);
   const includeDone = !!opts.includeDone;
   const includeOpen = !!opts.includeOpen;
+  const includeOthers = !!opts.includeOthers;
   const actions: MomActions = opts.actions === "extra" || opts.actions === "only" ? opts.actions : "none";
   const onlyActions = actions === "only";
   const withDecisions = !!opts.decisions;
@@ -394,8 +403,10 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     sb.from("tasks").select("id").eq("origin_meeting_id", meetingId).limit(500),
   ]);
   if (pack.error || given.error) return release({ error: "Couldn't read the meeting's tasks", status: 500 } as Fail);
-  const p = (pack.data ?? {}) as { pending?: { id: string }[]; window?: { from: string } };
-  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : [])])];
+  // includeOpen = the meeting's OWN other open tasks (attached to its series / pinned); includeOthers = the
+  // open tasks of its apps that belong to another meeting or none (lib/meeting-split).
+  const p = (await splitMeetingPack((pack.data ?? { meeting: { id: meetingId } }) as SplittablePack)) as SplittablePack & { window?: { from: string } };
+  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : []), ...(includeOthers ? (p.others?.pending ?? []).map((t) => t.id) : [])])];
   // Their state NOW (the mail goes out after the meeting).
   const cards: TaskCard[] = [];
   for (let i = 0; i < ids.length; i += 200) {
@@ -535,6 +546,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
     deadline,
     include_done: includeDone,
     include_open: includeOpen,
+    include_others: includeOthers,
     actions,
     decisions: withDecisions,
     warning,
@@ -545,7 +557,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
   const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
   }

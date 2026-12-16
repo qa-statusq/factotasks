@@ -163,6 +163,7 @@ export function MomCard({
   onChange,
   actionsLeft = 0,
   decisionsCount = 0,
+  seriesMeeting = false,
 }: {
   meetingId: string;
   view: MomView & { can_edit?: boolean };
@@ -172,6 +173,8 @@ export function MomCard({
   actionsLeft?: number;
   /** Decisions heard in the recording. */
   decisionsCount?: number;
+  /** A series meeting: its apps can have open tasks that belong to another meeting (or none). */
+  seriesMeeting?: boolean;
 }) {
   const url = `/api/meetings/${meetingId}/mom`;
   const { isAdmin, me } = useSession();
@@ -184,6 +187,7 @@ export function MomCard({
   const dirty = local !== null;
   const [deadline, setDeadline] = useState(view.deadline);
   const [includeOpen, setIncludeOpen] = useState(view.include_open);
+  const [includeOthers, setIncludeOthers] = useState(!!view.include_others);
   const [includeDone, setIncludeDone] = useState(view.include_done);
   // Made from the action items alone before the list was checked: the next make includes the tasks AND those items.
   const [includeActions, setIncludeActions] = useState(view.actions !== "none");
@@ -252,6 +256,7 @@ export function MomCard({
           action: "make",
           deadline,
           include_open: includeOpen,
+          include_others: seriesMeeting && includeOthers,
           include_done: includeDone,
           actions: includeActions && actionsLeft > 0 ? "extra" : "none",
           decisions: includeDecisions && decisionsCount > 0,
@@ -440,7 +445,10 @@ export function MomCard({
 
             <p className="font-medium text-ink sm:pt-0.5">Also include</p>
             <div className="flex min-w-0 flex-col gap-3">
-              <Switch checked={includeOpen} onChange={setIncludeOpen} label="The meeting's other open tasks" description="Open tasks not on this meeting's list, including ones carried from earlier meetings. Off: only the tasks added to this meeting." />
+              <Switch checked={includeOpen} onChange={setIncludeOpen} label="This meeting's other open tasks" description="Open tasks attached to this meeting that weren't given in it, including ones carried from earlier meetings. Off: only the tasks added to this meeting." />
+              {seriesMeeting && (
+                <Switch checked={includeOthers} onChange={setIncludeOthers} label="Open tasks from outside this meeting" description="Open tasks of this meeting's apps that are attached to another meeting, or to none." />
+              )}
               <Switch checked={includeDone} onChange={setIncludeDone} label="Tasks already completed" />
               {actionsLeft > 0 && (
                 <Switch

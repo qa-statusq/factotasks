@@ -1,6 +1,6 @@
 "use client";
 
-import { buildAgenda, notesByTask, deckRows, nameLabels, packPeople, SHARED_KEY, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
+import { buildAgenda, notesByTask, deckRows, deckOtherRows, nameLabels, packPeople, SHARED_KEY, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
 import { istDate, fmtDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import type { DeckPack, TaskCard } from "@/lib/types";
@@ -106,7 +106,7 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
                   <GroupTile g={g} className={dense ? "h-[1.9cqw] w-[1.9cqw] rounded-[0.45cqw] text-[0.8cqw]" : "h-[2.2cqw] w-[2.2cqw] rounded-[0.5cqw] text-[0.9cqw]"} />
                   <span className="min-w-0 flex-1 break-words font-semibold leading-tight">{g.name}</span>
                   <span className="shrink-0 whitespace-nowrap text-[0.95em] tabular-nums text-ink-muted">
-                    {[g.done.length ? `${g.done.length} done` : "", g.pending.length ? `${g.pending.length} open` : "", g.releases.length ? `${g.releases.length} release${g.releases.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "—"}
+                    {[g.done.length ? `${g.done.length} done` : "", g.pending.length ? `${g.pending.length} open` : "", g.releases.length ? `${g.releases.length} release${g.releases.length === 1 ? "" : "s"}` : "", g.otherPending.length + g.otherDone.length ? `+${g.otherPending.length + g.otherDone.length} other` : ""].filter(Boolean).join(" · ") || "—"}
                   </span>
                 </li>
               ))}
@@ -122,7 +122,7 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
     const shared = g.key === SHARED_KEY;
     const meta = appMeta.get(g.key);
     const app = { group: g, platforms: meta ? { android: meta.has_android, ios: meta.has_ios } : undefined };
-    const jump = { label: g.name, icon: shared || g.key === "general" ? undefined : { name: g.name, color: g.color, iconUrl: g.iconUrl }, short: shared ? "Across apps" : g.key === "general" ? "General" : undefined, kind: shared ? ("shared" as const) : g.key === "general" ? ("general" as const) : undefined, sub: `${g.pending.length} open · ${g.done.length} done${g.releases.length ? ` · ${g.releases.length} release${g.releases.length === 1 ? "" : "s"}` : ""}` };
+    const jump = { label: g.name, icon: shared || g.key === "general" ? undefined : { name: g.name, color: g.color, iconUrl: g.iconUrl }, short: shared ? "Across apps" : g.key === "general" ? "General" : undefined, kind: shared ? ("shared" as const) : g.key === "general" ? ("general" as const) : undefined, sub: `${g.pending.length} open · ${g.done.length} done${g.releases.length ? ` · ${g.releases.length} release${g.releases.length === 1 ? "" : "s"}` : ""}${g.otherPending.length + g.otherDone.length ? ` · +${g.otherPending.length + g.otherDone.length} other` : ""}` };
     let jumped = false;
     if (g.releases.length) {
       slides.push({
@@ -136,13 +136,14 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
       });
     }
     const rows: { t: TaskCard; done: boolean }[] = deckRows(g).map((t) => ({ t, done: t.status === "done" }));
-    if (!rows.length) continue;
+    const others = deckOtherRows(g);
+    if (!rows.length && !others.length) continue;
     slides.push({
       key: `app-${g.key}`,
       jump: jumped ? undefined : ((jumped = true), jump),
       render: (n, total) => (
-        <Frame {...frame(n, total)} app={app} section={shared ? undefined : "Tasks"} title={shared ? "Across apps" : undefined} subtitle={shared ? "Tasks that ship on more than one app — a green tick marks a platform already released" : undefined} part={`${rows.length} task${rows.length === 1 ? "" : "s"}`}>
-          <TaskTable rows={rows} notes={notes} labels={labels} currentApp={shared ? undefined : g.key} matrix={shared} />
+        <Frame {...frame(n, total)} app={app} section={shared ? undefined : "Tasks"} title={shared ? "Across apps" : undefined} subtitle={shared ? "Tasks that ship on more than one app — a green tick marks a platform already released" : undefined} part={`${rows.length} task${rows.length === 1 ? "" : "s"}${others.length ? ` · ${others.length} other` : ""}`}>
+          <TaskTable rows={rows} notes={notes} labels={labels} currentApp={shared ? undefined : g.key} matrix={shared} others={others} othersLabel={`Other ${shared ? "" : `${g.name} `}tasks`} />
         </Frame>
       ),
     });
