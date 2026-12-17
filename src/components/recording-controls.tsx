@@ -187,14 +187,26 @@ function LevelDots({ levels }: { levels: () => RecLevels }) {
 }
 
 /** The sound warning while recording: amber for "check this", grey for "may be fine". */
-function SoundWarning({ text, soft, className }: { text: string; soft: boolean; className?: string }) {
+function SoundWarning({ text, soft, className, onClose }: { text: string; soft: boolean; className?: string; onClose: () => void }) {
   return (
-    <div role="alert" className={cn("pointer-events-auto flex max-w-full items-start gap-2 rounded-xl border px-3 py-2 text-[12.5px] shadow-[0_6px_24px_rgba(0,0,0,0.12)]", soft ? "border-line bg-surface text-ink-muted" : "border-amber-300 bg-amber-50 text-amber-900", className)}>
+    <div role="alert" className={cn("pointer-events-auto flex max-w-full items-start gap-2 rounded-xl border py-2 pl-3 pr-1.5 text-[12.5px] shadow-[0_6px_24px_rgba(0,0,0,0.12)]", soft ? "border-line bg-surface text-ink-muted" : "border-amber-300 bg-amber-50 text-amber-900", className)}>
       <IconAlert size={14} className={cn("mt-0.5 shrink-0", soft ? "text-ink-subtle" : "text-amber-600")} />
-      <span className="min-w-0">{text}</span>
+      <span className="min-w-0 flex-1">{text}</span>
+      <button
+        type="button"
+        onClick={onClose}
+        title="Close"
+        aria-label="Close"
+        className={cn("tap -my-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md", soft ? "text-ink-subtle hover:bg-canvas hover:text-ink" : "text-amber-700 hover:bg-amber-100")}
+      >
+        <IconX size={13} />
+      </button>
     </div>
   );
 }
+
+/** A warning's kind without its numbers, so "for 3 min" → "for 4 min" doesn't bring a closed one back. */
+const warningKind = (w: { text: string; soft: boolean } | null) => (w ? `${w.soft}|${w.text.replace(/\d+/g, "#")}` : "");
 
 const SAVED_SHOWN_MS = 12_000;
 
@@ -256,6 +268,12 @@ export function RecorderOverlay() {
   const { toast } = useToast();
   const [player, setPlayer] = useState(false);
   const [hold, setHold] = useState(false);
+  // The kind of sound warning that was closed: it stays closed until a different warning comes (or this one clears and returns).
+  const [closedKind, setClosedKind] = useState("");
+  const kind = warningKind(state.warning);
+  if (!kind && closedKind) setClosedKind("");
+  const warning = state.warning && kind !== closedKind ? state.warning : null;
+  const closeWarning = () => setClosedKind(kind);
   const bar = useSavingBar(phase === "finishing", state.finishStartedAt, state.finishProgress / 0.95, state.recordedBytes);
   // The kept file's download link: one URL per file, revoked when the file goes (a blob can be hundreds of MB).
   const blobUrl = useMemo(() => (state.blob ? URL.createObjectURL(state.blob) : null), [state.blob]);
@@ -291,14 +309,14 @@ export function RecorderOverlay() {
   if (phase === "recording") {
     // On the deck its own band shows the time; a sound problem still has to be seen.
     if (presenting)
-      return state.warning ? (
+      return warning ? (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
-          <SoundWarning text={state.warning.text} soft={state.warning.soft} className="max-w-[40rem]" />
+          <SoundWarning text={warning.text} soft={warning.soft} onClose={closeWarning} className="max-w-[40rem]" />
         </div>
       ) : null;
     return (
       <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4">
-        {state.warning && <SoundWarning text={state.warning.text} soft={state.warning.soft} className="max-w-[36rem]" />}
+        {warning && <SoundWarning text={warning.text} soft={warning.soft} onClose={closeWarning} className="max-w-[36rem]" />}
         <div role="status" aria-live="polite" className="pointer-events-auto flex h-10 max-w-full items-center gap-3 rounded-full border border-line bg-surface pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-[0_6px_24px_rgba(0,0,0,0.12)]">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" aria-hidden />
           <span className="shrink-0 font-semibold tabular-nums">{fmtClock(state.seconds)}</span>
