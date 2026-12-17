@@ -27,7 +27,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   // A file of a deleted message, or one not sent yet (only its uploader sees it), is gone for everyone else.
   if (!access || !att || !att.drive_file_id || msg?.deleted_at || (!att.message_id && att.uploaded_by !== u.uid)) return fail("File not found", 404);
   const sp = new URL(req.url).searchParams;
-  const download = !!sp.get("download") || att.mime === "image/svg+xml";
+  // HTML only ever runs sandboxed (?run=1, see proxy.ts); opened any other way it downloads.
+  const download = !!sp.get("download") || att.mime === "image/svg+xml" || (att.mime === "text/html" && sp.get("run") !== "1");
   // ?preview=1 on a Word / Excel / PowerPoint file: its PDF (made once, then kept).
   if (sp.get("preview") && isOfficeDoc(att.mime as string)) {
     try {

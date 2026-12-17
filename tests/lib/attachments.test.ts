@@ -44,3 +44,13 @@ describe("resolveMime: old Office files", () => {
     expect(resolveMime(bytes(0x00, 0x01, 0x02, 0x03), "fake.doc", "application/msword")).toBeNull();
   });
 });
+
+describe("resolveMime: HTML reports", () => {
+  it("accepts .html / .htm as text/html", () => {
+    expect(resolveMime(bytes(...ascii("<!doctype html><script>1</script>")), "report.html", "text/html")).toBe("text/html");
+    expect(resolveMime(bytes(...ascii("<html></html>")), "Report.HTM", null)).toBe("text/html");
+  });
+  it("refuses a binary file named .html", () => {
+    expect(resolveMime(bytes(0x00, 0x01, 0x02), "x.html", "text/html")).toBeNull();
+  });
+});

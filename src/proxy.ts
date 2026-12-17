@@ -72,6 +72,19 @@ function realtimeOrigin(): string {
   }
 }
 
+/**
+ * A file run from an attachment (`?run=1`, an HTML report with its own scripts): the page is put in
+ * a SANDBOX by this header (an opaque origin even when opened in a tab of its own), so its scripts
+ * can't read the panel, its storage or the sign-in cookie, nor call the API as the viewer (the cookie
+ * is SameSite=Strict and never sent from an opaque origin). Inside the box anything goes: inline
+ * scripts, CDN libraries, charts, outside data. Only the panel's own pages may frame it.
+ */
+const REPORT_CSP = [
+  "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads",
+  "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 function buildCsp(nonce: string): string {
   const isProd = process.env.NODE_ENV === "production";
   const scriptSrc = isProd
@@ -117,9 +130,10 @@ export async function proxy(req: NextRequest) {
   // Mirror next.config.mjs's securityHeaders VERBATIM: responses crafted here
   // (401 JSON, login redirects) never pass through the router, so next.config's
   // headers() doesn't reach them.
+  const runFile = ATTACHMENT_FILE.test(pathname) && req.nextUrl.searchParams.get("run") === "1";
   const harden = (res: NextResponse) => {
-    res.headers.set("Content-Security-Policy", csp);
-    res.headers.set("X-Frame-Options", "DENY");
+    res.headers.set("Content-Security-Policy", runFile ? REPORT_CSP : csp);
+    res.headers.set("X-Frame-Options", runFile ? "SAMEORIGIN" : "DENY");
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     res.headers.set("Permissions-Policy", "camera=(), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), browsing-topics=()");

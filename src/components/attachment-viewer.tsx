@@ -271,6 +271,7 @@ function FileView({ a, src, zoomRef, onZoom, onSwipe }: { a: TaskAttachment; src
           <audio src={src} controls autoPlay preload="metadata" className="w-full max-w-lg" />
         </div>
       )}
+      {kind === "html" && <HtmlView src={src} a={a} />}
       {kind === "text" && <TextView src={src} a={a} />}
       {kind === "other" && (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
@@ -370,6 +371,26 @@ function PdfView({ src, a, preparing }: { src: string; a: TaskAttachment; prepar
     </div>
   ) : (
     <FileLoading a={a} loaded={f.loaded} total={f.total} />
+  );
+}
+
+/**
+ * An HTML report, run with its own scripts in a sealed box: the frame's sandbox (no same-origin) AND the
+ * file's own CSP sandbox header (proxy.ts) give it an opaque origin — it can't see the panel, the
+ * sign-in or the API. White page, full size; links and pop-ups open outside the box.
+ */
+function HtmlView({ src, a }: { src: string; a: TaskAttachment }) {
+  return (
+    <div className="flex h-full flex-col px-2 pb-2 sm:px-6 sm:pb-4">
+      <iframe
+        src={`${src}?run=1`}
+        title={a.file_name}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads"
+        referrerPolicy="no-referrer"
+        className="min-h-0 w-full flex-1 rounded-lg bg-white"
+      />
+      <p className="mt-2 text-center text-[11.5px] text-white/50">Runs in a sealed box: the report can&rsquo;t see the panel or your sign-in.</p>
+    </div>
   );
 }
 

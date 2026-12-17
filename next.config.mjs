@@ -40,7 +40,10 @@ const nextConfig = {
   images: { minimumCacheTTL: 2678400 },
   async headers() {
     return [
-      { source: "/:path*", headers: securityHeaders },
+      { source: "/:path*", headers: securityHeaders.filter((h) => h.key !== "X-Frame-Options") },
+      // Framing: never — except an HTML report run sandboxed (`?run=1`), which the panel's own
+      // viewer frames (proxy.ts sets SAMEORIGIN + its sandbox CSP for it).
+      { source: "/:path*", missing: [{ type: "query", key: "run" }], headers: [{ key: "X-Frame-Options", value: "DENY" }] },
       // Authenticated team data must never be served stale from the browser/CDN
       // cache. Always revalidate.
       // Every API path except the store-icon relay, which sets its own header

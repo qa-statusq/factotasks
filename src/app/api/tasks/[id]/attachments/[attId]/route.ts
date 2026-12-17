@@ -38,7 +38,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   const sp = new URL(req.url).searchParams;
   // SVG can carry scripts: it is always served as a download, never rendered
   // from the storage origin.
-  const asDownload = !!sp.get("download") || att.mime === "image/svg+xml";
+  // HTML only ever runs sandboxed (?run=1, see proxy.ts); opened any other way it downloads.
+  const asDownload = !!sp.get("download") || att.mime === "image/svg+xml" || (att.mime === "text/html" && sp.get("run") !== "1");
   // `?preview=1` on a Word / Excel / PowerPoint file: its PDF (made by Google once, then kept).
   if (sp.get("preview") && att.drive_file_id && isOfficeDoc(att.mime as string)) {
     try {

@@ -42,7 +42,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
       mime: att.mime || "application/octet-stream",
       name: att.file_name,
       // SVG can carry scripts: always a download, never rendered from the panel's origin.
-      download: !!sp.get("download") || att.mime === "image/svg+xml",
+      // HTML only ever runs sandboxed (?run=1, see proxy.ts); opened any other way it downloads.
+      download: !!sp.get("download") || att.mime === "image/svg+xml" || (att.mime === "text/html" && sp.get("run") !== "1"),
       cacheControl: "private, no-cache", ifNoneMatch: req.headers.get("if-none-match"),
       extra: { "x-content-type-options": "nosniff" },
     });

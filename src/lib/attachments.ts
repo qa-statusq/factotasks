@@ -25,6 +25,10 @@ const BY_EXT: Record<string, string> = {
   md: "text/plain",
   log: "text/plain",
   csv: "text/csv",
+  // HTML reports: never shown as a page of the panel — served as a download, or run in a sealed
+  // sandbox (`?run=1`: opaque origin, no cookies, no panel access; see proxy.ts REPORT_CSP).
+  html: "text/html",
+  htm: "text/html",
   json: "application/json",
   zip: "application/zip",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
