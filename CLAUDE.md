@@ -276,6 +276,7 @@ T-n"; app groups show the next
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.
+- Installed app (PWA): the SameSite=Strict cookie can be missing on a launch from the home screen / a notification / another app, so the proxy answers such a cookieless navigation (Sec-Fetch-Site not same-origin) with a meta-refresh page that reloads the same URL same-origin (cookie sent; really signed out -> /login, no loop); the login page also checks /api/auth/me and goes on when a session exists. Back closes overlays: dialogs via useModalChrome, the Ask panel via its own history entry (no scroll lock), the chat message action sheet.
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.
   Sign-ins roll: the proxy re-issues a token older than 12 h (7 days from last use). While a meeting is being recorded
   a dead session never leaves the page (`holdSessionEnd`); chunk uploads wait for a new sign-in in another tab.

@@ -209,6 +209,21 @@ export async function proxy(req: NextRequest) {
     if (pathname.startsWith("/api")) {
       return withCsp(NextResponse.json({ error: "Unauthorized" }, { status: 401 }));
     }
+    // The session cookie is SameSite=Strict, and a page opened from OUTSIDE the site — the installed
+    // app's home-screen icon, a notification, a link in another app — can arrive without it although
+    // the person is signed in (that sent the installed app to the login page on every launch). Such a
+    // navigation gets one tiny page that reloads the same address from the site itself, which does
+    // carry the cookie. Signed out for real: the reload is same-origin, so it goes to /login below —
+    // never a loop. Browsers without Fetch Metadata skip this.
+    const site = req.headers.get("sec-fetch-site");
+    if (req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate" && site && site !== "same-origin" && !req.cookies.has(COOKIE)) {
+      return withCsp(
+        new NextResponse(
+          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta http-equiv="refresh" content="0"><title>FactoTasks</title>',
+          { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+        ),
+      );
+    }
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     // Remember where they were heading (same-origin path only) so sign-in

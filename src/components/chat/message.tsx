@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useModalChrome } from "@/components/ui/use-modal-chrome";
 import { cn } from "@/lib/cn";
 import { RichText } from "@/components/ui/rich-text";
 import { useDialog } from "@/components/ui/dialog";
@@ -606,6 +607,8 @@ function Toolbar({ m, a, inThread, menu, setMenu, side }: { m: ChatMessage; a: M
 /** Phones: the actions as a sheet from the bottom. */
 function ActionSheet({ react, items, onClose }: { react: (e: string) => void; items: ReturnType<typeof useActions>["items"]; onClose: () => void }) {
   const [more, setMore] = useState(false);
+  // Back (gesture / button) closes the sheet instead of leaving the chat; Esc too.
+  useModalChrome(onClose);
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-end bg-black/40" onClick={onClose} role="dialog" aria-modal="true" aria-label="Message actions">
       <div className="w-full rounded-t-2xl bg-surface p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>

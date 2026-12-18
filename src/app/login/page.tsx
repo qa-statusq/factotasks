@@ -41,7 +41,17 @@ export default function LoginPage() {
   // from the address bar so reloading this tab later can't sign out a session made since.
   useEffect(() => {
     const u = new URL(window.location.href);
-    if (!u.searchParams.has("signedout") && !u.searchParams.has("expired")) return;
+    if (!u.searchParams.has("signedout") && !u.searchParams.has("expired")) {
+      // Safety net for the installed app: reached the form although a session exists (the launch
+      // arrived without the cookie)? This same-site request carries it — go straight on.
+      let gone = false;
+      fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" })
+        .then((r) => (r.ok && !gone ? window.location.replace(nextPath()) : undefined))
+        .catch(() => undefined);
+      return () => {
+        gone = true;
+      };
+    }
     u.searchParams.delete("signedout");
     u.searchParams.delete("expired");
     window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);

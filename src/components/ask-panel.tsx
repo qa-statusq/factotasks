@@ -228,6 +228,45 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // The phone's Back button / back gesture (and the browser's Back) closes the panel instead of
+  // leaving the page: opening adds one history entry; closing any other way takes it off again.
+  // Not the shared modal hook — that locks the page scroll and traps focus, and on wide screens the
+  // page stays usable next to the panel.
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+  const hist = useRef<{ pushed: boolean; undo: number | null }>({ pushed: false, undo: null });
+  useEffect(() => {
+    const h = hist.current;
+    const mine = () => (window.history.state as { __ask?: boolean } | null)?.__ask === true;
+    if (h.undo !== null) {
+      // Remounted at once (React's dev double effect): keep the entry.
+      window.clearTimeout(h.undo);
+      h.undo = null;
+    } else if (!h.pushed) {
+      const prev = window.history.state;
+      window.history.pushState({ ...(prev && typeof prev === "object" ? prev : {}), __ask: true }, "");
+      h.pushed = true;
+    }
+    const onPop = () => {
+      if (mine()) return; // a dialog opened above the panel was closed: stay open
+      h.pushed = false;
+      closeRef.current();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      // Closed from the panel (✕, Esc, outside click) while our entry is on top: step back over it.
+      // A link that navigated has replaced the entry already — history is left alone then.
+      h.undo = window.setTimeout(() => {
+        h.undo = null;
+        if (h.pushed && mine()) window.history.back();
+        h.pushed = false;
+      }, 0);
+    };
+  }, []);
+
   // A click anywhere outside closes it (wide screens; on phones it covers the page). A question
   // already asked keeps going — its answer is here on reopening. Not while recording a question.
   const listeningRef = useRef(false);
