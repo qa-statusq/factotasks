@@ -7,7 +7,7 @@ import { fmtBytes } from "@/lib/format";
 import { postWithProgress, uploadLarge, UploadCancelled } from "@/components/task-attachments";
 import { editMessage, loadQuickReplies, sendMessage, sendTyping, useQuickReplies } from "@/lib/chat/client";
 import { canEdit, CHAT_LIMITS, type ChatAttachment, type ChatMember, type ChatMessage, type ChatQuote } from "@/lib/chat/types";
-import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconReply, IconSend, IconTrash, IconX } from "@/components/ui/icons";
+import { IconEdit, IconFile, IconImage, IconMic, IconPaperclip, IconPlus, IconReply, IconSend, IconTrash, IconX } from "@/components/ui/icons";
 import { QuoteBlock } from "@/components/chat/message";
 import { canRecordVoice, useVoiceRecorder, VOICE_MAX_SECONDS, voiceTime } from "@/components/chat/voice-note";
 import { useToast } from "@/components/ui/toast";
@@ -116,6 +116,37 @@ export function Composer({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiBtn = useRef<HTMLButtonElement | null>(null);
   const closeEmoji = () => setEmojiOpen(false);
+  /* ---------- "+" menu (narrow boxes: attach + quick replies behind one button) ---------- */
+  const [plusOpen, setPlusOpen] = useState(false);
+  const plusBox = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!plusOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!plusBox.current?.contains(e.target as Node)) setPlusOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPlusOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [plusOpen]);
+  const openQuickFromButton = () => {
+    setEmojiOpen(false);
+    setPlusOpen(false);
+    setQuick((q) => (q?.via === "button" ? null : { via: "button", index: 0 }));
+    area.current?.focus();
+  };
+  const openFiles = () => {
+    setPlusOpen(false);
+    fileInput.current?.click();
+  };
   /** Puts the emoji at the cursor (replacing a selection) and keeps the cursor after it. */
   const insertEmoji = (emoji: string) => {
     const el = area.current;
@@ -446,7 +477,7 @@ export function Composer({
 
   return (
     <div
-      className={cn("relative shrink-0 border-t border-line bg-surface px-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-3", dragging && "bg-brand-50")}
+      className={cn("@container relative shrink-0 border-t border-line bg-surface px-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-3", dragging && "bg-brand-50")}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -564,7 +595,8 @@ export function Composer({
         </div>
       ) : (
       <div className={cn("flex items-end gap-1 rounded-[22px] border px-1.5 py-1 transition-[border-color,box-shadow,background-color] duration-150 focus-within:bg-surface", editing ? "border-amber-400 bg-surface ring-[3px] ring-amber-400/20" : "border-line bg-canvas focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10")}>
-        <button type="button" disabled={!!editing} onClick={() => fileInput.current?.click()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30" aria-label="Attach files" title="Attach files">
+        {/* Wide boxes: attach and quick replies side by side. Narrow ones (quick chat, phones): one "+" with both. */}
+        <button type="button" disabled={!!editing} onClick={openFiles} className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", "hidden @md:grid")} aria-label="Attach files" title="Attach files">
           <IconPaperclip size={18} />
         </button>
         <button
@@ -572,33 +604,42 @@ export function Composer({
           type="button"
           disabled={!!editing}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            setEmojiOpen(false);
-            setQuick((q) => (q?.via === "button" ? null : { via: "button", index: 0 }));
-            area.current?.focus();
-          }}
-          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", quick?.via === "button" && "bg-ink/[0.06] text-ink")}
+          onClick={openQuickFromButton}
+          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", "hidden @md:grid", quick?.via === "button" && "bg-ink/[0.06] text-ink")}
           aria-label="Quick replies"
           aria-expanded={quick?.via === "button"}
           title="Quick replies (or type / in an empty box)"
         >
           <IconQuickReply size={18} />
         </button>
-        <button
-          ref={emojiBtn}
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            setQuick(null);
-            setEmojiOpen((v) => !v);
-          }}
-          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink", emojiOpen && "bg-ink/[0.06] text-ink")}
-          aria-label="Emoji"
-          aria-expanded={emojiOpen}
-          title="Emoji"
-        >
-          <IconSmile size={18} />
-        </button>
+        <div ref={plusBox} className="relative shrink-0 @md:hidden">
+          <button
+            type="button"
+            disabled={!!editing}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setEmojiOpen(false);
+              setQuick(null);
+              setPlusOpen((v) => !v);
+            }}
+            className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", plusOpen && "bg-ink/[0.06] text-ink")}
+            aria-label="Attach or quick reply"
+            aria-expanded={plusOpen}
+            title="Attach files · Quick replies"
+          >
+            <IconPlus size={19} className={cn("transition-transform duration-150", plusOpen && "rotate-45")} />
+          </button>
+          {plusOpen && (
+            <div className="absolute bottom-full left-0 z-20 mb-2 w-48 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop">
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={openFiles} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13.5px] text-ink hover:bg-canvas">
+                <IconPaperclip size={16} className="text-ink-muted" /> Attach files
+              </button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={openQuickFromButton} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13.5px] text-ink hover:bg-canvas">
+                <IconQuickReply size={16} /> Quick replies
+              </button>
+            </div>
+          )}
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -637,6 +678,22 @@ export function Composer({
           aria-label={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
           className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-ink-subtle"
         />
+        <button
+          ref={emojiBtn}
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setQuick(null);
+            setPlusOpen(false);
+            setEmojiOpen((v) => !v);
+          }}
+          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30", emojiOpen && "bg-ink/[0.06] text-ink")}
+          aria-label="Emoji"
+          aria-expanded={emojiOpen}
+          title="Emoji"
+        >
+          <IconSmile size={18} />
+        </button>
         {showMic ? (
           <button type="button" onClick={() => void startVoice()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink" aria-label="Record a voice note" title="Record a voice note (up to 2 minutes)">
             <IconMic size={18} />
