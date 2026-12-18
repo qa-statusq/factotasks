@@ -78,6 +78,12 @@ env:
     secret: FACTOTASKS_GOOGLE_SERVICE_ACCOUNT_JSON
     availability:
       - RUNTIME
+  # Google Play reviews + Android crash / ANR rates (app page → Store tab): the shared Play robot
+  # FactoReviews uses, already invited in Play Console for every app.
+  - variable: PLAY_SERVICE_ACCOUNT_JSON
+    secret: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
+    availability:
+      - RUNTIME
   # Meeting transcripts + MOM mail (free Google AI Studio key, set with
   #   firebase apphosting:secrets:set FACTOTASKS_GEMINI_API_KEY --project pf-balance-vspl
   #   firebase apphosting:secrets:grantaccess FACTOTASKS_GEMINI_API_KEY --backend factotasks --project pf-balance-vspl).
@@ -96,7 +102,8 @@ env:
     secret: FACTOTASKS_SMTP_PASS
     availability:
       - RUNTIME
-
+  - variable: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
+    secret: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
   # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
   # the admin account is created once (locally via `npm run create-admin`, or the
   # first sign-in bootstrap), after which they are not needed anywhere.
