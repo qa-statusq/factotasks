@@ -13,6 +13,7 @@ import { canRecordVoice, useVoiceRecorder, VOICE_MAX_SECONDS, voiceTime } from "
 import { useToast } from "@/components/ui/toast";
 import { personName } from "@/components/chat/chat-ui";
 import { IconQuickReply, QuickReplyMenu } from "@/components/chat/quick-replies";
+import { EmojiPicker, IconSmile } from "@/components/chat/emoji-picker";
 
 interface Upload {
   key: string;
@@ -111,6 +112,26 @@ export function Composer({
     return q ? quickList.filter((r) => r.toLowerCase().includes(q)) : quickList;
   }, [quick, quickQuery, quickList]);
   const closeQuick = () => setQuick(null);
+  /* ---------- emoji ---------- */
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const emojiBtn = useRef<HTMLButtonElement | null>(null);
+  const closeEmoji = () => setEmojiOpen(false);
+  /** Puts the emoji at the cursor (replacing a selection) and keeps the cursor after it. */
+  const insertEmoji = (emoji: string) => {
+    const el = area.current;
+    const from = el?.selectionStart ?? text.length;
+    const to = el?.selectionEnd ?? from;
+    const next = `${text.slice(0, from)}${emoji}${text.slice(to)}`;
+    if (next.length > CHAT_LIMITS.body + 200) return;
+    setText(next);
+    const caret = from + emoji.length;
+    requestAnimationFrame(() => {
+      if (!area.current) return;
+      // Phones: no focus, so the keyboard doesn't jump up over the panel between picks.
+      if (window.matchMedia("(pointer: fine)").matches) area.current.focus();
+      area.current.setSelectionRange(caret, caret);
+    });
+  };
   const pickQuick = (reply: string) => {
     const el = area.current;
     let next: string;
@@ -163,11 +184,12 @@ export function Composer({
     [],
   );
 
-  // Grow with the text, up to about 8 lines.
+  // Grow with the text, up to about 8 lines. An empty box stays one line (a long placeholder never stretches it).
   useEffect(() => {
     const el = area.current;
     if (!el) return;
     el.style.height = "auto";
+    if (!text) return;
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
@@ -440,6 +462,7 @@ export function Composer({
       }}
     >
       {typingLine && <p className="pointer-events-none absolute -top-6 left-4 right-4 truncate text-[12px] italic text-ink-muted sm:left-6" aria-live="polite">{typingLine}</p>}
+      {emojiOpen && !editing && <EmojiPicker onPick={insertEmoji} onClose={closeEmoji} ignore={emojiBtn} />}
       {quick && quickShown && (
         <QuickReplyMenu items={quickItems} index={Math.min(quick.index, Math.max(0, quickItems.length - 1))} query={quickQuery.trim()} onPick={pickQuick} onHover={(i) => setQuick({ ...quick, index: i })} onClose={closeQuick} ignore={quickBtn} />
       )}
@@ -550,6 +573,7 @@ export function Composer({
           disabled={!!editing}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
+            setEmojiOpen(false);
             setQuick((q) => (q?.via === "button" ? null : { via: "button", index: 0 }));
             area.current?.focus();
           }}
@@ -559,6 +583,21 @@ export function Composer({
           title="Quick replies (or type / in an empty box)"
         >
           <IconQuickReply size={18} />
+        </button>
+        <button
+          ref={emojiBtn}
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setQuick(null);
+            setEmojiOpen((v) => !v);
+          }}
+          className={cn("tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink", emojiOpen && "bg-ink/[0.06] text-ink")}
+          aria-label="Emoji"
+          aria-expanded={emojiOpen}
+          title="Emoji"
+        >
+          <IconSmile size={18} />
         </button>
         <input
           ref={fileInput}
@@ -596,7 +635,7 @@ export function Composer({
           }}
           placeholder={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
           aria-label={editing ? "Edit your message" : parentId ? "Reply in thread" : `Message ${chatName}`}
-          className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:text-ink-subtle"
+          className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[14.5px] leading-[1.45] text-ink outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-ink-subtle"
         />
         {showMic ? (
           <button type="button" onClick={() => void startVoice()} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink" aria-label="Record a voice note" title="Record a voice note (up to 2 minutes)">
@@ -617,9 +656,9 @@ export function Composer({
       </div>
       )}
       {allowAlso && !editing && (
-        <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink-muted">
+        <label className="mt-1.5 inline-flex max-w-full cursor-pointer items-center gap-2 text-[12.5px] text-ink-muted">
           <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--color-ink)]" />
-          Also send to {chatName}
+          <span className="min-w-0 truncate">Also send to {chatName}</span>
         </label>
       )}
       {body.length > CHAT_LIMITS.body - 200 && (
