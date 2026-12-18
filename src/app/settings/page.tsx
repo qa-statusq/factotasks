@@ -77,6 +77,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
     if (ok) {
       toast("Settings saved");
       mutate("/api/settings");
+      mutate("/api/standup"); // the Dashboard's standup card shows / hides with the switch
     } else toast(data?.error || "Couldn't save", "error");
   }
 

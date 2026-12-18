@@ -254,7 +254,7 @@ T-n"; app groups show the next
     (2nd model after 2.5 s), plans cached 10 min, context 1 min. Ctrl+K is search only: its "Ask" row (a typed question)
     and `openAsk()` hand over to the panel; without chat Ctrl+K opens the panel.
   - Sidebar is 9 items (Work: Dashboard, Tasks, Apps, Releases, Meetings, Chat, Inbox; Team: Team, Approvals, Settings); the rest are
-    tabs on the list page (`components/section-tabs.tsx`): Meetings | Recordings | Decisions, People | Workload | Analytics, Settings | Activity.
+    tabs on the list page (`components/section-tabs.tsx`): Meetings | Recordings | Decisions, People | Standup | Workload | Analytics, Settings | Activity.
   - Standup (`lib/standup.ts`, `/standup`, `/api/standup`; `app_settings.standup_on`, OFF until Settings → Tasks): weekdays the store-check
     cron asks at 10:00 IST (`standup.ask`, `job_claim('standup_ask_day')`), posts one "🌅 Standup" per app group at 11:30 (`standup_post_day`);
     a blocker pushes admins at once (`standup.blocker`). UI `components/standup-card.tsx`: tap-to-pick task chips (8 shown, 12 max,

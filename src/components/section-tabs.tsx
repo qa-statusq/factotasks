@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 
 /**
  * The sidebar keeps one item per area; the pages inside an area are tabs above the page:
- *  Meetings (Meetings · Recordings · Decisions), Team (People · Workload · Analytics),
+ *  Meetings (Meetings · Recordings · Decisions), Team (People · Standup · Workload · Analytics),
  *  Settings (Settings · Activity). Shown only on those list pages, never on a single meeting or task.
  */
 type Group = "meetings" | "team" | "settings";
@@ -20,6 +20,7 @@ const GROUPS: Record<Group, Tab[]> = {
   ],
   team: [
     { href: "/team", label: "People", show: (v) => !v.meetingsOnly },
+    { href: "/standup", label: "Standup", show: (v) => !v.meetingsOnly },
     { href: "/team/workload", label: "Workload", show: (v) => v.admin },
     { href: "/analytics", label: "Analytics", show: (v) => !v.meetingsOnly },
   ],

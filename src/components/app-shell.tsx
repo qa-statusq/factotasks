@@ -540,7 +540,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <nav className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-0.5">
         {groupLabel(meetingsOnly ? "Meetings" : "Work")}
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
-          {!meetingsOnly && item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/" || pathname === "/standup", undefined, ["/api/dashboard"])}
+          {!meetingsOnly && item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/", undefined, ["/api/dashboard"])}
           {!meetingsOnly && item("/tasks", "Tasks", <IconTasks size={18} />, pathname === "/tasks" || pathname.startsWith("/tasks/"), undefined, ["/api/tasks?scope=open", "/api/apps", "/api/users"])}
           {!meetingsOnly && item("/apps", "Apps", <IconApps size={18} />, pathname === "/apps" || pathname.startsWith("/apps/"), undefined, ["/api/apps"])}
           {!meetingsOnly && item("/releases", "Releases", <IconRocket size={18} />, pathname === "/releases" || pathname.startsWith("/releases/"), undefined, ["/api/releases", "/api/apps"])}
