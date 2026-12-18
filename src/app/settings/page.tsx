@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 import { PageHeader, LoadError, Spinner } from "@/components/ui/misc";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
@@ -54,22 +55,24 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const [name, setName] = useState(settings.workspace_name);
   const [chat, setChat] = useState(settings.chat_access);
   const [days, setDays] = useState(String(settings.stale_nudge_days));
+  const [standup, setStandup] = useState(!!settings.standup_on);
   const [busy, setBusy] = useState(false);
   useOnChange(settings, () => {
     setMode(settings.approval_policy.mode);
     setName(settings.workspace_name);
     setChat(settings.chat_access);
     setDays(String(settings.stale_nudge_days));
+    setStandup(!!settings.standup_on);
   });
   const daysN = Number(days);
   const daysOk = Number.isInteger(daysN) && daysN >= 1 && daysN <= 30;
-  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name || chat !== settings.chat_access || days !== String(settings.stale_nudge_days);
+  const dirty = mode !== settings.approval_policy.mode || name !== settings.workspace_name || chat !== settings.chat_access || days !== String(settings.stale_nudge_days) || standup !== !!settings.standup_on;
 
   async function save() {
     if (busy) return;
     if (!daysOk) return toast("Check-in days must be between 1 and 30", "error");
     setBusy(true);
-    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name, chat_access: chat, stale_nudge_days: daysN }, "PATCH");
+    const { ok, data } = await postJson("/api/settings", { approval_policy: { mode }, workspace_name: name, chat_access: chat, stale_nudge_days: daysN, standup_on: standup }, "PATCH");
     setBusy(false);
     if (ok) {
       toast("Settings saved");
@@ -106,6 +109,9 @@ function SettingsForm({ settings }: { settings: Settings }) {
               <span className="text-sm text-ink-muted">working days</span>
             </div>
           </Field>
+          <div className="mt-4 border-t border-line pt-4">
+            <Switch checked={standup} onChange={setStandup} label="Standup without a meeting" description="Weekdays at 10:00 everyone gets a push: pick today's tasks, say if anything blocks you (admins hear about a blocker at once). At 11:30 each app's group gets one standup post with its people's answers." />
+          </div>
         </CardBody>
       </Card>
       <Card>

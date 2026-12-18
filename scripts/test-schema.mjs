@@ -1000,5 +1000,28 @@ console.log("\n— task edit requests (068) —");
   await db.query("delete from task_edit_requests");
 }
 
+console.log("\n— team features (069) —");
+{
+  const first = await one("select job_claim('test_job', '2026-12-18') c");
+  const again = await one("select job_claim('test_job', '2026-12-18') c");
+  const next = await one("select job_claim('test_job', '2026-12-19') c");
+  assert(first.c === true && again.c === false && next.c === true, "job_claim wins once per period (069)");
+  await db.query("delete from app_settings where key = 'test_job'");
+  const u = await one("select id from users limit 1");
+  await db.query("insert into standups (user_id, day, today_note) values ($1, '2026-12-18', 'x')", [u.id]);
+  let code = null;
+  try { await db.query("insert into standups (user_id, day) values ($1, '2026-12-18')", [u.id]); } catch (e) { code = e.code; }
+  assert(code === "23505", "one standup per person per day (069)");
+  await db.query("delete from standups");
+  const a = await one("select id from apps limit 1");
+  await db.query("insert into store_reviews (app_id, platform, review_id, rating) values ($1, 'android', 'r1', 4)", [a.id]);
+  code = null;
+  try { await db.query("insert into store_reviews (app_id, platform, review_id, rating) values ($1, 'android', 'r1', 5)", [a.id]); } catch (e) { code = e.code; }
+  assert(code === "23505", "a store review is stored once (069)");
+  await db.query("delete from store_reviews");
+  const priv = await one("select has_table_privilege('anon','share_links','select') s, has_table_privilege('anon','standups','select') t, has_table_privilege('anon','app_vitals','select') v");
+  assert(priv.s === false && priv.t === false && priv.v === false, "069 tables are closed to the public API");
+}
+
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");
 await db.close();

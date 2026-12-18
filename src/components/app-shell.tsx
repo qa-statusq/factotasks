@@ -33,10 +33,10 @@ import { ScrollToTop } from "@/components/ui/scroll-to-top";
 import { StickyContextBar } from "@/components/ui/context-bar";
 import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
-import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat } from "@/components/ui/icons";
+import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat, IconSparkle, IconCheckCircle, IconSun } from "@/components/ui/icons";
 import { startChat, stopChat, unreadTotal, useChatStore } from "@/lib/chat/client";
 import { QuickChatDock } from "@/components/chat/quick-chat";
-import { ChatSearchHost } from "@/components/chat/quick-switcher";
+import { ChatSearchHost, openAsk } from "@/components/chat/quick-switcher";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
 
@@ -49,9 +49,13 @@ function screenContext(pathname: string): { label: string; icon: React.ReactNode
   if (pathname === "/meetings") return { label: "Meetings", icon: <IconPresentation size={15} /> };
   if (pathname === "/meetings/series") return { label: "Meeting series", icon: <IconPresentation size={15} /> };
   if (pathname === "/recordings") return { label: "Recordings", icon: <IconPlay size={15} /> };
+  if (pathname === "/standup") return { label: "Standup", icon: <IconSun size={15} /> };
+  if (pathname === "/decisions") return { label: "Decisions", icon: <IconCheckCircle size={15} /> };
   if (pathname === "/approvals") return { label: "Approvals", icon: <IconUserCheck size={15} /> };
   if (pathname === "/analytics") return { label: "Analytics", icon: <IconAnalytics size={15} /> };
   if (pathname === "/team") return { label: "People", icon: <IconUsers size={15} /> };
+  if (pathname === "/team/workload") return { label: "Workload", icon: <IconUsers size={15} /> };
+  if (pathname === "/releases/compare") return { label: "Compare versions", icon: <IconRocket size={15} /> };
   if (pathname === "/activity") return { label: "Activity", icon: <IconActivity size={15} /> };
   if (pathname === "/settings") return { label: "Settings", icon: <IconSettings size={15} /> };
   if (pathname === "/notifications") return { label: "Inbox", icon: <IconBell size={15} /> };
@@ -84,7 +88,7 @@ function ScreenContextBar() {
 // passive one (added once, never blocks scrolling) lets the `.press` tap tint show on iPhones too.
 if (typeof document !== "undefined") document.addEventListener("touchstart", () => {}, { passive: true });
 
-const MEETINGS_ONLY_PATHS =/^\/(meetings|recordings|notifications|chat|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
+const MEETINGS_ONLY_PATHS =/^\/(meetings|recordings|decisions|notifications|chat|profile|guide|shortcuts)(\/|$)|^\/tasks\/[^/]+$/;
 
 function useMeetingsOnlyRedirect(on: boolean) {
   const pathname = usePathname();
@@ -286,7 +290,7 @@ export interface NavHint {
 
 export default function AppShell({ children, navHint }: { children: React.ReactNode; navHint?: NavHint }) {
   const pathname = usePathname();
-  const bare = pathname === "/login" || pathname === "/set-password";
+  const bare = pathname === "/login" || pathname === "/set-password" || pathname.startsWith("/share/");
   // The presentation deck is full-screen by design: no sidebar, no header.
   const presenting = /^\/meetings\/[^/]+\/(present|print)$/.test(pathname);
 
@@ -529,6 +533,21 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           </button>
         </div>
         )}
+        <div className="px-3 pb-1">
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              openAsk();
+            }}
+            className="group flex h-9 w-full items-center gap-2.5 rounded-lg border border-line bg-canvas px-3 text-left text-[13.5px] font-medium text-ink-muted transition-colors hover:border-ink/20 hover:text-ink"
+            title="Ask about tasks, meetings or messages — type or speak (Ctrl+K)"
+          >
+            <IconSparkle size={16} className="shrink-0 text-ink-subtle group-hover:text-ink" />
+            <span className="min-w-0 flex-1 truncate">Ask anything…</span>
+            <kbd className="hidden shrink-0 rounded border border-line bg-surface px-1 py-px text-[10.5px] font-medium text-ink-subtle lg:inline">Ctrl K</kbd>
+          </button>
+        </div>
       </div>
 
       <nav className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-0.5">
@@ -536,10 +555,12 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
           {!meetingsOnly && item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/", undefined, ["/api/dashboard"])}
           {!meetingsOnly && item("/tasks", "Tasks", <IconTasks size={18} />, pathname === "/tasks" || pathname.startsWith("/tasks/"), undefined, ["/api/tasks?scope=open", "/api/apps", "/api/users"])}
+          {!meetingsOnly && item("/standup", "Standup", <IconSun size={18} />, pathname === "/standup", undefined, ["/api/standup"])}
           {!meetingsOnly && item("/apps", "Apps", <IconApps size={18} />, pathname === "/apps" || pathname.startsWith("/apps/"), undefined, ["/api/apps"])}
           {!meetingsOnly && item("/releases", "Releases", <IconRocket size={18} />, pathname === "/releases", undefined, ["/api/releases", "/api/apps"])}
           {navMeetings && item("/meetings", "Meetings", <IconPresentation size={18} />, pathname === "/meetings" || pathname.startsWith("/meetings/"), undefined, ["/api/meetings"])}
           {navMeetings && item("/recordings", "Recordings", <IconPlay size={18} />, pathname === "/recordings", undefined, ["/api/recordings"])}
+          {navMeetings && item("/decisions", "Decisions", <IconCheckCircle size={18} />, pathname === "/decisions", undefined, ["/api/decisions"])}
           {navAdmin && item("/approvals", "Approvals", <IconUserCheck size={18} />, pathname === "/approvals", countBadge(approvals), ["/api/tasks?scope=approvals"])}
           {!meetingsOnly && item("/analytics", "Analytics", <IconAnalytics size={18} />, pathname === "/analytics", undefined, [])}
         </div>
@@ -581,7 +602,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ScrollToTop />
       <ScrollManager />
       <GlobalShortcuts isAdmin={!!isAdmin} meetings={navMeetings} meetingsOnly={meetingsOnly} />
-      {chatOn && <ChatSearchHost />}
+      <ChatSearchHost />
       {chatOn && <QuickChatDock />}
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
 
@@ -601,6 +622,9 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           </Link>
         </div>
         <div className="flex items-center gap-1">
+          <button type="button" onClick={openAsk} aria-label="Ask anything" title="Ask anything" className="tap rounded-md p-1.5 text-ink-muted hover:bg-canvas hover:text-ink">
+            <IconSparkle size={20} />
+          </button>
           <Link href="/notifications" aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className="tap relative rounded-md p-1.5 text-ink-muted hover:bg-canvas hover:text-ink">
             <IconBell size={20} />
             {unread > 0 && <BumpOnRise value={unread} className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand-600 ring-2 ring-surface" />}

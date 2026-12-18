@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, controlClass } from "@/components/ui/field";
 import { Dropdown } from "@/components/ui/dropdown";
@@ -24,7 +24,7 @@ import { When } from "@/components/ui/live-time";
 import { cn } from "@/lib/cn";
 import { NAME_MAX } from "@/lib/name";
 import { DEPARTMENTS, DEPARTMENT_META, LIMITS, type Department } from "@/lib/domain";
-import { IconUsers, IconPlus, IconSearch, IconEye, IconEyeOff, IconMore } from "@/components/ui/icons";
+import { IconUsers, IconPlus, IconSearch, IconEye, IconEyeOff, IconMore, IconClock } from "@/components/ui/icons";
 import type { TeamMember } from "@/lib/types";
 
 const DEPT_OPTIONS = DEPARTMENTS.map((d) => ({ value: d, label: DEPARTMENT_META[d].label }));
@@ -56,9 +56,14 @@ export default function TeamPage() {
         description={`${active} people across ${new Set(members.filter((m) => m.is_active).map((m) => m.department)).size} departments.`}
         actions={
           isAdmin ? (
-            <Button onClick={() => setInviting(true)}>
-              <IconPlus size={16} /> Add teammate
-            </Button>
+            <div className="flex items-center gap-2">
+              <Link href="/team/workload" className={buttonClass("secondary", "md")} title="Who has room and who has too much this week">
+                <IconClock size={15} /> Workload
+              </Link>
+              <Button onClick={() => setInviting(true)}>
+                <IconPlus size={16} /> <span className="max-[400px]:sr-only">Add teammate</span>
+              </Button>
+            </div>
           ) : undefined
         }
       />

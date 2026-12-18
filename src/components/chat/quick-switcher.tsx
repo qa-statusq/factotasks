@@ -11,7 +11,8 @@ import { useSession } from "@/components/providers/session-provider";
 import { closeForNavigation, useModalChrome } from "@/components/ui/use-modal-chrome";
 import { useToast } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/misc";
-import { IconApps, IconCalendar, IconChat, IconFile, IconPlay, IconSearch, IconSparkle, IconUser, IconUsers } from "@/components/ui/icons";
+import { IconApps, IconCalendar, IconChat, IconFile, IconMic, IconPlay, IconSearch, IconSend, IconSparkle, IconUser, IconUsers, IconX } from "@/components/ui/icons";
+import { canRecordVoice, useVoiceRecorder, voiceTime } from "@/components/chat/voice-note";
 import { prefetchChat, refreshList, searchFiles, searchMessages, useChatStore, type ChatFileHit } from "@/lib/chat/client";
 import { openInDock } from "@/lib/chat/dock";
 import { chatTitle, type ChatMessage, type ChatSummary } from "@/lib/chat/types";
@@ -54,25 +55,39 @@ export const momentHref = (m: Pick<AskMoment, "recording_id" | "at">) => `/recor
 
 type AskState = { q: string; loading: boolean; result?: AskResult; error?: string };
 
+type OpenDetail = { q?: string; ask?: boolean };
+
 /** Opens the chat search from anywhere (the quick chat's "Ctrl K" button), with text already typed. */
 export function openChatSearch(q = "") {
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: q }));
+  window.dispatchEvent(new CustomEvent<OpenDetail>(OPEN_EVENT, { detail: { q } }));
 }
 
-/** Mounted once in the app shell: Ctrl/⌘+K (and openChatSearch) opens the chat search on any page. */
+/** Opens the search straight in "Ask" (the Ask button in the menu and the phone's top bar). */
+export function openAsk() {
+  window.dispatchEvent(new CustomEvent<OpenDetail>(OPEN_EVENT, { detail: { ask: true } }));
+}
+
+/**
+ * Mounted once in the app shell: Ctrl/⌘+K (and openChatSearch / openAsk) opens the search on any page.
+ * Without chat (switched off for this person) it is Ask only.
+ */
 export function ChatSearchHost() {
   const { me } = useSession();
-  const [open, setOpen] = useState<{ q: string } | null>(null);
-  const on = !!me && me.chat !== false;
+  const [open, setOpen] = useState<{ q: string; ask: boolean } | null>(null);
+  const on = !!me;
+  const chat = !!me && me.chat !== false;
   useEffect(() => {
     if (!on) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setOpen((o) => o ?? { q: "" });
+        setOpen((o) => o ?? { q: "", ask: false });
       }
     };
-    const onOpen = (e: Event) => setOpen({ q: typeof (e as CustomEvent).detail === "string" ? (e as CustomEvent<string>).detail : "" });
+    const onOpen = (e: Event) => {
+      const d = ((e as CustomEvent<OpenDetail>).detail ?? {}) as OpenDetail;
+      setOpen({ q: typeof d.q === "string" ? d.q : "", ask: !!d.ask });
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => {
@@ -80,11 +95,11 @@ export function ChatSearchHost() {
       window.removeEventListener(OPEN_EVENT, onOpen);
     };
   }, [on]);
-  return open ? <QuickSwitcher initial={open.q} onClose={() => setOpen(null)} /> : null;
+  return open ? <QuickSwitcher key={open.ask ? "ask" : "all"} initial={open.q} startAsk={open.ask || !chat} askOnly={!chat} onClose={() => setOpen(null)} /> : null;
 }
 
 /** Ctrl/⌘+K: chats, people, messages and files in one search, one filter; Enter opens, a preview on the right. */
-export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
+export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly = false }: { onClose: () => void; initial?: string; startAsk?: boolean; askOnly?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const { me } = useSession();
@@ -92,11 +107,11 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
   const list = useChatStore((s) => s.list);
   const { data } = useCachedFetch<{ users: Person[] }>("/api/users");
   const [q, setQ] = useState(initial);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(startAsk ? "ask" : "all");
   // "Ask the panel": offered only when the server has the AI set up.
   const { data: askInfo } = useCachedFetch<{ enabled: boolean }>("/api/ask");
   const askOn = !!askInfo?.enabled;
-  const filters = useMemo(() => (askOn ? [FILTERS[0], ASK_FILTER, ...FILTERS.slice(1)] : FILTERS), [askOn]);
+  const filters = useMemo(() => (askOnly ? [ASK_FILTER] : askOn ? [FILTERS[0], ASK_FILTER, ...FILTERS.slice(1)] : FILTERS), [askOn, askOnly]);
   const [ask, setAsk] = useState<AskState | null>(null);
   const askSeq = useRef(0);
   const [active, setActive] = useState(0);
@@ -106,8 +121,8 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
   // Desktop pages other than /chat open a pick in the quick chat window; elsewhere on the Chat page.
   const [toDock] = useState(() => window.matchMedia("(min-width: 1024px)").matches && !(pathname === "/chat" || pathname.startsWith("/chat/")));
   useEffect(() => {
-    if (!list) void refreshList();
-  }, [list]);
+    if (!list && !askOnly) void refreshList();
+  }, [list, askOnly]);
 
   const term = q.trim();
   const needle = term.toLowerCase();
@@ -141,6 +156,51 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
     else setAsk({ q: text, loading: false, error: r.status === 0 ? "Couldn't reach the server — check your connection." : r.data?.error || "Couldn't answer that just now — try again." });
   };
   const fileHits = files?.q === term ? files.items : undefined;
+
+  /* Ask by voice (stops by itself at 2 minutes); the server writes down the question (English, Gujarati or Hindi) and answers it. */
+  const [voiceOk] = useState(() => canRecordVoice());
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const finishVoice = useRef<() => void>(() => {});
+  const voice = useVoiceRecorder(() => finishVoice.current());
+  const listening = voice.state !== "idle";
+  const startVoice = async () => {
+    if (filter !== "ask") setFilter("ask");
+    const err = await voice.start();
+    if (err) toast(err, "error");
+  };
+  const sendVoice = async () => {
+    const file = await voice.stop();
+    if (!file) return toast("That was too short — hold on and ask again.", "error");
+    setVoiceBusy(true);
+    const seq = ++askSeq.current;
+    setAsk({ q: "…", loading: true });
+    setQ("…");
+    setActive(0);
+    try {
+      const r = await fetch("/api/ask/voice", { method: "POST", headers: { "Content-Type": file.type || "audio/webm" }, body: file });
+      const data = (await r.json().catch(() => ({}))) as AskResult & { heard?: string; error?: string };
+      if (seq !== askSeq.current) return;
+      if (r.ok && data.heard && data.answer) {
+        setQ(data.heard);
+        setAsk({ q: data.heard, loading: false, result: data });
+      } else {
+        setQ(data.heard ?? "");
+        setAsk(null);
+        toast(data.error || "Couldn't answer that just now — try again.", "error");
+      }
+    } catch {
+      if (seq === askSeq.current) {
+        setQ("");
+        setAsk(null);
+        toast("Couldn't reach the server — check your connection.", "error");
+      }
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+  useEffect(() => {
+    finishVoice.current = () => void sendVoice();
+  });
 
   const names = useMemo(() => new Map((data?.users ?? []).map((u) => [u.id, u.name])), [data]);
   const nameOf = (id: string | null) => (id ? names.get(id) ?? "Someone" : "");
@@ -265,9 +325,9 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
 
   return createPortal(
     <div className="fixed inset-0 z-[110] flex items-start justify-center bg-black/40 px-3 pt-[8vh] animate-fade-in sm:px-4 sm:pt-[10vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} role="dialog" aria-modal="true" aria-label="Search chats" className="flex h-[min(560px,84vh)] w-full max-w-[860px] animate-scale-in flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop motion-reduce:animate-none">
-        <label className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3.5 text-ink-subtle sm:px-5">
-          <IconSearch size={18} />
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={askOnly ? "Ask the panel" : "Search chats"} className="flex h-[min(560px,84vh)] w-full max-w-[860px] animate-scale-in flex-col overflow-hidden rounded-[18px] border border-line bg-surface shadow-pop motion-reduce:animate-none">
+        <label className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2.5 text-ink-subtle sm:gap-3 sm:px-5 sm:py-3">
+          {filter === "ask" ? <IconSparkle size={18} className="shrink-0" /> : <IconSearch size={18} className="shrink-0" />}
           <input
             autoFocus
             value={q}
@@ -292,15 +352,46 @@ export function QuickSwitcher({ onClose, initial = "" }: { onClose: () => void; 
                 pickFilter(filters[(i + (e.shiftKey ? -1 : 1) + filters.length) % filters.length].value);
               }
             }}
-            placeholder={filter === "ask" ? "Ask about tasks, meetings or messages, then press Enter…" : "Search chats, people, messages and files…"}
+            placeholder={listening ? "Listening… ask your question" : filter === "ask" ? "Ask about tasks, meetings, messages…" : "Search chats, people, messages, files…"}
             aria-label={filter === "ask" ? "Ask a question" : "Search chats, people, messages and files"}
-            className="min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-subtle"
+            className="min-w-0 flex-1 truncate bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-subtle"
           />
-          <kbd className="rounded-md border border-line bg-canvas px-1.5 py-px text-[11px] font-medium text-ink-muted">Esc</kbd>
+          {listening ? (
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-60" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
+              </span>
+              <span className="text-[12.5px] font-semibold tabular-nums text-ink">{voiceTime(voice.seconds)}</span>
+              <button type="button" onClick={voice.cancel} className="tap grid h-8 w-8 place-items-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Cancel" title="Cancel">
+                <IconX size={15} />
+              </button>
+              <button type="button" onClick={() => void sendVoice()} disabled={voice.state !== "recording"} className="tap grid h-8 w-8 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-40" aria-label="Ask this" title="Ask this">
+                <IconSend size={14} />
+              </button>
+            </span>
+          ) : (
+            <>
+              {filter === "ask" && term.length >= 3 && !askFor?.loading && !(askFor?.result && !askFor.error) && (
+                <button type="button" onClick={() => void runAsk(term)} className="tap grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-on-ink" aria-label="Ask" title="Ask (Enter)">
+                  <IconSend size={14} />
+                </button>
+              )}
+              {askOn && voiceOk && !voiceBusy && (
+                <button type="button" onClick={() => void startVoice()} className="tap grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink" aria-label="Ask by voice" title="Ask by voice — English, Gujarati or Hindi">
+                  <IconMic size={17} />
+                </button>
+              )}
+              <kbd className="hidden shrink-0 rounded-md border border-line bg-canvas px-1.5 py-px text-[11px] font-medium text-ink-muted sm:inline">Esc</kbd>
+              <button type="button" onClick={onClose} className="tap grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink sm:hidden" aria-label="Close">
+                <IconX size={16} />
+              </button>
+            </>
+          )}
         </label>
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           {/* Where to search: a list on the left (a strip on phones). */}
-          <nav aria-label="Search in" role="tablist" aria-orientation="vertical" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-canvas p-2 [scrollbar-width:none] sm:w-[184px] sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:p-2.5">
+          <nav aria-label="Search in" role="tablist" aria-orientation="vertical" className={cn(askOnly && "hidden", "flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-canvas p-2 [scrollbar-width:none] sm:w-[184px] sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:p-2.5")}>
             {filters.map((f) => {
               const on = filter === f.value;
               const n = counts[f.value];

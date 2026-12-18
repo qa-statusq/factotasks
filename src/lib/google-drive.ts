@@ -27,7 +27,7 @@ interface ServiceKey {
 }
 
 let keyCache: ServiceKey | null | undefined;
-function serviceKey(): ServiceKey | null {
+export function serviceKey(): ServiceKey | null {
   if (keyCache !== undefined) return keyCache;
   const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
   if (!raw) return (keyCache = null);

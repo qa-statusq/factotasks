@@ -27,10 +27,12 @@ import { postJson, deleteJson } from "@/lib/http";
 import { cn } from "@/lib/cn";
 import { istDayKey } from "@/lib/ist";
 import { APP_ROLE_META, DEPARTMENT_META, appRoleForDepartment, type AppRole } from "@/lib/domain";
-import { IconPlus, IconEdit, IconTasks, IconRocket, IconUsers, IconSettings, IconExternal, IconTrash, IconArchive, IconX } from "@/components/ui/icons";
+import { IconPlus, IconEdit, IconTasks, IconRocket, IconUsers, IconSettings, IconExternal, IconTrash, IconArchive, IconX, IconActivity } from "@/components/ui/icons";
+import { StoreTab } from "@/components/app-store-tab";
+import { ShareLinksCard } from "@/components/share-links-card";
 import type { AppOverview, Release, TaskCard, UserBrief } from "@/lib/types";
 
-type Tab = "tasks" | "releases" | "members" | "settings";
+type Tab = "tasks" | "releases" | "store" | "members" | "settings";
 
 export default function AppPage() {
   return (
@@ -58,7 +60,7 @@ function AppScreen() {
   const { data: appsData } = useCachedFetch<{ apps: AppOverview[] }>("/api/apps");
   const app = data?.app ?? null;
   const tabParam = searchParams.get("tab") as Tab | null;
-  const tab: Tab = tabParam && ["tasks", "releases", "members", "settings"].includes(tabParam) && (tabParam !== "settings" || isAdmin) ? tabParam : "tasks";
+  const tab: Tab = tabParam && ["tasks", "releases", "store", "members", "settings"].includes(tabParam) && (tabParam !== "settings" || isAdmin) ? tabParam : "tasks";
   // Client state in the address: replaceState switches the tab at once, with no server round trip.
   const setTab = (t: Tab) => window.history.replaceState(null, "", `/apps/${id}${t === "tasks" ? "" : `?tab=${t}`}`);
   const [editing, setEditing] = useState(false);
@@ -71,6 +73,7 @@ function AppScreen() {
   const TABS: { id: Tab; label: string; icon: React.ReactNode; admin?: boolean }[] = [
     { id: "tasks", label: "Tasks", icon: <IconTasks size={15} /> },
     { id: "releases", label: "Releases", icon: <IconRocket size={15} /> },
+    { id: "store", label: "Store", icon: <IconActivity size={15} /> },
     { id: "members", label: "Members", icon: <IconUsers size={15} /> },
     { id: "settings", label: "Settings", icon: <IconSettings size={15} />, admin: true },
   ];
@@ -156,6 +159,7 @@ function AppScreen() {
 
       {tab === "tasks" && <TasksTab app={app} />}
       {tab === "releases" && <ReleasesTab app={app} apps={appsData?.apps ?? [app]} />}
+      {tab === "store" && <StoreTab app={app} />}
       {tab === "members" && <MembersTab app={app} />}
       {tab === "settings" && isAdmin && <SettingsTab app={app} onEdit={() => setEditing(true)} />}
 
@@ -462,6 +466,8 @@ function SettingsTab({ app, onEdit }: { app: AppOverview; onEdit: () => void }) 
       </Card>
 
       <ReleaseMailCard appId={app.id} users={activeUsers} />
+
+      <ShareLinksCard appId={app.id} appName={app.name} />
 
       {/* Lifecycle */}
       <Card className="lg:col-span-2">

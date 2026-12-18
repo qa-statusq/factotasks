@@ -14,6 +14,8 @@ export interface Settings {
   chat_access: ChatAccessSetting;
   /** Working days a task may stay "In progress" with no change before its people get a check-in (1-30). */
   stale_nudge_days: number;
+  /** (069) The morning standup: ask everyone at 10:00, post per app group at 11:30 (off until an admin turns it on). */
+  standup_on: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -21,6 +23,7 @@ const DEFAULTS: Settings = {
   workspace_name: "Mobile team",
   chat_access: "all",
   stale_nudge_days: 3,
+  standup_on: false,
 };
 
 /** Instance-local cache: settings are read on nearly every task mutation and
@@ -38,7 +41,7 @@ export function invalidateSettingsCache() {
  * on the very next action on every instance. */
 export async function getSettings(fresh = false): Promise<Settings> {
   if (!fresh && cached && Date.now() - cached.at < SETTINGS_CACHE_MS) return cached.value;
-  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name", "chat_access", "stale_nudge_days"]);
+  const { data, error } = await getSupabase().from("app_settings").select("key, value").in("key", ["approval_policy", "workspace_name", "chat_access", "stale_nudge_days", "standup_on"]);
   // A failed read falls back to defaults WITHOUT caching, so the next call retries.
   if (error) return DEFAULTS;
   const map = new Map((data || []).map((r) => [r.key as string, r.value as unknown]));
@@ -53,6 +56,7 @@ export async function getSettings(fresh = false): Promise<Settings> {
     workspace_name: typeof wn === "string" && wn.trim() ? wn.trim().slice(0, 60) : DEFAULTS.workspace_name,
     chat_access: ca === "admins" || ca === "off" ? ca : "all",
     stale_nudge_days: Number.isInteger(sd) && sd >= 1 && sd <= 30 ? sd : DEFAULTS.stale_nudge_days,
+    standup_on: map.get("standup_on") === true,
   };
   cached = { at: Date.now(), value };
   return value;

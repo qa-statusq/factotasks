@@ -46,6 +46,11 @@ async function handlePATCH(req: NextRequest) {
     rows.push({ key: "stale_nudge_days", value: n });
     changes.push(`quiet-task check-in → ${n} working days`);
   }
+  if ("standup_on" in b) {
+    if (typeof b.standup_on !== "boolean") return fail("Invalid standup setting");
+    rows.push({ key: "standup_on", value: b.standup_on });
+    changes.push(`standup → ${b.standup_on ? "on" : "off"}`);
+  }
   if (!rows.length) return fail("Nothing to update");
 
   const { error } = await getSupabase().from("app_settings").upsert(rows.map((r) => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: "key" });

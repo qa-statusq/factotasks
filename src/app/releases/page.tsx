@@ -14,7 +14,7 @@ import { useSession } from "@/components/providers/session-provider";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
 import { PLATFORM_META } from "@/lib/domain";
-import { IconPlus, IconRocket, IconClock } from "@/components/ui/icons";
+import { IconPlus, IconRocket, IconClock, IconArrowRight } from "@/components/ui/icons";
 import type { AppOverview, Release } from "@/lib/types";
 
 export default function ReleasesPage() {
@@ -58,7 +58,10 @@ export default function ReleasesPage() {
         actions={
           <div className="flex items-center gap-2">
             <Link href="/releases/history" className={buttonClass("secondary", "md")} title="Every version with its date changes, status changes and what shipped">
-              <IconClock size={15} /> History
+              <IconClock size={15} /> <span className="max-[400px]:sr-only">History</span>
+            </Link>
+            <Link href="/releases/compare" className={buttonClass("secondary", "md")} title="Everything that shipped between two versions of an app">
+              <IconArrowRight size={15} /> <span className="max-[400px]:sr-only">Compare</span>
             </Link>
             {canAdd && (
               <Button onClick={() => setAdding(true)}>

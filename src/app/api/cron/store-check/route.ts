@@ -8,6 +8,8 @@ import { withErrors } from "@/lib/api";
 import { runWeeklyDigest, type DigestResult } from "@/lib/app-digest";
 import { retryReleaseMails } from "@/lib/release-mail";
 import { runStorageCleanup, type CleanupRunResult } from "@/lib/storage-cleanup";
+import { runStandup, type StandupRunResult } from "@/lib/standup";
+import { runStoreQuality, type SyncResult } from "@/lib/store-quality";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -61,6 +63,10 @@ async function handleGET(req: NextRequest) {
               return n;
             }),
     ]);
+    // Standup (when turned on): ask at 10:00, post in the app groups at 11:30, once a day each.
+    const standup: StandupRunResult | null = await runStandup({ dryRun }).catch((e) => (console.error("[cron] standup:", e), null));
+    // Store reviews and Android vitals (from 08:00 IST, each app about once a day), within the time left.
+    const quality: SyncResult[] | null = await runStoreQuality({ dryRun, until: Math.min(started + 200_000, Date.now() + 90_000) }).catch((e) => (console.error("[cron] store quality:", e), null));
     // After the store check, so a version it just marked released is in this week's digest.
     const digest: DigestResult | null = await runWeeklyDigest({ dryRun, force: req.nextUrl.searchParams.get("digest") === "1" }).catch((e) => {
       console.error("[cron] weekly digest:", e);
@@ -70,7 +76,7 @@ async function handleGET(req: NextRequest) {
     const storage: CleanupRunResult | null = dryRun ? null : await runStorageCleanup(Math.min(Date.now() + 90_000, started + 200_000)).catch((e) => (console.error("[cron] storage cleanup:", e), null));
     // Release emails that failed or never went out (a crash after the release) — retried here.
     const releaseMails = dryRun ? 0 : await retryReleaseMails(started + 290_000).catch((e) => (console.error("[cron] release emails:", e), 0));
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest, release_mails: releaseMails, storage });
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest, release_mails: releaseMails, storage, standup, quality });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

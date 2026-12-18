@@ -169,6 +169,13 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith("/api/auth") || pathname.startsWith("/api/cron") || pathname.startsWith("/api/icon")) {
     return rendered();
   }
+  // A client's read-only release page (069 share_links): the token in the path is the key (checked by the page).
+  if (pathname.startsWith("/share/")) {
+    const res = rendered();
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    res.headers.set("Referrer-Policy", "no-referrer");
+    return res;
+  }
 
   const payload = await decode(req.cookies.get(COOKIE)?.value);
 

@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-068 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-069 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -244,6 +244,24 @@ T-n"; app groups show the next
   kept) and the task stays as it is. Approvals and the task page show each field Now → Asked for (`components/edit-changes.tsx`
   ChangeTable, names resolved); approve replays it as the admin's save (`applyTaskEdit`, same code as a direct save), row claimed by
   delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
+- Team features (069 `job_claim`, `standups`, `store_reviews`, `app_vitals`, `releases.vitals_alerted_at`, `share_links`):
+  - Ask: a visible "Ask anything" button (sidebar, phone header) opens the Ctrl+K box in Ask; without chat it opens Ask-only
+    (`openAsk()`, `ChatSearchHost` always mounted). Mic in the box -> `/api/ask/voice` (Gemini hears English / Gujarati / Hindi, then the same plan + run).
+  - Standup (`lib/standup.ts`, `/standup`, `/api/standup`; `app_settings.standup_on`, OFF until Settings → Tasks): weekdays the store-check
+    cron asks at 10:00 IST (`standup.ask`, `job_claim('standup_ask_day')`), posts one "🌅 Standup" per app group at 11:30 (`standup_post_day`);
+    a blocker pushes admins at once (`standup.blocker`). Admins see "Team today".
+  - Decisions log (`/decisions`, `lib/decisions.ts`): every `kind: decision` action item of recordings the viewer may open, matched to the
+    time index (`decisionMoment`) so "Play" jumps to the moment.
+  - Version compare (`/releases/compare`): two versions of one app + platform, tasks grouped by type, store notes.
+  - Workload (`/team/workload`, `lib/workload.ts`, admins): this week's hours per person from open tasks (typical hours per person, 4 h default),
+    overloaded / busy / has room, "Move to…" reassigns.
+  - Store tab on an app (`components/app-store-tab.tsx`, `/api/apps/[id]/store`, `lib/store-quality.ts`, `lib/google-play.ts`): Play reviews +
+    Android vitals (crash / ANR per version code) via the Drive service account — it must be invited in Play Console (View app information,
+    Reply to reviews); App Store reviews from Apple's public feed (needs the App Store link with its id). AI topic per review. Synced by the
+    store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. A released Android
+    version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
+  - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
+    token's hash stored (link shown once); live versions, dates, store notes, next version's progress — nothing internal.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.
