@@ -674,7 +674,30 @@ select:focus-visible,
 [data-theme="dark"] .ask-shim { background-image: linear-gradient(90deg, #2a3350, #352c48, #45303a, #352c48, #2a3350); }
 .ask-twinkle { animation: ask-twinkle 1.2s ease-in-out infinite; }
 .ask-rise { animation: ask-rise 0.35s ease-out both; }
+@keyframes ask-word { from { opacity: 0; filter: blur(3px); transform: translateY(3px); } }
+.ask-word { display: inline-block; animation: ask-word 0.32s ease-out both; }
+@keyframes ask-pop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.15); } 100% { transform: scale(1); } }
+.ask-pop { animation: ask-pop 0.3s cubic-bezier(.2,.8,.3,1.2) both; }
 @media (min-width: 64rem) { .ask-slide { animation: ask-slide 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); } }
 @media (prefers-reduced-motion: reduce) {
-  .ask-ring, .ask-gtext, .ask-shim, .ask-twinkle, .ask-rise, .ask-slide { animation: none; }
+  .ask-ring, .ask-gtext, .ask-shim, .ask-twinkle, .ask-rise, .ask-slide, .ask-word, .ask-pop { animation: none; }
+}
+
+/* Jugnu, the assistant's avatar (components/jugnu.tsx) */
+.jugnu-pupils { transform: translate(var(--jx, 0px), var(--jy, 0px)); transition: transform 0.18s ease-out; }
+.jugnu-blink { transform-box: view-box; transform-origin: 16px 14.5px; animation: jugnu-blink 4.8s infinite; }
+@keyframes jugnu-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+.jugnu-light, .jugnu-glow { transform-box: view-box; transform-origin: 26.5px 26px; animation: jugnu-pulse 2s ease-in-out infinite; }
+@keyframes jugnu-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.12); } }
+.jugnu-thinking .jugnu-pupils { animation: jugnu-look 1.6s ease-in-out infinite; }
+@keyframes jugnu-look { 0%, 100% { transform: translate(-1.4px, -1px); } 50% { transform: translate(1.4px, -1px); } }
+.jugnu-thinking .jugnu-light, .jugnu-thinking .jugnu-glow { animation-duration: 0.7s; }
+.jugnu-thinking { animation: jugnu-float 1.4s ease-in-out infinite; }
+@keyframes jugnu-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+.jugnu-happy { animation: jugnu-hop 0.55s cubic-bezier(.2, .8, .3, 1.3) both; }
+@keyframes jugnu-hop { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-3px) scale(1.08); } 100% { transform: translateY(0) scale(1); } }
+.jugnu-wave:hover .jugnu { animation: jugnu-wiggle 0.6s ease-in-out; }
+@keyframes jugnu-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(10deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .jugnu, .jugnu *, .jugnu-wave:hover .jugnu { animation: none !important; transition: none !important; }
 }

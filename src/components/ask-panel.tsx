@@ -9,7 +9,8 @@ import { postJson } from "@/lib/http";
 import { useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/ui/toast";
 import { StatusBadge } from "@/components/ui/task-chips";
-import { IconMic, IconPlay, IconSend, IconX, IconCalendar, IconChat } from "@/components/ui/icons";
+import { IconCheck, IconMic, IconPlay, IconSend, IconX, IconCalendar, IconChat } from "@/components/ui/icons";
+import { JUGNU, JugnuAvatar } from "@/components/jugnu";
 import { canRecordVoice, useVoiceRecorder, voiceTime } from "@/components/chat/voice-note";
 import { clockLabel, type AskResult } from "@/lib/ask";
 import { taskRef } from "@/lib/domain";
@@ -157,35 +158,13 @@ export function AskPanelHost() {
   );
 }
 
-/** The Gemini-style four-point spark, filled with the blue → purple → rose gradient. */
-function Spark({ size = 20, className }: { size?: number; className?: string }) {
-  const id = `ask-g${size}`;
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden>
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#4285f4" />
-          <stop offset=".55" stopColor="#9b72cb" />
-          <stop offset="1" stopColor="#d96570" />
-        </linearGradient>
-      </defs>
-      <path fill={`url(#${id})`} d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z" />
-    </svg>
-  );
-}
-const WHITE_SPARK = (size: number) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-    <path d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z" />
-  </svg>
-);
-
 /** Compact: a sliver of moving Gemini colours on the right edge; hover / focus slides the whole tab out. */
 export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?: boolean }) {
   return (
     <button
       type="button"
       onClick={onOpen}
-      title={fresh ? "Your answer is ready" : "Ask anything (Ctrl J)"}
+      title={fresh ? `${JUGNU} has your answer` : `Ask ${JUGNU} (Ctrl J)`}
       aria-label={fresh ? "Ask — your answer is ready" : "Ask anything"}
       className={cn(
         // svh, not %: the small viewport height stays put when a phone's address bar hides on scroll.
@@ -197,10 +176,10 @@ export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?:
       <span className="ask-ring absolute inset-0" aria-hidden />
       {fresh && <span className="absolute left-1.5 top-2 h-2 w-2 rounded-full bg-white shadow ring-2 ring-rose-500" aria-hidden />}
       <span className="relative flex h-full items-center">
-        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:!flex [@media(hover:none)]:w-[22px]">{WHITE_SPARK(12)}</span>
+        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:!flex [@media(hover:none)]:w-[22px]"><JugnuAvatar size={17} follow={false} mood={fresh ? "happy" : "idle"} /></span>
         <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex [@media(hover:none)]:!hidden">
-          {WHITE_SPARK(16)}
-          <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">Ask</span>
+          <JugnuAvatar size={24} follow={false} />
+          <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">{JUGNU}</span>
         </span>
       </span>
     </button>
@@ -336,13 +315,16 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
   return (
     <section
       ref={panel}
-      aria-label="Ask"
+      aria-label={JUGNU}
       className="ask-slide fixed inset-0 z-[60] flex animate-fade-in flex-col overflow-hidden bg-surface pb-[env(safe-area-inset-bottom)] motion-reduce:animate-none lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[420px] lg:animate-none lg:rounded-l-2xl lg:border-l lg:border-line lg:shadow-[-24px_0_60px_rgba(28,28,26,.12)] lg:ring-1 lg:ring-ink/5"
     >
       <div className="ask-grad h-[3px] shrink-0" aria-hidden />
       <header className="flex shrink-0 items-center gap-2.5 px-4 pb-2 pt-3 sm:pl-5">
-        <Spark size={22} />
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">Ask</span>
+        <span className="jugnu-wave grid shrink-0 place-items-center"><JugnuAvatar size={30} mood={turns.some((t) => t.loading) ? "thinking" : "idle"} /></span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[15px] font-semibold text-ink">{JUGNU}</span>
+          <span className="block truncate text-[11.5px] text-ink-subtle">{turns.some((t) => t.loading) ? "Looking it up…" : "Your FactoTasks helper"}</span>
+        </span>
         {!empty && (
           <button type="button" onClick={() => setThread(() => [])} className="h-8 shrink-0 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
             New chat
@@ -356,9 +338,10 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
       <div ref={scroller} className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {empty ? (
           <div className="flex flex-col">
-            <div className="ask-rise pb-5 pt-5">
+            <div className="ask-rise pb-5 pt-3">
+              <span className="jugnu-wave mb-3 inline-grid"><JugnuAvatar size={52} mood="happy" /></span>
               <div className="ask-gtext text-[28px] font-semibold leading-tight tracking-[-0.02em]">{hello}</div>
-              <div className="mt-0.5 text-[20px] font-medium tracking-[-0.01em] text-ink-subtle">What do you want to know?</div>
+              <div className="mt-0.5 text-[20px] font-medium tracking-[-0.01em] text-ink-subtle">I&apos;m {JUGNU} — what do you want to know?</div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               {sug.items.map((s, i) => (
@@ -406,7 +389,7 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
                   if (!busy) void ask(q);
                 }
               }}
-              placeholder={`Ask about ${pageName(pathname) === "Dashboard" ? "tasks, meetings, releases" : pageName(pathname).toLowerCase() + ", tasks, meetings"}…`}
+              placeholder={`Ask ${JUGNU} about ${pageName(pathname) === "Dashboard" ? "tasks, meetings, releases" : pageName(pathname).toLowerCase() + ", tasks, meetings"}…`}
               aria-label="Your question"
               className="block w-full resize-none bg-transparent text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-subtle"
             />
@@ -456,10 +439,10 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
         <div className="ask-rise max-w-[85%] break-words rounded-[18px] rounded-br-[4px] bg-canvas px-3.5 py-2.5 text-[14px] text-ink">{t.q}</div>
       </div>
       <div className="flex gap-2.5">
-        <Spark size={22} className={cn("mt-0.5 shrink-0", t.loading && "ask-twinkle")} />
+        <JugnuAvatar size={26} follow={false} mood={t.loading ? "thinking" : r && !revealed.has(t.id) ? "happy" : "idle"} className="mt-0.5" />
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           {t.loading ? (
-            <Thinking />
+            <Thinking q={t.q} />
           ) : t.error ? (
             <div className="flex flex-col items-start gap-1.5">
               <p className="text-[13px] text-red-600 dark:text-red-400">{t.error}</p>
@@ -469,7 +452,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
             </div>
           ) : r ? (
             <>
-              <p className="ask-rise whitespace-pre-line break-words text-[14.5px] leading-relaxed text-ink">{r.answer}</p>
+              <RevealText id={t.id} text={r.answer} className="whitespace-pre-line break-words text-[14.5px] leading-relaxed text-ink" />
               {!!r.tasks?.length && (
                 <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.tasks.slice(0, 8).map((tk) => (
@@ -533,22 +516,86 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
 }
 
 /** While asking: what it is doing, and shimmering lines where the answer will be. */
-function Thinking() {
+/** Steps that follow the question (tasks / meetings / recordings / chat / releases), worded a little
+ *  differently each time so the wait never reads the same twice. */
+function thinkingSteps(q: string): string[] {
+  const t = q.toLowerCase();
+  const pick = (...xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
+  const where = /record|video|discuss|said|kahyu|kidhu|bola|moment/.test(t) ? pick("Listening back through recordings", "Scanning what was discussed", "Finding the moment in the recordings")
+    : /meeting|mom|decid|decision/.test(t) ? pick("Looking through your meetings", "Opening the meeting notes", "Checking what was decided")
+    : /chat|message|msg|group/.test(t) ? pick("Searching your chats", "Reading through messages", "Looking in your groups")
+    : /release|version|live|store|play store|app store/.test(t) ? pick("Checking the releases", "Looking at versions and dates", "Reading the release log")
+    : pick("Searching your tasks", "Going through the task list", "Looking across your apps");
+  const detail = /how many|count|kitna|ketla/.test(t) ? pick("Counting them up", "Adding up the numbers")
+    : /who|kon|kaun/.test(t) ? pick("Checking who did what", "Matching people to tasks")
+    : /when|kyare|kab|date/.test(t) ? pick("Lining up the dates", "Checking when it happened")
+    : pick("Keeping only what you can open", "Picking the best matches", "Sorting by what matters");
+  return [pick("Understanding your question", "Reading your question", "Working out what you mean"), where, detail, pick("Writing the answer", "Putting it together", "Almost there")];
+}
+
+/** The wait: a checklist that ticks itself off (tied to the question), a live timer once it is slow,
+ *  and shimmer lines below. */
+function Thinking({ q }: { q: string }) {
+  const [steps] = useState(() => thinkingSteps(q));
   const [step, setStep] = useState(0);
+  const [secs, setSecs] = useState(0);
   useEffect(() => {
-    const a = window.setTimeout(() => setStep(1), 900);
-    const b = window.setTimeout(() => setStep(2), 3500);
+    const at = [700, 1900, 3600];
+    const timers = at.map((ms, i) => window.setTimeout(() => setStep(i + 1), ms));
+    const tick = window.setInterval(() => setSecs((x) => x + 1), 1000);
     return () => {
-      window.clearTimeout(a);
-      window.clearTimeout(b);
+      timers.forEach((x) => window.clearTimeout(x));
+      window.clearInterval(tick);
     };
   }, []);
   return (
-    <div className="flex flex-col gap-2.5 pt-0.5">
-      <span className="text-[13px] text-ink-subtle">{["Reading your question…", "Finding what you can open…", "Almost there…"][step]}</span>
-      <div className="ask-shim h-3 w-full" />
-      <div className="ask-shim h-3 w-[88%]" />
-      <div className="ask-shim h-3 w-[62%]" />
+    <div className="flex flex-col gap-3 pt-0.5">
+      <ol className="flex flex-col gap-1.5">
+        {steps.map((label, i) => {
+          if (i > step) return null;
+          const done = i < step;
+          return (
+            <li key={i} className="ask-rise flex min-w-0 items-center gap-2 text-[13px]">
+              {done ? (
+                <span className="ask-pop grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-500 text-white"><IconCheck size={10} /></span>
+              ) : (
+                <span className="relative grid h-4 w-4 shrink-0 place-items-center">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-[#9b72cb]/40 motion-reduce:animate-none" />
+                  <span className="h-2 w-2 rounded-full bg-[#9b72cb]" />
+                </span>
+              )}
+              <span data-nowrap className={cn("min-w-0 truncate", done ? "text-ink-subtle" : "ask-gtext font-medium")}>{label}{done ? "" : "…"}</span>
+              {!done && i === steps.length - 1 && secs >= 5 && <span className="shrink-0 tabular-nums text-[11.5px] text-ink-subtle">{secs}s</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <div className="flex flex-col gap-2">
+        <div className="ask-shim h-3 w-full" />
+        <div className="ask-shim h-3 w-[86%] [animation-delay:150ms]" />
+        <div className="ask-shim h-3 w-[58%] [animation-delay:300ms]" />
+      </div>
     </div>
+  );
+}
+
+/** Answers write themselves in, word by word — only the first time a turn is shown. */
+const revealed = new Set<number>();
+function RevealText({ id, text, className }: { id: number; text: string; className?: string }) {
+  const [animate] = useState(() => !revealed.has(id));
+  useEffect(() => {
+    revealed.add(id);
+  }, [id]);
+  if (!animate) return <p className={className}>{text}</p>;
+  const parts = text.split(/(\s+)/);
+  let w = 0;
+  return (
+    <p className={className}>
+      {parts.map((p, i) => {
+        if (/^\s+$/.test(p)) return p;
+        const d = Math.min(w++, 60) * 28;
+        return <span key={i} className="ask-word" style={{ animationDelay: `${d}ms` }}>{p}</span>;
+      })}
+    </p>
   );
 }

@@ -246,6 +246,7 @@ T-n"; app groups show the next
   ChangeTable, names resolved); approve replays it as the admin's save (`applyTaskEdit`, same code as a direct save), row claimed by
   delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
 - Team features (069 `job_claim`, `standups`, `store_reviews`, `app_vitals`, `releases.vitals_alerted_at`, `share_links`):
+  - The assistant is called **Jugnu** (जुगनू, firefly; `components/jugnu.tsx`: `JUGNU` name + `JugnuAvatar` — gradient badge with a face, blinks, eyes follow the pointer, looks around while thinking, smiles/hops on an answer, pulsing tail light; `.jugnu-*` CSS). Waiting = a checklist of steps worded from the question (tasks / meetings / recordings / chat / releases; random phrasings), a seconds counter after 5 s, shimmer lines; answers write in word by word (`RevealText`, once per turn).
   - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): a slim violet tab on the right edge of every page (a sliver; slides
     out on hover, slim tab on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
     screen on phones): suggestions per page, a running thread (sessionStorage `ft_ask_thread`, 12 turns), answers with task / moment /

@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { openMoment } from "@/components/moment-player";
+import { JUGNU, JugnuAvatar } from "@/components/jugnu";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -251,7 +252,7 @@ export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly
       const title = res?.target === "meetings" ? "Meetings" : res?.target === "messages" ? "Messages" : res?.target === "discussions" ? "In the recordings" : "Tasks";
       s.push({ title, items: askItems });
     } else if (filter === "all") {
-      if (askOn && looksLikeQuestion(term)) s.push({ title: "Ask", items: [{ key: "ask", type: "ask" }] });
+      if (askOn && looksLikeQuestion(term)) s.push({ title: `Ask ${JUGNU}`, items: [{ key: "ask", type: "ask" }] });
       s.push({ title: needle ? "Chats" : "Recent chats", items: chatItems(recent.slice(0, cap)) });
       s.push({ title: "Start a chat", items: personItems.slice(0, 4) });
       if (term.length >= 2) {
@@ -556,11 +557,11 @@ function ResultRow({ it, chat, meId, term, nameOf }: { it: Item; chat?: ChatSumm
   if (it.type === "ask") {
     return (
       <>
-        <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-ink text-on-ink">
-          <IconSparkle size={17} />
+        <span className="grid h-[34px] w-[34px] shrink-0 place-items-center">
+          <JugnuAvatar size={32} follow={false} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13.5px] font-semibold text-ink">Ask the panel</span>
+          <span className="block truncate text-[13.5px] font-semibold text-ink">Ask {JUGNU}</span>
           <span className="block truncate text-[12px] text-ink-muted">{term}</span>
         </span>
       </>
