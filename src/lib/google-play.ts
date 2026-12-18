@@ -3,10 +3,11 @@ import { serviceKey } from "./google-drive";
 import { fetchWithin } from "./fetch-timeout";
 
 /**
- * Google Play Console, read with the panel's service account (the same robot that stores files).
- * It needs to be added in Play Console → Users and permissions, with "View app information" (crash and
- * ANR rates) and "Reply to reviews" (reading reviews) for the apps. Until then every call answers
- * `PlayAccessError` and the panel says what to do; nothing breaks.
+ * Google Play Console, read with a service account that Play Console has invited (Users and permissions:
+ * "View app information" for crash / ANR rates, "Reply to reviews" for reviews). It is
+ * `PLAY_SERVICE_ACCOUNT_JSON` when set — the team's existing Play robot, the one FactoReviews uses and
+ * every app already trusts — else the panel's own Drive robot (`GOOGLE_SERVICE_ACCOUNT_JSON`).
+ * Without access every call answers `PlayAccessError` and the panel says what to do; nothing breaks.
  */
 const SCOPES = "https://www.googleapis.com/auth/androidpublisher https://www.googleapis.com/auth/playdeveloperreporting";
 
@@ -14,12 +15,28 @@ export class PlayAccessError extends Error {}
 
 let token: { value: string; exp: number } | null = null;
 
+let playKeyCache: { client_email: string; private_key: string } | null | undefined;
+/** The Play robot's key: PLAY_SERVICE_ACCOUNT_JSON, else the Drive robot. */
+function playKey(): { client_email: string; private_key: string } | null {
+  if (playKeyCache !== undefined) return playKeyCache;
+  const raw = process.env.PLAY_SERVICE_ACCOUNT_JSON?.trim();
+  if (raw) {
+    try {
+      const k = JSON.parse(raw) as { client_email?: string; private_key?: string };
+      if (k.client_email && k.private_key) return (playKeyCache = { client_email: k.client_email, private_key: k.private_key.replace(/\\n/g, "\n") });
+    } catch {
+      console.error("[google-play] PLAY_SERVICE_ACCOUNT_JSON is not valid JSON; using the Drive service account");
+    }
+  }
+  return (playKeyCache = serviceKey());
+}
+
 export function playConfigured(): boolean {
-  return !!serviceKey();
+  return !!playKey();
 }
 
 async function playToken(): Promise<string> {
-  const key = serviceKey();
+  const key = playKey();
   if (!key) throw new PlayAccessError("No Google service account is set up");
   if (token && token.exp - 60_000 > Date.now()) return token.value;
   const now = Math.floor(Date.now() / 1000);

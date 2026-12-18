@@ -64,7 +64,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 
 ## Environment variables (names only)
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (chat realtime), `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
-- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET` (signs the chat realtime pass), `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
+- Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET` (signs the chat realtime pass), `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `PLAY_SERVICE_ACCOUNT_JSON` (optional: Play reviews + vitals), `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
 - Release emails (optional): `SMTP_USER` (plain; an existing Gmail/Workspace account, also the sender) + secret `SMTP_PASS` (its App
   Password); unset = off. Optional `SMTP_HOST` (default smtp.gmail.com:465), `PUBLIC_URL` (logo link; defaults to the App Hosting URL)
@@ -256,8 +256,8 @@ T-n"; app groups show the next
   - Workload (`/team/workload`, `lib/workload.ts`, admins): this week's hours per person from open tasks (typical hours per person, 4 h default),
     overloaded / busy / has room, "Move to…" reassigns.
   - Store tab on an app (`components/app-store-tab.tsx`, `/api/apps/[id]/store`, `lib/store-quality.ts`, `lib/google-play.ts`): Play reviews +
-    Android vitals (crash / ANR per version code) via the Drive service account — it must be invited in Play Console (View app information,
-    Reply to reviews); App Store reviews from Apple's public feed (needs the App Store link with its id). AI topic per review. Synced by the
+    Android vitals (crash / ANR per version code) via `PLAY_SERVICE_ACCOUNT_JSON` (secret `FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON`: the shared
+    Play robot FactoReviews uses, already invited for every app), else the Drive robot; App Store reviews from Apple's public feed (needs the App Store link with its id). AI topic per review. Synced by the
     store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. A released Android
     version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
   - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
