@@ -248,7 +248,10 @@ T-n"; app groups show the next
   - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): a slim violet tab on the right edge of every page (a sliver; slides
     out on hover, slim tab on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
     screen on phones): suggestions per page, a running thread (sessionStorage `ft_ask_thread`, 12 turns), answers with task / moment /
-    meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). Ctrl+K is search only: its "Ask" row (a typed question)
+    meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). Gemini look: `.ask-*` classes in globals.css
+    (moving blue→purple→rose→amber gradient on the tab, input border, "Hello, <name>"; shimmer + steps while thinking; answers rise in;
+    all still under reduced motion). AI busy / slow / out of allowance -> `localPlan` (keyword plan), never an error; the AI call is hedged
+    (2nd model after 2.5 s), plans cached 10 min, context 1 min. Ctrl+K is search only: its "Ask" row (a typed question)
     and `openAsk()` hand over to the panel; without chat Ctrl+K opens the panel.
   - Sidebar is 9 items (Work: Dashboard, Tasks, Apps, Releases, Meetings, Chat, Inbox; Team: Team, Approvals, Settings); the rest are
     tabs on the list page (`components/section-tabs.tsx`): Meetings | Recordings | Decisions, People | Workload | Analytics, Settings | Activity.

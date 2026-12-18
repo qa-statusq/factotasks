@@ -7,9 +7,8 @@ import { cn } from "@/lib/cn";
 import { postJson } from "@/lib/http";
 import { useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/ui/toast";
-import { Spinner } from "@/components/ui/misc";
 import { StatusBadge } from "@/components/ui/task-chips";
-import { IconMic, IconPlay, IconSend, IconSparkle, IconX, IconCalendar, IconChat } from "@/components/ui/icons";
+import { IconMic, IconPlay, IconSend, IconX, IconCalendar, IconChat } from "@/components/ui/icons";
 import { canRecordVoice, useVoiceRecorder, voiceTime } from "@/components/chat/voice-note";
 import { clockLabel, type AskResult } from "@/lib/ask";
 import { taskRef } from "@/lib/domain";
@@ -39,6 +38,9 @@ function suggestionsFor(path: string): { title: string; items: string[] } {
 }
 const pageName = (p: string) =>
   p === "/" ? "Dashboard" : (p.split("/")[1] ?? "").replace(/^\w/, (c) => c.toUpperCase()).replace("Notifications", "Inbox") || "Dashboard";
+
+const TINTS = ["bg-blue-50 text-blue-700 dark:text-blue-300", "bg-violet-50 text-violet-700 dark:text-violet-300", "bg-rose-50 text-rose-700 dark:text-rose-300", "bg-amber-50 text-amber-800 dark:text-amber-300"];
+const ICONS = ["◷", "‖", "✓", "★"];
 
 const momentHref = (recId: string, at: number) => `/recordings?play=${recId}&t=${Math.max(0, Math.floor(at - 3))}`;
 
@@ -80,7 +82,29 @@ export function AskPanelHost() {
   );
 }
 
-/** Compact: a violet sliver on the right edge (sparkle only); hover / focus slides the whole tab out. */
+/** The Gemini-style four-point spark, filled with the blue → purple → rose gradient. */
+function Spark({ size = 20, className }: { size?: number; className?: string }) {
+  const id = `ask-g${size}`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#4285f4" />
+          <stop offset=".55" stopColor="#9b72cb" />
+          <stop offset="1" stopColor="#d96570" />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${id})`} d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z" />
+    </svg>
+  );
+}
+const WHITE_SPARK = (size: number) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+    <path d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z" />
+  </svg>
+);
+
+/** Compact: a sliver of moving Gemini colours on the right edge; hover / focus slides the whole tab out. */
 export function EdgeTab({ onOpen }: { onOpen: () => void }) {
   return (
     <button
@@ -89,17 +113,17 @@ export function EdgeTab({ onOpen }: { onOpen: () => void }) {
       title="Ask anything (Ctrl J)"
       aria-label="Ask anything"
       className={cn(
-        "group fixed right-0 top-[42%] z-30 flex h-[88px] w-10 translate-x-[20px] items-center rounded-l-xl bg-violet-600 text-white shadow-[-3px_3px_12px_rgba(124,58,237,.30)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
-        // Touch screens have no hover: a slightly wider, still slim tab.
+        "group fixed right-0 top-[42%] z-30 h-[92px] w-10 translate-x-[20px] overflow-hidden rounded-l-[14px] text-white shadow-[-3px_3px_14px_rgba(155,114,203,.35)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
         "[@media(hover:none)]:h-14 [@media(hover:none)]:translate-x-[14px]",
       )}
     >
-      <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:w-[26px]">
-        <IconSparkle size={13} />
-      </span>
-      <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex">
-        <IconSparkle size={16} />
-        <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">Ask</span>
+      <span className="ask-ring absolute inset-0" aria-hidden />
+      <span className="relative flex h-full items-center">
+        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:w-[26px]">{WHITE_SPARK(13)}</span>
+        <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex">
+          {WHITE_SPARK(16)}
+          <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">Ask</span>
+        </span>
       </span>
     </button>
   );
@@ -107,6 +131,7 @@ export function EdgeTab({ onOpen }: { onOpen: () => void }) {
 
 export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: string; start: { q?: string; voice?: boolean } | null; onStarted: () => void; onClose: () => void }) {
   const { toast } = useToast();
+  const { me } = useSession();
   const [turns, setTurns] = useState<Turn[]>(() => {
     try {
       return (JSON.parse(sessionStorage.getItem(STORE) ?? "[]") as Turn[]).filter((t) => !t.loading);
@@ -186,46 +211,51 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
   }, [start]);
 
   const sug = suggestionsFor(pathname);
+  const first = me?.first_name?.trim().split(/\s+/)[0];
+  const hello = first ? `Hello, ${first}` : "Hello";
   const empty = turns.length === 0;
 
   return (
     <section
       aria-label="Ask"
-      className="fixed inset-0 z-[60] flex animate-fade-in flex-col bg-surface pb-[env(safe-area-inset-bottom)] motion-reduce:animate-none lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[400px] lg:border-l lg:border-line lg:shadow-[-20px_0_50px_rgba(0,0,0,.10)]"
+      className="ask-slide fixed inset-0 z-[60] flex animate-fade-in flex-col bg-surface pb-[env(safe-area-inset-bottom)] motion-reduce:animate-none lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[420px] lg:animate-none lg:border-l lg:border-line lg:shadow-[-24px_0_60px_rgba(28,28,26,.10)]"
     >
-      <header className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-violet-50 text-violet-600 dark:text-violet-300">
-          <IconSparkle size={17} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[14.5px] font-semibold text-ink">Ask</div>
-          <div className="truncate text-[11.5px] text-ink-muted">English · ગુજરાતી · हिंदी — type or speak</div>
-        </div>
+      <div className="ask-grad h-[3px] shrink-0" aria-hidden />
+      <header className="flex shrink-0 items-center gap-2.5 px-4 pb-2 pt-3 sm:pl-5">
+        <Spark size={22} />
+        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">Ask</span>
         {!empty && (
-          <button type="button" onClick={() => setTurns([])} className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
-            New
+          <button type="button" onClick={() => setTurns([])} className="h-8 shrink-0 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+            New chat
           </button>
         )}
-        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="tap grid h-9 w-9 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-canvas hover:text-ink">
+        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="tap grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-ink-muted hover:bg-canvas hover:text-ink">
           <IconX size={18} />
         </button>
       </header>
 
       <div ref={scroller} className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {empty ? (
-          <div className="flex flex-col gap-4">
-            <div>
-              <div className="text-[17px] font-semibold text-ink">What do you want to know?</div>
-              <p className="mt-0.5 text-[12.5px] text-ink-muted">Tasks, releases, meetings and chat — only what you can already open.</p>
+          <div className="flex flex-col">
+            <div className="ask-rise pb-5 pt-5">
+              <div className="ask-gtext text-[28px] font-semibold leading-tight tracking-[-0.02em]">{hello}</div>
+              <div className="mt-0.5 text-[20px] font-medium tracking-[-0.01em] text-ink-subtle">What do you want to know?</div>
             </div>
-            <div className="text-[11.5px] font-semibold text-ink-subtle">Suggested on {pageName(pathname)}</div>
-            <div className="grid grid-cols-2 gap-2">
-              {sug.items.map((s) => (
-                <button key={s} type="button" onClick={() => void ask(s)} className="rounded-xl border border-line bg-surface p-3 text-left text-[13px] leading-snug text-ink transition-colors hover:border-violet-300 hover:bg-violet-50/60">
-                  {s}
+            <div className="grid grid-cols-2 gap-2.5">
+              {sug.items.map((s, i) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => void ask(s)}
+                  style={{ animationDelay: `${60 + i * 50}ms` }}
+                  className="ask-rise flex min-h-[96px] flex-col justify-between gap-2.5 rounded-2xl border border-line bg-surface p-3.5 text-left text-[13.5px] leading-snug text-ink transition-colors hover:border-violet-300 hover:bg-violet-50/50"
+                >
+                  <span>{s}</span>
+                  <span className={cn("grid h-7 w-7 place-items-center rounded-full text-[13px]", TINTS[i % TINTS.length])} aria-hidden>{ICONS[i % ICONS.length]}</span>
                 </button>
               ))}
             </div>
+            <p className="mt-4 text-[12px] text-ink-subtle">Only what you can already open · English · ગુજરાતી · हिंदी</p>
           </div>
         ) : (
           <div className="flex flex-col gap-5">
@@ -236,8 +266,9 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
         )}
       </div>
 
-      <footer className="shrink-0 border-t border-line p-3">
-        <div className={cn("rounded-2xl border-[1.5px] bg-surface px-3 pb-2 pt-2.5 transition-colors", listening ? "border-violet-500" : "border-violet-200 focus-within:border-violet-400 dark:border-violet-800")}>
+      <footer className="shrink-0 px-3 pb-4 pt-2 sm:px-4">
+        <div className={cn("ask-ring rounded-[22px] p-[1.5px]", (busy || listening) && "ask-ring-fast")}>
+        <div className="rounded-[20.5px] bg-surface px-3.5 pb-2 pt-3">
           {listening ? (
             <div className="flex h-[44px] items-center gap-2 text-[13.5px] text-ink">
               <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden />
@@ -258,18 +289,18 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
               }}
               placeholder={`Ask about ${pageName(pathname) === "Dashboard" ? "tasks, meetings, releases" : pageName(pathname).toLowerCase() + ", tasks, meetings"}…`}
               aria-label="Your question"
-              className="block w-full resize-none bg-transparent text-[14px] leading-snug text-ink outline-none placeholder:text-ink-subtle"
+              className="block w-full resize-none bg-transparent text-[14.5px] leading-snug text-ink outline-none placeholder:text-ink-subtle"
             />
           )}
           <div className="mt-1 flex items-center gap-2">
-            <span className="truncate text-[11px] text-ink-subtle">Enter to ask · Ctrl J opens · Esc closes</span>
+            <span className="truncate text-[11.5px] text-ink-subtle">Enter to ask · Ctrl J</span>
             {voiceOk && (
               <button
                 type="button"
                 onClick={() => (listening ? void sendVoice() : void startVoice())}
                 aria-label={listening ? "Done — ask" : "Ask by voice"}
                 title={listening ? "Done — ask" : "Ask by voice"}
-                className={cn("ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-[10px]", listening ? "bg-violet-600 text-white" : "bg-violet-50 text-violet-700 hover:bg-violet-100 dark:text-violet-300")}
+                className={cn("ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-full", listening ? "bg-violet-600 text-white" : "bg-canvas text-ink-muted hover:text-ink")}
               >
                 <IconMic size={15} />
               </button>
@@ -280,12 +311,13 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
                 disabled={busy || q.trim().length < 3}
                 onClick={() => void ask(q)}
                 aria-label="Ask"
-                className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-ink text-on-ink disabled:opacity-40", !voiceOk && "ml-auto")}
+                className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-on-ink transition-opacity disabled:opacity-30", !voiceOk && "ml-auto")}
               >
                 <IconSend size={14} />
               </button>
             )}
           </div>
+        </div>
         </div>
       </footer>
     </section>
@@ -302,17 +334,13 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex justify-end">
-        <div className="max-w-[85%] break-words rounded-[14px] rounded-br-[4px] bg-canvas px-3 py-2 text-[13.5px] text-ink ring-1 ring-line">{t.q}</div>
+        <div className="ask-rise max-w-[85%] break-words rounded-[18px] rounded-br-[4px] bg-canvas px-3.5 py-2.5 text-[14px] text-ink">{t.q}</div>
       </div>
       <div className="flex gap-2.5">
-        <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-violet-50 text-violet-600 dark:text-violet-300">
-          <IconSparkle size={13} />
-        </span>
+        <Spark size={22} className={cn("mt-0.5 shrink-0", t.loading && "ask-twinkle")} />
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           {t.loading ? (
-            <div className="flex items-center gap-2 py-1 text-[13px] text-ink-muted">
-              <Spinner className="h-3.5 w-3.5" /> Looking…
-            </div>
+            <Thinking />
           ) : t.error ? (
             <div className="flex flex-col items-start gap-1.5">
               <p className="text-[13px] text-red-600 dark:text-red-400">{t.error}</p>
@@ -322,9 +350,9 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
             </div>
           ) : r ? (
             <>
-              <p className="whitespace-pre-line break-words text-[13.5px] leading-relaxed text-ink">{r.answer}</p>
+              <p className="ask-rise whitespace-pre-line break-words text-[14.5px] leading-relaxed text-ink">{r.answer}</p>
               {!!r.tasks?.length && (
-                <div className="overflow-hidden rounded-xl border border-line divide-y divide-line">
+                <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.tasks.slice(0, 8).map((tk) => (
                     <Link key={tk.id} href={`/tasks/${tk.id}`} onClick={follow} className={row}>
                       <span className="shrink-0 text-[12px] font-semibold tabular-nums text-ink-subtle">{taskRef(tk.number)}</span>
@@ -336,7 +364,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                 </div>
               )}
               {!!r.moments?.length && (
-                <div className="overflow-hidden rounded-xl border border-line divide-y divide-line">
+                <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.moments.slice(0, 5).map((m) => (
                     <Link key={`${m.recording_id}-${m.at}`} href={momentHref(m.recording_id, m.at)} onClick={follow} className={row}>
                       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-canvas text-ink-muted ring-1 ring-line"><IconPlay size={11} /></span>
@@ -351,7 +379,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                 </div>
               )}
               {!!r.meetings?.length && (
-                <div className="overflow-hidden rounded-xl border border-line divide-y divide-line">
+                <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.meetings.slice(0, 5).map((m) => (
                     <Link key={m.id} href={`/meetings/${m.id}`} onClick={follow} className={row}>
                       <IconCalendar size={15} className="shrink-0 text-ink-muted" />
@@ -367,7 +395,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                 </div>
               )}
               {!!r.messages?.length && (
-                <div className="overflow-hidden rounded-xl border border-line divide-y divide-line">
+                <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.messages.slice(0, 5).map((m) => (
                     <Link key={m.id} href={m.parent_id && !m.also_in_chat ? `/chat/${m.chat_id}?thread=${m.parent_id}` : `/chat/${m.chat_id}?m=${m.seq}`} onClick={follow} className={row}>
                       <IconChat size={15} className="shrink-0 text-ink-muted" />
@@ -381,6 +409,27 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
           ) : null}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** While asking: what it is doing, and shimmering lines where the answer will be. */
+function Thinking() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const a = window.setTimeout(() => setStep(1), 900);
+    const b = window.setTimeout(() => setStep(2), 3500);
+    return () => {
+      window.clearTimeout(a);
+      window.clearTimeout(b);
+    };
+  }, []);
+  return (
+    <div className="flex flex-col gap-2.5 pt-0.5">
+      <span className="text-[13px] text-ink-subtle">{["Reading your question…", "Finding what you can open…", "Almost there…"][step]}</span>
+      <div className="ask-shim h-3 w-full" />
+      <div className="ask-shim h-3 w-[88%]" />
+      <div className="ask-shim h-3 w-[62%]" />
     </div>
   );
 }

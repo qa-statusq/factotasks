@@ -640,3 +640,41 @@ select:focus-visible,
     display: none;
   }
 }
+
+/* Ask (components/ask-panel.tsx): Gemini-style colours that slowly move. Every motion stops under
+   reduced motion; each element's resting look is its final look. */
+@property --ask-ang {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes ask-spin { to { --ask-ang: 360deg; } }
+@keyframes ask-flow { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+@keyframes ask-twinkle { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(90deg) scale(0.85); } }
+@keyframes ask-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ask-slide { from { opacity: 0; transform: translateX(24px); } }
+.ask-grad { background: linear-gradient(90deg, #4285f4, #9b72cb, #d96570, #f2a93b); }
+.ask-ring {
+  background: conic-gradient(from var(--ask-ang), #4285f4, #9b72cb, #d96570, #f2a93b, #4285f4);
+  animation: ask-spin 4s linear infinite;
+}
+.ask-ring-fast { animation-duration: 1.4s; }
+.ask-gtext {
+  background: linear-gradient(90deg, #4285f4, #9b72cb, #d96570, #9b72cb, #4285f4) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ask-flow 6s linear infinite;
+}
+.ask-shim {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #e8eefc, #efe6fb, #fbe7ea, #efe6fb, #e8eefc) 0 0 / 200% 100%;
+  animation: ask-flow 1.6s linear infinite;
+}
+[data-theme="dark"] .ask-shim { background-image: linear-gradient(90deg, #2a3350, #352c48, #45303a, #352c48, #2a3350); }
+.ask-twinkle { animation: ask-twinkle 1.2s ease-in-out infinite; }
+.ask-rise { animation: ask-rise 0.35s ease-out both; }
+@media (min-width: 64rem) { .ask-slide { animation: ask-slide 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); } }
+@media (prefers-reduced-motion: reduce) {
+  .ask-ring, .ask-gtext, .ask-shim, .ask-twinkle, .ask-rise, .ask-slide { animation: none; }
+}
