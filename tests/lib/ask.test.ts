@@ -366,10 +366,38 @@ describe("localPlan (Ask without the AI)", () => {
     expect(p.statuses).toEqual(["done"]);
     expect(p.doneFrom).toBe("2026-12-14");
   });
+  it("how many tasks completed this week: no topic, from Monday", () => {
+    const p = localPlan("how many task i have completed in this week", ctx);
+    expect(p.text).toBe("");
+    expect(p.statuses).toEqual(["done"]);
+    expect(p.doneFrom).toBe("2026-12-14");
+    expect(p.personIds).toEqual(["me-id"]);
+  });
+  it("typo + these 2 weeks = this week and the one before", () => {
+    const p = localPlan("how many task i have completd in these 2 weeks", ctx);
+    expect(p.text).toBe("");
+    expect(p.statuses).toEqual(["done"]);
+    expect(p.doneFrom).toBe("2026-12-07");
+  });
+  it("last week is Monday to Sunday before", () => {
+    const p = localPlan("tasks I finished last week", ctx);
+    expect([p.doneFrom, p.doneTo]).toEqual(["2026-12-07", "2026-12-13"]);
+  });
   it("meetings and discussions keep the topic", () => {
     expect(localPlan("What was decided in the last meeting?", ctx).target).toBe("meetings");
     const d = localPlan("When did we discuss the 5 star rating?", ctx);
     expect(d.target).toBe("discussions");
     expect(d.text).toContain("rating");
+  });
+});
+
+describe("question words are never a topic", () => {
+  it("drops a topic made only of question words", async () => {
+    const { topicOnly } = await import("@/lib/ask");
+    expect(topicOnly("many")).toBe("");
+    expect(topicOnly("how many tasks completd")).toBe("");
+    expect(topicOnly("these 2 weeks")).toBe("");
+    expect(topicOnly("passbook")).toBe("passbook");
+    expect(topicOnly("many ads")).toBe("many ads");
   });
 });

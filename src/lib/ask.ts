@@ -183,10 +183,10 @@ export function askSystemPrompt(ctx: AskContext): string {
     "- For tasks, people are the people the task is assigned to. For messages, the people who wrote them.",
     "- statuses: only when the question names a state. \"blocked\" or \"stuck\" = on_hold. \"finished\" / \"completed\" = done. \"pending\" / \"open\" = set open_only true instead.",
     "- done_from / done_to: when the question asks what was finished in a period (also set statuses to [\"done\"]). due_from / due_to: when it asks what is due in a period. date_from / date_to: when a meeting was held or a message was sent.",
-    "- Dates are YYYY-MM-DD; \"this week\" = Monday of this week to today; \"last week\" = Monday to Sunday of the week before; \"tomorrow\" = one day after today. Empty string when there is no date.",
+    "- Dates are YYYY-MM-DD; \"this week\" = Monday of this week to today; \"last week\" = Monday to Sunday of the week before; \"these / last 2 weeks\" = Monday of the week before to today (N weeks = this week and the N-1 before); \"tomorrow\" = one day after today. Empty string when there is no date.",
     "- overdue: true for overdue / late / past due tasks (open tasks whose due date has passed).",
     "- type: a task type only when the question asks for that kind of task (\"open bugs\", \"features done this week\"); words like issue / problem / not working describe the topic, not the type, so leave type any for a topic search. platform: android or ios only when named; otherwise any.",
-    "- text: words to look for in a task title, meeting title or message, only when the question asks about a topic that is not a person, app, status, date or type. Otherwise empty. For messages it is the words the message must contain.",
+    "- text: words to look for in a task title, meeting title or message, only when the question asks about a topic that is not a person, app, status, date or type. Otherwise empty. \"How many tasks did I complete…\" has NO topic: text empty (never words like many / count / tasks). For messages it is the words the message must contain.",
     "- keywords (tasks and discussions, when text is set): the topic's important words with spelling mistakes corrected, plus other words a task about it may use instead (fixed → fix, resolve, resolved; not working → broken, issue, error, failing; login → sign in). Single words, at most 15. Empty when text is empty.",
     "- A question about one particular piece of work (\"when was the member portal issue fixed\", \"who is doing the payment gateway\") is a topic search: put the topic in text and keywords and do NOT add statuses, done dates or open_only for words like fixed / done / doing — the person wants to find that task whatever its state.",
     "- about: decisions when the question asks what was decided / agreed / the outcome of a meeting; otherwise list.",
@@ -233,6 +233,18 @@ const add = (ids: string[], names: string[], id: string, name: string) => {
 const pair = (a: string | null, b: string | null): [string | null, string | null] => (a && b && a > b ? [b, a] : [a, b]);
 
 /** The AI's answer, checked: names only from the lists, real dates, known statuses — whatever it says. */
+/**
+ * Words that are the question itself, never a topic ("how many tasks did I complete in these 2 weeks"):
+ * a topic made only of them is dropped, so "how many" is never searched for in task titles.
+ */
+const QUESTION_WORDS = new Set(
+  "how many much count number total amount list show tell give me my mine i we our us you your the a an of in on at for to from by with this these that those last past previous next week weeks day days month months year today yesterday tomorrow so far till now until since task tasks item items work done finished finish completed complete completd complted compleated closed shipped did do does have has had is are was were be been what which who when all any some kitna kitne ketla ketli kab kyare su shu".split(" "),
+);
+export function topicOnly(text: string): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  return words.every((w) => QUESTION_WORDS.has(w.toLowerCase()) || /^\d+$/.test(w)) ? "" : text;
+}
+
 export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   let target: AskTarget = o.target === "meetings" || o.target === "messages" || o.target === "discussions" ? o.target : "tasks";
@@ -303,7 +315,7 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
     dateTo,
     type,
     platform,
-    text: str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim(),
+    text: topicOnly(str(o.text, 120).replace(/[(),]/g, " ").replace(/\s+/g, " ").trim()),
     keywords: [...strList(o.keywords, 15), ...appWords].map((k) => norm(k)).filter(Boolean),
     speakers: speakers.map((k) => norm(k)).filter(Boolean),
     about: o.about === "decisions" ? "decisions" : "list",
@@ -507,14 +519,20 @@ export function localPlan(question: string, ctx: AskContext): AskPlan {
   if (has(/in ?progress|working on/)) statuses.push("in_progress");
   if (has(/\breview\b/)) statuses.push("in_review");
   if (has(/\b(to ?do|not started)\b/)) statuses.push("todo");
-  const doneAsk = has(/\b(done|finish\w*|complet\w*|closed|shipped)\b/);
+  const doneAsk = has(/\b(done|finish\w*|finsh\w*|compl\w*|closed|shipped|kar(i|yu|yo|e) (lidh|didh)\w*)\b/);
   const today = ctx.today;
   const dow = new Date(`${today}T00:00:00Z`).getUTCDay() || 7;
   const weekStart = shiftYmd(today, 1 - dow);
   const o: Record<string, unknown> = { target, people, apps, statuses };
   if (doneAsk) {
     o.statuses = ["done"];
-    if (has(/this week/)) o.done_from = weekStart;
+    const n = Number(/\b(?:last|past|these|this|previous)?\s*(\d{1,2}|two|three|four)\s+weeks?\b/.exec(q)?.[1]?.replace("two", "2").replace("three", "3").replace("four", "4"));
+    const nd = Number(/\b(?:last|past|these)?\s*(\d{1,3})\s+days?\b/.exec(q)?.[1]);
+    if (n >= 1) o.done_from = shiftYmd(weekStart, -7 * (n - 1)); // "these 2 weeks" = this week and the one before
+    else if (nd >= 1) o.done_from = shiftYmd(today, 1 - nd);
+    else if (has(/last week|previous week/)) [o.done_from, o.done_to] = [shiftYmd(weekStart, -7), shiftYmd(weekStart, -1)];
+    else if (has(/this month/)) o.done_from = `${today.slice(0, 8)}01`;
+    else if (has(/this week/)) o.done_from = weekStart;
     else if (has(/today/)) o.done_from = today;
     else if (has(/yesterday/)) o.done_from = o.done_to = shiftYmd(today, -1);
   } else if (has(/\b(due|deadline)\b/)) {
