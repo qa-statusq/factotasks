@@ -158,6 +158,7 @@ T-n"; app groups show the next
   height as `--dock-h` so the scroll-to-top button sits above it. Ctrl/⌘+K is global (`ChatSearchHost` in the app shell):
   scopes on the left (Everything/People/Groups/Apps/Messages/Files with counts, Tab cycles), results, preview on the right;
   files = `/api/chats/search?files=1`; Enter opens in the dock on desktop pages, Ctrl+Enter / on /chat the full page.
+- Dark theme: NEVER write `dark:text-*-50/100/200` (or dark borders 700-900) — the theme already turns 50-200 into dark tints and 700-900 text light, so such overrides become dark-on-dark. Use the light-mode class alone.
 - Dark theme (`scripts/gen-dark-theme.mjs` -> `theme-dark.css`) uses Zoho-like neutral greys: page #202124, cards #26272a,
   lines #383b3f, text #dcdcdc / #b4b4b4 / #919296.
 - My day (056, `lib/my-day.ts`): the daily cron (weekdays) sends each person one push + Inbox row (kind `my.day`): due today,
@@ -268,7 +269,7 @@ T-n"; app groups show the next
   - Store tab on an app (`components/app-store-tab.tsx`, `/api/apps/[id]/store`, `lib/store-quality.ts`, `lib/google-play.ts`): Play reviews +
     Android vitals (crash / ANR per version code) via `PLAY_SERVICE_ACCOUNT_JSON` (secret `FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON`: the shared
     Play robot FactoReviews uses, already invited for every app), else the Drive robot; App Store reviews from Apple's public feed (needs the App Store link with its id). AI topic per review. Synced by the
-    store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. "By version" = one table per store (Android: rating, crash rate, ANR rate vs Google's 1.09% / 0.47% limits, average DAILY users of the last 3 weeks; iOS: rating only), newest version first by its numbers. Sync reads Play and the App Store in parallel; Sync now gives the AI topics ~40 s and the browser waits 75 s (a timeout = "still syncing", data refetched). A released Android
+    store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. "By version" = one list per store (table-like grid on wide screens, stacked rows on phones — no sideways scroll; a "Live" tag on the last released version) (Android: rating, crash rate, ANR rate vs Google's 1.09% / 0.47% limits, average DAILY users of the last 3 weeks; iOS: rating only), newest version first by its numbers. Sync reads Play and the App Store in parallel; Sync now gives the AI topics ~40 s and the browser waits 75 s (a timeout = "still syncing", data refetched). A released Android
     version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
   - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
     token's hash stored (link shown once); live versions, dates, store notes, next version's progress — nothing internal.

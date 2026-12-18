@@ -573,7 +573,7 @@ export function Composer({
         </p>
       )}
       {voice.state !== "idle" || voiceSending ? (
-        <div className="flex items-center gap-2 rounded-[22px] border border-red-200 bg-red-50/60 px-1.5 py-1 dark:border-red-900/60 dark:bg-red-950/30" role="status" aria-live="polite">
+        <div className="flex items-center gap-2 rounded-[22px] border border-red-200 bg-red-50/60 px-1.5 py-1/60 dark:bg-red-950/30" role="status" aria-live="polite">
           <button type="button" onClick={voice.cancel} disabled={voiceSending} className="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-100 disabled:opacity-40 dark:hover:bg-red-900/40" aria-label="Discard the recording" title="Discard">
             <IconTrash size={17} />
           </button>

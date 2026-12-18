@@ -188,15 +188,17 @@ export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?:
       title={fresh ? "Your answer is ready" : "Ask anything (Ctrl J)"}
       aria-label={fresh ? "Ask — your answer is ready" : "Ask anything"}
       className={cn(
-        "group fixed right-0 top-[42%] z-30 h-[92px] w-10 translate-x-[20px] overflow-hidden rounded-l-[14px] text-white shadow-[-3px_3px_14px_rgba(155,114,203,.35)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
-        "[@media(hover:none)]:h-14 [@media(hover:none)]:translate-x-[14px]",
+        // svh, not %: the small viewport height stays put when a phone's address bar hides on scroll.
+        "group fixed right-0 top-[42svh] z-30 h-[92px] w-10 translate-x-[20px] overflow-hidden rounded-l-[14px] text-white shadow-[-3px_3px_14px_rgba(155,114,203,.35)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
+        // Touch screens: a slim flat tab against the edge (no hover to slide it out).
+        "[@media(hover:none)]:top-[46svh] [@media(hover:none)]:h-11 [@media(hover:none)]:w-[22px] [@media(hover:none)]:translate-x-0 [@media(hover:none)]:rounded-l-[10px] [@media(hover:none)]:shadow-[-1px_1px_6px_rgba(155,114,203,.28)]",
       )}
     >
       <span className="ask-ring absolute inset-0" aria-hidden />
       {fresh && <span className="absolute left-1.5 top-2 h-2 w-2 rounded-full bg-white shadow ring-2 ring-rose-500" aria-hidden />}
       <span className="relative flex h-full items-center">
-        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:w-[26px]">{WHITE_SPARK(13)}</span>
-        <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex">
+        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:!flex [@media(hover:none)]:w-[22px]">{WHITE_SPARK(12)}</span>
+        <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex [@media(hover:none)]:!hidden">
           {WHITE_SPARK(16)}
           <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">Ask</span>
         </span>

@@ -119,12 +119,12 @@ export function StandupForm({ data, onSaved }: { data: StandupData; onSaved: () 
 
   return (
     <div className="flex flex-col">
-      <Block title="Today I'm on" hint={today.length ? `${today.length} picked` : "Tap what you'll work on"}>
+      <Block step={1} title="What are you working on today?" hint="Tick your tasks for today" count={today.length}>
         {data.open.length ? null : <p className="text-[13px] text-ink-muted">You have no open tasks — add a line below.</p>}
         <Chips tasks={data.open} picked={today} tone="sky" onToggle={(id) => toggle(today, setToday, id)} note={todayNote} setNote={setTodayNote} notePlaceholder="What else are you on today?" />
       </Block>
 
-      <Block title="Anything blocking you?" hint={blocked ? "Admins are told at once" : undefined}>
+      <Block step={2} title="Anything blocking you?" hint={blocked ? "Admins are told at once" : "Waiting on someone or something?"}>
         <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" aria-label="Anything blocking you" className="inline-flex shrink-0 rounded-full bg-canvas p-0.5 ring-1 ring-line">
             {([false, true] as const).map((v) => (
@@ -149,13 +149,13 @@ export function StandupForm({ data, onSaved }: { data: StandupData; onSaved: () 
         </div>
       </Block>
 
-      <Block title="Done since the last working day" hint={data.done.length ? "Untick anything that doesn't count" : undefined}>
+      <Block step={3} title="Done since the last working day" hint={data.done.length ? "Untick anything that doesn't count" : undefined} count={done.length}>
         {data.done.length ? null : <p className="text-[13px] text-ink-muted">No task of yours was marked done since then.</p>}
         <Chips tasks={data.done} picked={done} tone="emerald" onToggle={(id) => toggle(done, setDone, id)} note={doneNote} setNote={setDoneNote} notePlaceholder="Other things you finished" />
       </Block>
 
       <div className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-3 sm:px-5">
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-muted">{a ? "Sent — you can change it until 11:30." : data.on ? "Posted to your app groups at 11:30." : "Not posted to groups — standup is switched off."}</span>
+        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-muted">{a ? "Sent — you can change it until 11:30." : data.on ? "Posted to your app groups at 11:30." : "Standup is off — an admin can switch it on in Settings → Tasks."}</span>
         <Button onClick={() => void save()} disabled={busy || empty}>
           <IconCheck size={15} /> {busy ? "Saving…" : a ? "Update" : "Send"}
         </Button>
@@ -164,54 +164,64 @@ export function StandupForm({ data, onSaved }: { data: StandupData; onSaved: () 
   );
 }
 
-function Block({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Block({ step, title, hint, count, children }: { step: number; title: string; hint?: string; count?: number; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-2.5 border-b border-line/70 px-4 py-4 last:border-b-0 sm:px-5">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <h3 className="text-[13.5px] font-semibold text-ink">{title}</h3>
-        {hint && <span className="text-[12px] text-ink-subtle">{hint}</span>}
+    <div className="flex min-w-0 flex-col gap-3 border-b border-line/70 px-4 py-4 last:border-b-0 sm:px-5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink/[0.06] text-[11.5px] font-semibold tabular-nums text-ink-muted">{step}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[13.5px] font-semibold text-ink">{title}</h3>
+          {hint && <p className="truncate text-[12px] text-ink-subtle">{hint}</p>}
+        </div>
+        {count != null && count > 0 && <span className="shrink-0 rounded-full bg-ink/[0.06] px-2 py-0.5 text-[11.5px] font-medium tabular-nums text-ink-muted">{count} selected</span>}
       </div>
       {children}
     </div>
   );
 }
 
+/** A checklist of the person's tasks: one row each (checkbox, T-number, title), 2 columns on wide screens. */
 function Chips({ tasks, picked, tone, onToggle, note, setNote, notePlaceholder }: { tasks: StandupTask[]; picked: string[]; tone: "sky" | "emerald"; onToggle: (id: string) => void; note: string; setNote: (v: string) => void; notePlaceholder: string }) {
   const [all, setAll] = useState(false);
   const [noteOpen, setNoteOpen] = useState(!!note);
   // Picked ones always show, even past the first eight.
   const shown = all ? tasks : tasks.filter((t, i) => i < SHOWN || picked.includes(t.id));
   const more = tasks.length - shown.length;
-  const on = tone === "sky" ? "border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-700 dark:text-sky-100" : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:text-emerald-100";
+  const row = tone === "sky" ? "border-sky-300 bg-sky-50" : "border-emerald-300 bg-emerald-50";
+  const box = tone === "sky" ? "border-sky-600 bg-sky-600" : "border-emerald-600 bg-emerald-600";
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap gap-2">
-        {shown.map((t) => {
-          const sel = picked.includes(t.id);
-          return (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={sel}
-              onClick={() => onToggle(t.id)}
-              title={t.title}
-              className={cn("flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors sm:max-w-[22rem]", sel ? on : "border-line bg-surface text-ink hover:border-ink/25")}
-            >
-              {sel ? (tone === "sky" ? <IconCheck size={13} className="shrink-0" /> : <IconCheckCircle size={13} className="shrink-0" />) : null}
-              <span className="shrink-0 text-[11.5px] font-semibold tabular-nums opacity-60">T-{t.number}</span>
-              <span data-nowrap className="min-w-0 truncate">{t.title}</span>
-              {t.status === "on_hold" && <span className="shrink-0 text-[11px] opacity-60">· on hold</span>}
-            </button>
-          );
-        })}
+    <div className="flex min-w-0 flex-col gap-2">
+      {shown.length > 0 && (
+        <div className="grid min-w-0 grid-cols-1 gap-1.5 md:grid-cols-2">
+          {shown.map((t) => {
+            const sel = picked.includes(t.id);
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={sel}
+                onClick={() => onToggle(t.id)}
+                title={t.title}
+                className={cn("flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors", sel ? row : "border-line bg-surface hover:border-ink/25 hover:bg-canvas/60")}
+              >
+                <span className={cn("grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] border-[1.5px] text-white transition-colors", sel ? box : "border-ink/25 bg-surface")}>{sel && <IconCheck size={12} />}</span>
+                <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-ink-subtle">T-{t.number}</span>
+                <span data-nowrap className={cn("min-w-0 flex-1 truncate text-[13px]", sel ? "font-medium text-ink" : "text-ink")}>{t.title}</span>
+                {t.status === "on_hold" && <span className="shrink-0 rounded-full bg-amber-50 px-1.5 text-[10.5px] font-medium text-amber-800">On hold</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {more > 0 && (
-          <button type="button" onClick={() => setAll(true)} className="h-9 shrink-0 rounded-full px-3 text-[13px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+          <button type="button" onClick={() => setAll(true)} className="h-8 shrink-0 rounded-md px-2 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
             Show {more} more
           </button>
         )}
         {!noteOpen && (
-          <button type="button" onClick={() => setNoteOpen(true)} className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-dashed border-line px-3 text-[13px] text-ink-muted hover:border-ink/25 hover:text-ink">
-            <IconPlus size={13} /> Something else
+          <button type="button" onClick={() => setNoteOpen(true)} className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+            <IconPlus size={13} /> Add something else
           </button>
         )}
       </div>
@@ -228,11 +238,11 @@ export function StandupTeamGrid({ rows }: { rows: StandupTeamRow[] }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2 text-[12.5px]">
         <span className="rounded-full bg-canvas px-3 py-1 text-ink ring-1 ring-line">{answered} of {rows.length} answered</span>
-        {blocked > 0 && <span className="rounded-full bg-red-50 px-3 py-1 font-medium text-red-700 ring-1 ring-red-200 dark:text-red-300 dark:ring-red-900">{blocked} blocked</span>}
+        {blocked > 0 && <span className="rounded-full bg-red-50 px-3 py-1 font-medium text-red-700 ring-1 ring-red-200 dark:text-red-300">{blocked} blocked</span>}
       </div>
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
         {rows.map((r) => (
-          <li key={r.id} className={cn("flex min-w-0 flex-col gap-2 rounded-2xl border bg-surface p-4", r.blocker ? "border-red-300 dark:border-red-800" : "border-line", !r.answered && "opacity-70")}>
+          <li key={r.id} className={cn("flex min-w-0 flex-col gap-2 rounded-2xl border bg-surface p-4", r.blocker ? "border-red-300" : "border-line", !r.answered && "opacity-70")}>
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white" style={{ backgroundColor: r.color }} aria-hidden>
                 {r.name.split(/\s+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase()}
@@ -241,7 +251,7 @@ export function StandupTeamGrid({ rows }: { rows: StandupTeamRow[] }) {
               {!r.answered && <span className="shrink-0 text-[12px] text-ink-subtle">Not answered yet</span>}
             </div>
             {r.blocker && (
-              <p className="flex items-start gap-1.5 break-words rounded-lg bg-red-50 px-2.5 py-1.5 text-[12.5px] text-red-800 dark:text-red-200">
+              <p className="flex items-start gap-1.5 break-words rounded-lg bg-red-50 px-2.5 py-1.5 text-[12.5px] text-red-800">
                 <IconAlert size={13} className="mt-0.5 shrink-0" /> <span className="min-w-0">{r.blocker}</span>
               </p>
             )}

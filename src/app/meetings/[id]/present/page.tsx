@@ -67,7 +67,7 @@ function DeckRecordControls({ meetingId, meeting }: { meetingId: string; meeting
   const recording = recPhase === "recording";
   if (!screenRecordingSupported() || !(recording || canRecordMeeting(meeting))) return null;
   return recording ? (
-    <button type="button" onClick={recorder.stop} className="flex h-[52%] shrink-0 items-center gap-[0.6cqw] rounded-full bg-rose-500/20 pl-[1cqw] pr-[0.5cqw] text-[1.25cqw] font-semibold tabular-nums text-rose-100 ring-1 ring-inset ring-rose-300/40 hover:bg-rose-500/30" aria-label="Stop recording" title="Stop recording">
+    <button type="button" onClick={recorder.stop} className="flex h-[52%] shrink-0 items-center gap-[0.6cqw] rounded-full bg-rose-500/20 pl-[1cqw] pr-[0.5cqw] text-[1.25cqw] font-semibold tabular-nums text-[#ffe4e6] ring-1 ring-inset ring-rose-300/40 hover:bg-rose-500/30" aria-label="Stop recording" title="Stop recording">
       <span className="h-[0.8cqw] w-[0.8cqw] animate-pulse rounded-full bg-rose-400" aria-hidden /> {fmtClock(recorder.state.seconds)}
       <span className="ml-[0.3cqw] flex h-[2cqw] w-[2cqw] items-center justify-center rounded-full bg-white/10"><span className="block h-[0.9cqw] w-[0.9cqw] rounded-[0.15cqw] bg-rose-300" aria-hidden /></span>
     </button>
