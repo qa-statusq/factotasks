@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { openMoment } from "@/components/moment-player";
 import Link from "next/link";
 import { PageHeader, LoadError, EmptyState } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
@@ -107,14 +108,15 @@ export default function DecisionsPage() {
                             <span className="truncate">{d.app ?? "General"}</span>
                           </span>
                         </div>
-                        <Link
-                          href={`/recordings?play=${d.recording_id}${d.at !== null ? `&t=${Math.max(0, d.at - 3)}` : ""}`}
+                        <button
+                          type="button"
+                          onClick={() => openMoment(d.recording_id, d.at === null ? null : d.at)}
                           className="tap inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[12px] font-medium text-ink-muted hover:border-ink/20 hover:text-ink"
                           title={d.at !== null ? "Play from where this was discussed" : "Play the recording"}
                         >
                           <IconPlay size={12} />
                           <span className="tabular-nums">{d.at !== null ? clockLabel(d.at) : "Play"}</span>
-                        </Link>
+                        </button>
                       </li>
                     ))}
                   </ul>

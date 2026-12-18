@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { openMoment } from "@/components/moment-player";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -52,7 +53,6 @@ const OPEN_EVENT = "ft:chat-search";
 export const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "When did we discuss the 5 star rating?", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
 
 /** Where a recording moment opens: the Recordings screen plays it from that second. */
-export const momentHref = (m: Pick<AskMoment, "recording_id" | "at">) => `/recordings?play=${m.recording_id}&t=${Math.max(0, Math.floor(m.at - 3))}`;
 
 type AskState = { q: string; loading: boolean; result?: AskResult; error?: string };
 
@@ -316,7 +316,11 @@ export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly
       openAskPanel({ q: term });
     } else if (it.type === "task") openPage(`/tasks/${it.t.id}`);
     else if (it.type === "meeting") openPage(`/meetings/${it.mt.id}`);
-    else if (it.type === "moment") openPage(momentHref(it.mo));
+    else if (it.type === "moment") {
+      // Plays over the current page (no trip to Recordings): closing it returns here.
+      onClose();
+      openMoment(it.mo.recording_id, it.mo.at);
+    }
     else if (it.type === "chat") openChat(it.chat.id);
     else if (it.type === "message") openMessage(it.m.chat_id, it.m.seq, it.m.parent_id, !!it.m.also_in_chat);
     else if (it.type === "file") openMessage(it.f.chat_id, it.f.seq!, it.f.parent_id, it.f.also_in_chat);

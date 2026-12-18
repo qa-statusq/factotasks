@@ -180,7 +180,7 @@ T-n"; app groups show the next
   topics only and never touches their action items; a part failing 3 times is given up (`tt` tries); any 429 stops the run; it
   only starts with > 120 s of the cron's budget left (advanceIdle steps get only the time left, so the digest always runs). Player: topic list under the video, typing filters locally (no AI), Enter asks
   the AI about that recording (`/api/ask` with `recording_id`). Ask target "discussions" (`runDiscussions`): recordings the asker
-  may open, ranked with `rankByTopic`; results open `/recordings?play=<id>&t=<sec>`. Ask understands Gujarati / Hindi (script or
+  may open, ranked with `rankByTopic`; results play IN PLACE over the current page (`openMoment` -> `MomentPlayerHost` in the shell, components/moment-player.tsx; Ask, Ctrl+K and the Decisions log; closing returns to the same spot, an open Ask stays open). `/recordings?play=<id>&t=<sec>` still works for direct links. Ask closed by an outside click only strips its history marker (never history.back(), which could undo the link being clicked). Ask understands Gujarati / Hindi (script or
   English letters; `looksLikeQuestion` knows su / kyare / kidhu …) and gets the team's frequent task-title words (`teamVocab`).
 - 060: `notifications.url` (Inbox rows open the push's link, e.g. My day); taking someone off a series removes them from its
   chat group (admins stay; deleting the series keeps the group). A task made from a chat message writes its number into that

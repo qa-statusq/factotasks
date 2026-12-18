@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
+import { openMoment } from "@/components/moment-player";
 import { postJson } from "@/lib/http";
 import { useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/ui/toast";
@@ -114,7 +115,6 @@ const pageName = (p: string) =>
 const TINTS = ["bg-blue-50 text-blue-700 dark:text-blue-300", "bg-violet-50 text-violet-700 dark:text-violet-300", "bg-rose-50 text-rose-700 dark:text-rose-300", "bg-amber-50 text-amber-800 dark:text-amber-300"];
 const ICONS = ["◷", "‖", "✓", "★"];
 
-const momentHref = (recId: string, at: number) => `/recordings?play=${recId}&t=${Math.max(0, Math.floor(at - 3))}`;
 
 export function AskPanelHost() {
   const { me } = useSession();
@@ -236,7 +236,9 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
-  const hist = useRef<{ pushed: boolean; undo: number | null }>({ pushed: false, undo: null });
+  // strip: the close came from a click outside, which may be a link starting a navigation — a
+  // history.back() then could land AFTER that navigation and undo it. Just drop our marker instead.
+  const hist = useRef<{ pushed: boolean; undo: number | null; strip: boolean }>({ pushed: false, undo: null, strip: false });
   useEffect(() => {
     const h = hist.current;
     const mine = () => (window.history.state as { __ask?: boolean } | null)?.__ask === true;
@@ -261,8 +263,14 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
       // A link that navigated has replaced the entry already — history is left alone then.
       h.undo = window.setTimeout(() => {
         h.undo = null;
-        if (h.pushed && mine()) window.history.back();
+        if (h.pushed && mine()) {
+          if (h.strip) {
+            const { __ask: _a, ...rest } = window.history.state as Record<string, unknown>;
+            window.history.replaceState(rest, "");
+          } else window.history.back();
+        }
         h.pushed = false;
+        h.strip = false;
       }, 0);
     };
   }, []);
@@ -277,6 +285,7 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
       if (!el || panel.current?.contains(el)) return;
       // Toasts, menus and dialogs opened from inside the panel live in portals: leave them alone.
       if (el.closest("[role=dialog], [role=menu], [role=listbox], [aria-live]")) return;
+      hist.current.strip = true;
       onClose();
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -476,7 +485,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
               {!!r.moments?.length && (
                 <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.moments.slice(0, 5).map((m) => (
-                    <Link key={`${m.recording_id}-${m.at}`} href={momentHref(m.recording_id, m.at)} onClick={follow} className={row}>
+                    <button type="button" key={`${m.recording_id}-${m.at}`} onClick={() => openMoment(m.recording_id, m.at)} className={cn(row, "w-full text-left")} title="Play here — closing the player brings you back">
                       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-canvas text-ink-muted ring-1 ring-line"><IconPlay size={11} /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{m.topic}</span>
@@ -484,7 +493,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                           {m.meeting_title ?? m.recording_name} · at {clockLabel(m.at)}
                         </span>
                       </span>
-                    </Link>
+                    </button>
                   ))}
                 </div>
               )}

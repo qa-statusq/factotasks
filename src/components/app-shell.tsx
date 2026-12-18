@@ -38,6 +38,7 @@ import { startChat, stopChat, unreadTotal, useChatStore } from "@/lib/chat/clien
 import { QuickChatDock } from "@/components/chat/quick-chat";
 import { ChatSearchHost } from "@/components/chat/quick-switcher";
 import { AskPanelHost } from "@/components/ask-panel";
+import { MomentPlayerHost } from "@/components/moment-player";
 import { SectionTabs, inGroup } from "@/components/section-tabs";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
@@ -586,6 +587,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <GlobalShortcuts isAdmin={!!isAdmin} meetings={navMeetings} meetingsOnly={meetingsOnly} />
       <ChatSearchHost />
       <AskPanelHost />
+      <MomentPlayerHost />
       {chatOn && <QuickChatDock />}
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
 
