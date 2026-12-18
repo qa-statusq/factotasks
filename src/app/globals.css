@@ -187,6 +187,29 @@
 }
 
 /* ---------------------------------------------------------------------------
+   SCROLL CONTAINMENT — scrolling inside any box (emoji picker, menus, lists,
+   dialogs, sheets, the quick-chat windows, tables) stops at that box's end; it
+   never carries on to the page behind it. The page itself scrolls the window,
+   which is untouched (phones keep pull-to-refresh). Per axis, so a table that
+   only scrolls sideways still lets the wheel scroll the page up and down. In the
+   base layer, so an element's own overscroll-* utility still wins.
+--------------------------------------------------------------------------- */
+@layer base {
+  .overflow-auto,
+  .overflow-scroll {
+    overscroll-behavior: contain;
+  }
+  .overflow-y-auto,
+  .overflow-y-scroll {
+    overscroll-behavior-y: contain;
+  }
+  .overflow-x-auto,
+  .overflow-x-scroll {
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* ---------------------------------------------------------------------------
    PREFLIGHT COMPAT — two v4 base-style changes that would otherwise be visible
    regressions here, restored deliberately rather than absorbed.
 --------------------------------------------------------------------------- */
