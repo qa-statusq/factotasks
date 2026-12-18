@@ -227,7 +227,7 @@ T-n"; app groups show the next
   none saved, localStorage fallback): button in the composer or "/" in an empty box.
 - Ask the panel (Ctrl+K scope "Ask", `lib/ask.ts` + `lib/ask-run.ts`, `/api/ask`): Gemini turns a question into a structured plan
   (never SQL); the server runs it with members' visibility. A task topic is matched loosely in JS (`rankByTopic`: word forms, typos, the AI's
-  `keywords` synonyms; title counts double), best match + its done date in the answer; no hits with filters -> searched again without them (`memberTaskFilter` copies the rule in `/api/tasks` — keep them in step).
+  `keywords` synonyms; title counts double; nothing at all -> `rankNear`: a near word sharing a long beginning, "freshchat" -> Freshdesk, named in the answer), best match + its done date in the answer; no hits with filters -> searched again without them (`memberTaskFilter` copies the rule in `/api/tasks` — keep them in step).
 - Text areas (`ui/field.tsx` Textarea) grow with their text (rows = minimum, max ~half the screen); `fitTextarea` for raw ones.
 - `experimental.proxyClientMaxBodySize` = 26mb: the proxy cuts request bodies at 10 MB by default (broke 10-24 MB attachments).
 - MOM writes are compare-and-set on `mom.updated_at`; "make" claims `mom.making` (stale after 150 s) so two people can't clash.

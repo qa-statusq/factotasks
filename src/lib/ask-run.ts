@@ -13,7 +13,7 @@ import { istDayStartUtc, istToday, shiftYmd } from "@/lib/ist";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { memberMeetingIds, memberSeriesIds } from "@/lib/series-access";
 import { chatGate } from "@/lib/chat/server";
-import { ASK_SCHEMA, answerLine, clockLabel, rankByTopic, topicTerms, type AskMoment, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
+import { ASK_SCHEMA, answerLine, clockLabel, nearLabel, rankByTopic, rankNear, topicTerms, type AskMoment, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
 import type { SessionUser } from "@/lib/auth";
 import type { RecordingTopic, TaskCard } from "@/lib/types";
 import { STATUS_META } from "@/lib/domain";
@@ -205,6 +205,14 @@ export async function runTasks(sb: Sb, u: SessionUser, p0: AskPlan, today: strin
       const wide = await runTasks(sb, u, p0, today, true);
       if (wide.tasks?.length) return { ...wide, answer: `None matched exactly — the closest tasks about “${p.text}”. ${wide.answer.replace(/^.*?(Best match:)/, "$1")}` };
     }
+    if (!ranked.length) {
+      // Nothing for the word as typed: tasks about a near word ("freshchat" -> Freshdesk), said as such.
+      const n = rankNear(pool, terms);
+      if (n.rows.length) {
+        const tasks = n.rows.slice(0, p.limit);
+        return { target: "tasks", answer: `Nothing about “${p.text}” itself — the closest is ${nearLabel(n.near)}. ${topicAnswer({ ...p, text: n.near[0] }, n.rows.length, tasks[0], today)}`, tasks };
+      }
+    }
     const tasks = ranked.slice(0, p.limit);
     const answer = topicAnswer(p, ranked.length, tasks[0], today);
     return { target: "tasks", answer, tasks };
@@ -371,10 +379,17 @@ export async function runDiscussions(sb: Sb, u: SessionUser, p: AskPlan, today: 
   const newestFirst = (a: AskMoment, b: AskMoment) => (b.held_at ?? "").localeCompare(a.held_at ?? "") || a.at - b.at;
   const terms = p.text ? topicTerms(p.text, p.keywords) : null;
   let moments: AskMoment[];
+  let closest = "";
   if (terms && terms.main.length + terms.extra.length) {
     // Title = the topic's name, description = what was said + who said it.
     const rows = pool.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}`, updated_at: x.held_at ?? "" }));
     moments = rankByTopic(rows, terms).map((r) => r.x).slice(0, Math.min(p.limit, 20));
+    // Nothing for the word as typed: the moments about a near word ("freshchat" -> Freshdesk), said as such.
+    if (!moments.length) {
+      const n = rankNear(rows, terms);
+      moments = n.rows.map((r) => r.x).slice(0, Math.min(p.limit, 20));
+      if (moments.length) closest = nearLabel(n.near);
+    }
   } else if (p.speakers.length && bySpeaker.length) {
     // Only who: what that person said, newest meeting first.
     moments = [...bySpeaker].sort(newestFirst).slice(0, Math.min(p.limit, 30));
@@ -387,7 +402,7 @@ export async function runDiscussions(sb: Sb, u: SessionUser, p: AskPlan, today: 
   let answer: string;
   if (!indexed) answer = "These recordings aren't indexed by time yet — older ones are filled in automatically within a day or so.";
   else if (!top) answer = `Nothing about “${p.text || who}” was found in the recordings${indexed < recs.length ? " indexed so far" : ""}.`;
-  else if (terms || p.speakers.length) answer = `${speakerMissed ? `No moment is marked as said by ${who}; closest: ` : ""}At ${clockLabel(top.at)} in “${top.meeting_title ?? top.recording_name}”${top.who ? ` — ${top.who}` : ""}: ${top.said}${moments.length > 1 ? ` (+${moments.length - 1} more)` : ""}`;
+  else if (terms || p.speakers.length) answer = `${closest ? `Nothing about “${p.text}” itself — the closest is ${closest}. ` : ""}${speakerMissed ? `No moment is marked as said by ${who}; closest: ` : ""}At ${clockLabel(top.at)} in “${top.meeting_title ?? top.recording_name}”${top.who ? ` — ${top.who}` : ""}: ${top.said}${moments.length > 1 ? ` (+${moments.length - 1} more)` : ""}`;
   else answer = `${moments.length} topics discussed in “${top.meeting_title ?? top.recording_name}”.`;
   return { target: "discussions", answer, moments };
 }

@@ -476,6 +476,44 @@ export function rankByTopic<T extends { title: string; description?: string | nu
     .map((x) => x.r);
 }
 
+/** A near word, not the same one: a long shared beginning ("freshchat" ~ "freshdesk", "playstore" ~ "playconsole"). */
+export function nearWord(q: string, w: string): boolean {
+  if (q.length < 5 || w.length < 5) return false;
+  let i = 0;
+  while (i < q.length && i < w.length && q[i] === w[i]) i++;
+  return i >= 5 && i * 2 >= Math.min(q.length, w.length);
+}
+
+/**
+ * When nothing fits: the rows that fit a NEAR word of each typed word nothing matched, with those
+ * words (most common first) so the answer can say "nothing about X — the closest is Y".
+ */
+export function rankNear<T extends { title: string; description?: string | null; updated_at?: string }>(rows: T[], t: TopicTerms): { rows: T[]; near: string[] } {
+  const texts = rows.map((r) => wordsOf(`${r.title} ${r.description ?? ""}`));
+  const missing = t.main.filter((q) => !texts.some((ws) => ws.some((w) => wordMatches(q, w))));
+  if (!missing.length) return { rows: [], near: [] };
+  const seen = new Map<string, number>();
+  for (const ws of texts) for (const w of new Set(ws)) if (missing.some((q) => nearWord(q, w))) seen.set(w, (seen.get(w) ?? 0) + 1);
+  if (!seen.size) return { rows: [], near: [] };
+  const near = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) => w);
+  const kept = t.main.filter((q) => !missing.includes(q));
+  // Any one near word is enough (they are alternatives), so they count as the typed word did.
+  const scored = rows
+    .map((r, i) => {
+      const tw = wordsOf(r.title);
+      const hit = near.some((n) => tw.includes(n)) ? 2 : near.some((n) => texts[i].includes(n)) ? 1 : 0;
+      return { r, s: hit ? hit + topicScore({ main: kept, extra: t.extra }, r.title, r.description ?? null) : 0 };
+    })
+    .filter((x) => x.s > 0);
+  const best = Math.max(0, ...scored.map((x) => x.s));
+  return {
+    rows: scored.filter((x) => x.s >= best * 0.45).sort((a, b) => b.s - a.s || (b.r.updated_at ?? "").localeCompare(a.r.updated_at ?? "")).map((x) => x.r),
+    near,
+  };
+}
+/** "freshdesk" → "Freshdesk" for the answer line. */
+export const nearLabel = (near: string[]) => near.slice(0, 2).map((w) => `“${w[0].toUpperCase()}${w.slice(1)}”`).join(" or ");
+
 /** Seconds → "42:10" / "1:02:03". */
 export function clockLabel(sec: number): string {
   const s = Math.max(0, Math.round(sec));

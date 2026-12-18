@@ -401,3 +401,24 @@ describe("question words are never a topic", () => {
     expect(topicOnly("many ads")).toBe("many ads");
   });
 });
+
+describe("near words when nothing fits", () => {
+  const rows = [
+    { title: "Freshdesk support data analysis", description: "Auto-replies close queries" },
+    { title: "Stripe support ticket response", description: "" },
+    { title: "Play Store release", description: "" },
+  ];
+  it("freshchat finds the Freshdesk moments and names the near word", async () => {
+    const { rankNear, topicTerms, nearLabel, nearWord } = await import("@/lib/ask");
+    expect(nearWord("freshchat", "freshdesk")).toBe(true);
+    expect(nearWord("release", "relax")).toBe(false);
+    const n = rankNear(rows, topicTerms("freshchat", []));
+    expect(n.rows.map((r) => r.title)).toEqual(["Freshdesk support data analysis"]);
+    expect(nearLabel(n.near)).toBe("“Freshdesk”");
+  });
+  it("gives nothing when the word already fits or nothing is near", async () => {
+    const { rankNear, topicTerms } = await import("@/lib/ask");
+    expect(rankNear(rows, topicTerms("stripe", [])).rows).toEqual([]);
+    expect(rankNear(rows, topicTerms("zoom", [])).rows).toEqual([]);
+  });
+});
