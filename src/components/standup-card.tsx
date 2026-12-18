@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
@@ -18,6 +18,7 @@ export type StandupTeamRow = { id: string; name: string; color: string; answered
 export type StandupData = { day: string; weekday: boolean; on: boolean; answer: StandupAnswer | null; open: StandupTask[]; done: StandupTask[]; team: StandupTeamRow[] | null };
 
 const MAX = 12;
+const SEEN_KEY = "ft_standup_shown";
 const SHOWN = 8;
 
 /** Dashboard: today's standup at the top (weekdays, when switched on). Sent = one quiet line with Edit. */
@@ -25,7 +26,14 @@ export function StandupDashboardCard() {
   const { isAdmin } = useSession();
   const { data, refresh } = useCachedFetch<StandupData>("/api/standup");
   const [editing, setEditing] = useState(false);
-  if (!data || !data.on || !data.weekday) return null;
+  // Remember whether standup was on, so a fresh tab (nothing cached yet) keeps the card's place
+  // while it loads instead of the page jumping down when it arrives.
+  const [wasOn] = useState(() => typeof window !== "undefined" && localStorage.getItem(SEEN_KEY) === "1");
+  useEffect(() => {
+    if (data) localStorage.setItem(SEEN_KEY, data.on && data.weekday ? "1" : "0");
+  }, [data]);
+  if (!data) return wasOn ? <div aria-hidden className="h-[64px] animate-pulse rounded-2xl border border-line bg-surface" /> : null;
+  if (!data.on || !data.weekday) return null;
   const a = data.answer;
 
   if (a && !editing) {

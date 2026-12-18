@@ -52,6 +52,7 @@ const PERSIST_KEYS = new Set([
   "/api/users",
   "/api/notifications?limit=1",
   "/api/tasks?scope=open",
+  "/api/standup", // the Dashboard's standup card paints with the page, not a moment later
 ]);
 let persistTimer = 0;
 function schedulePersist() {
