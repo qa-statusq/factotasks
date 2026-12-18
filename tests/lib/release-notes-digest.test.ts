@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fallbackNotes, joinBullets, liveAnnouncement, isMissingSchema, PLAY_NOTES_MAX, GENERIC_NOTE } from "@/lib/release-notes";
-import { composeDigest, digestPush, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
+import { composeDigest, digestPush, digestPushFor, digestTaskNumbers, digestWindow, hasActivity, type AppWeek } from "@/lib/app-digest";
 
 describe("release notes", () => {
   it("strips task numbers, bullets and full stops; drops duplicates", () => {
@@ -115,5 +115,25 @@ describe("weekly digest", () => {
     expect(hasActivity({ ...week, done: [], released: [], created: 0 })).toBe(false);
     // A new task but nothing to report: no post.
     expect(hasActivity({ ...week, done: [], released: [], overdue: [], onHold: [], dueNext: [], created: 3 })).toBe(false);
+  });
+});
+
+describe("digestPushFor (one weekly push per person)", () => {
+  const t = (n: number) => ({ number: n, title: `Task ${n}`, due_date: null });
+  const week = (app: string, done: number, overdue = 0) => ({ app, done: Array.from({ length: done }, (_, i) => t(i + 1)), released: [], overdue: Array.from({ length: overdue }, (_, i) => t(100 + i)), onHold: [], dueNext: [], created: 0 });
+  it("one app: that app's push, opening its group", () => {
+    const p = digestPushFor([{ chatId: "c1", w: week("InOut", 3), summary: null }]);
+    expect(p.title).toContain("InOut");
+    expect(p.url).toBe("/chat/c1");
+  });
+  it("several apps: one summary, busiest first, opening the chat list", () => {
+    const p = digestPushFor([
+      { chatId: "c1", w: week("InOut", 2), summary: null },
+      { chatId: "c2", w: week("NEW PF", 1, 2), summary: null },
+    ]);
+    expect(p.title).toBe("📊 Weekly digest · 2 apps · 3 done, 2 overdue");
+    expect(p.body.startsWith("NEW PF: 1 done · 2 overdue; InOut: 2 done")).toBe(true);
+    expect(p.url).toBe("/chat");
+    expect(p.body.length).toBeLessThanOrEqual(180);
   });
 });

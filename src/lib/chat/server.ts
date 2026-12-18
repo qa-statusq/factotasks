@@ -225,7 +225,19 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
  */
 export async function pushPanelPost(chatId: string, payload: { title: string; body: string; tag?: string }, except: string[] = []): Promise<void> {
   try {
-    const sb = getSupabase();
+    const to = await panelPostRecipients(chatId, except);
+    if (!to.length) return;
+    const body = payload.body.replace(/\s+/g, " ").trim();
+    await pushToUsers(to, { title: payload.title.slice(0, 120), body: body.length > 180 ? `${body.slice(0, 179)}…` : body, url: `/chat/${chatId}`, tag: payload.tag ?? `chat:${chatId}`, kind: "chat.message" });
+  } catch (e) {
+    console.error("[chat] panel post push failed:", e);
+  }
+}
+
+/** Who a panel post in this group would push to (same rules as pushPanelPost). */
+export async function panelPostRecipients(chatId: string, except: string[] = []): Promise<string[]> {
+  const sb = getSupabase();
+  {
     const now = new Date().toISOString();
     const [{ data: members }, { data: viewing }, { chat_access }] = await Promise.all([
       sb.from("chat_members").select("user_id, notify, muted_until, user:users(is_active, role)").eq("chat_id", chatId),
@@ -242,11 +254,7 @@ export async function pushPanelPost(chatId: string, payload: { title: string; bo
         return !(m.muted_until && (m.muted_until as string) > now);
       })
       .map((m) => m.user_id as string);
-    if (!to.length) return;
-    const body = payload.body.replace(/\s+/g, " ").trim();
-    await pushToUsers(to, { title: payload.title.slice(0, 120), body: body.length > 180 ? `${body.slice(0, 179)}…` : body, url: `/chat/${chatId}`, tag: payload.tag ?? `chat:${chatId}`, kind: "chat.message" });
-  } catch (e) {
-    console.error("[chat] panel post push failed:", e);
+    return to;
   }
 }
 

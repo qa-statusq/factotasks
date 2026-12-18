@@ -51,11 +51,14 @@ export function ShareLinksCard({ appId, appName }: { appId: string; appName: str
 
   const live = (data?.links ?? []).filter((l) => !l.revoked_at);
   return (
-    <Card>
+    // Full width of the settings grid: on its own in one column it left an empty half beside it.
+    // Wide screens: making a link on the left, the live links on the right; stacked below lg.
+    <Card className="lg:col-span-2">
       <CardHeader>
         <CardTitle>Client links</CardTitle>
       </CardHeader>
-      <CardBody className="flex flex-col gap-3">
+      <CardBody className="grid grid-cols-1 gap-x-8 gap-y-3 lg:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-3">
         <p className="text-[12.5px] text-ink-muted">A read-only page for a client or stakeholder — no sign-in. It shows {appName}&apos;s live versions, release dates, what users were told, and how far the next version is. Never task names, people or anything internal.</p>
         <div className="flex min-w-0 gap-2">
           <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} placeholder="Who is it for? (optional)" className="min-w-0 flex-1" aria-label="Who the link is for" onKeyDown={(e) => e.key === "Enter" && void create()} />
@@ -76,6 +79,9 @@ export function ShareLinksCard({ appId, appName }: { appId: string; appName: str
           </div>
         )}
         {fresh && <p className="-mt-1 text-[11.5px] text-ink-subtle">Copy it now — for safety the full link is shown only once.</p>}
+        </div>
+        <div className="flex min-w-0 flex-col gap-2">
+        <p className="text-[12px] font-semibold text-ink-subtle">Live links</p>
         {error && !data ? (
           <p className="text-[12.5px] text-ink-muted">Client links aren&apos;t available yet (the database update 069 may be missing).</p>
         ) : live.length ? (
@@ -95,8 +101,9 @@ export function ShareLinksCard({ appId, appName }: { appId: string; appName: str
             ))}
           </ul>
         ) : (
-          data && <p className="text-[12.5px] text-ink-subtle">No live links.</p>
+          data && <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-[12.5px] text-ink-subtle">No live links yet.</p>
         )}
+        </div>
       </CardBody>
     </Card>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -26,6 +26,78 @@ type Turn = { id: number; q: string; loading?: boolean; result?: AskResult; erro
 
 export function openAskPanel(opts: { q?: string; voice?: boolean } = {}) {
   window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: opts }));
+}
+
+/*
+ * The conversation lives OUTSIDE the panel: a question keeps running after the panel is closed and
+ * its answer is there on reopening (the edge tab shows a dot meanwhile). Kept for the tab's session.
+ */
+const thread = {
+  turns: null as Turn[] | null,
+  fresh: false,
+  panelOpen: false,
+  subs: new Set<() => void>(),
+  snap: { turns: [] as Turn[], fresh: false },
+};
+function load(): Turn[] {
+  if (thread.turns) return thread.turns;
+  try {
+    thread.turns = (JSON.parse(sessionStorage.getItem(STORE) ?? "[]") as Turn[]).filter((t) => !t.loading);
+  } catch {
+    thread.turns = [];
+  }
+  thread.snap = { turns: thread.turns, fresh: thread.fresh };
+  return thread.turns;
+}
+function setThread(update: (ts: Turn[]) => Turn[], finished = false) {
+  thread.turns = update(load());
+  if (finished && !thread.panelOpen) thread.fresh = true;
+  thread.snap = { turns: thread.turns, fresh: thread.fresh };
+  try {
+    sessionStorage.setItem(STORE, JSON.stringify(thread.turns.filter((t) => !t.loading).slice(-12)));
+  } catch {}
+  thread.subs.forEach((f) => f());
+}
+const EMPTY = { turns: [] as Turn[], fresh: false };
+function useThread() {
+  return useSyncExternalStore(
+    (f) => {
+      thread.subs.add(f);
+      return () => thread.subs.delete(f);
+    },
+    () => (load(), thread.snap),
+    () => EMPTY,
+  );
+}
+function markSeen(open: boolean) {
+  thread.panelOpen = open;
+  if (open && thread.fresh) setThread((ts) => ts);
+  if (open) thread.fresh = false;
+  thread.snap = { turns: load(), fresh: thread.fresh };
+  thread.subs.forEach((f) => f());
+}
+let seq = 0;
+const failText = (status: number, msg?: string) => (status === 0 ? "Couldn't reach the server — check your connection." : msg || "Couldn't answer that just now — try again.");
+
+async function askQuestion(question: string) {
+  const text = question.trim();
+  if (text.length < 3) return;
+  const id = ++seq + Date.now();
+  setThread((ts) => [...ts, { id, q: text, loading: true }]);
+  const r = await postJson<AskResult & { error?: string }>("/api/ask", { q: text }, "POST", 45_000);
+  setThread((ts) => ts.map((t) => (t.id !== id ? t : r.ok && r.data?.answer ? { id, q: text, result: r.data } : { id, q: text, error: failText(r.status, r.data?.error) })), true);
+}
+
+async function askByVoice(file: File) {
+  const id = ++seq + Date.now();
+  setThread((ts) => [...ts, { id, q: "…", loading: true }]);
+  try {
+    const res = await fetch("/api/ask/voice", { method: "POST", headers: { "Content-Type": file.type || "audio/webm" }, body: file });
+    const data = (await res.json().catch(() => ({}))) as AskResult & { heard?: string; error?: string };
+    setThread((ts) => ts.map((t) => (t.id !== id ? t : res.ok && data.answer ? { id, q: data.heard || "(voice)", result: data } : { id, q: data.heard || "(voice)", error: failText(res.status, data.error) })), true);
+  } catch {
+    setThread((ts) => ts.map((t) => (t.id !== id ? t : { id, q: "(voice)", error: failText(0) })), true);
+  }
 }
 
 /** Suggestions fit the page you're on. */
@@ -71,12 +143,15 @@ export function AskPanelHost() {
     };
   }, [me]);
 
+  useEffect(() => markSeen(open), [open]);
+  const { fresh } = useThread();
+
   if (!me) return null;
   const hidden = pathname.startsWith("/meetings/") && (pathname.endsWith("/present") || pathname.endsWith("/print"));
   if (hidden) return null;
   return (
     <>
-      {!open && <EdgeTab onOpen={() => setOpen(true)} />}
+      {!open && <EdgeTab onOpen={() => setOpen(true)} fresh={fresh} />}
       {open && <AskPanel pathname={pathname} start={start} onStarted={() => setStart(null)} onClose={() => setOpen(false)} />}
     </>
   );
@@ -105,19 +180,20 @@ const WHITE_SPARK = (size: number) => (
 );
 
 /** Compact: a sliver of moving Gemini colours on the right edge; hover / focus slides the whole tab out. */
-export function EdgeTab({ onOpen }: { onOpen: () => void }) {
+export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?: boolean }) {
   return (
     <button
       type="button"
       onClick={onOpen}
-      title="Ask anything (Ctrl J)"
-      aria-label="Ask anything"
+      title={fresh ? "Your answer is ready" : "Ask anything (Ctrl J)"}
+      aria-label={fresh ? "Ask — your answer is ready" : "Ask anything"}
       className={cn(
         "group fixed right-0 top-[42%] z-30 h-[92px] w-10 translate-x-[20px] overflow-hidden rounded-l-[14px] text-white shadow-[-3px_3px_14px_rgba(155,114,203,.35)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
         "[@media(hover:none)]:h-14 [@media(hover:none)]:translate-x-[14px]",
       )}
     >
       <span className="ask-ring absolute inset-0" aria-hidden />
+      {fresh && <span className="absolute left-1.5 top-2 h-2 w-2 rounded-full bg-white shadow ring-2 ring-rose-500" aria-hidden />}
       <span className="relative flex h-full items-center">
         <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:w-[26px]">{WHITE_SPARK(13)}</span>
         <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex">
@@ -132,23 +208,14 @@ export function EdgeTab({ onOpen }: { onOpen: () => void }) {
 export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: string; start: { q?: string; voice?: boolean } | null; onStarted: () => void; onClose: () => void }) {
   const { toast } = useToast();
   const { me } = useSession();
-  const [turns, setTurns] = useState<Turn[]>(() => {
-    try {
-      return (JSON.parse(sessionStorage.getItem(STORE) ?? "[]") as Turn[]).filter((t) => !t.loading);
-    } catch {
-      return [];
-    }
-  });
+  const { turns } = useThread();
+  const panel = useRef<HTMLElement>(null);
   const [q, setQ] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const seq = useRef(0);
   const busy = turns.some((t) => t.loading);
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem(STORE, JSON.stringify(turns.filter((t) => !t.loading).slice(-12)));
-    } catch {}
     requestAnimationFrame(() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight }));
   }, [turns]);
 
@@ -159,39 +226,40 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const ask = useCallback(async (question: string) => {
-    const text = question.trim();
-    if (text.length < 3) return;
-    const id = ++seq.current + Date.now();
-    setTurns((ts) => [...ts, { id, q: text, loading: true }]);
+  // A click anywhere outside closes it (wide screens; on phones it covers the page). A question
+  // already asked keeps going — its answer is here on reopening. Not while recording a question.
+  const listeningRef = useRef(false);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (listeningRef.current || !window.matchMedia("(min-width: 1024px)").matches) return;
+      const el = e.target as Element | null;
+      if (!el || panel.current?.contains(el)) return;
+      // Toasts, menus and dialogs opened from inside the panel live in portals: leave them alone.
+      if (el.closest("[role=dialog], [role=menu], [role=listbox], [aria-live]")) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [onClose]);
+
+  const ask = (question: string) => {
+    if (question.trim().length < 3) return;
     setQ("");
-    const r = await postJson<AskResult & { error?: string }>("/api/ask", { q: text }, "POST", 45_000);
-    setTurns((ts) =>
-      ts.map((t) =>
-        t.id !== id ? t
-          : r.ok && r.data?.answer ? { id, q: text, result: r.data }
-          : { id, q: text, error: r.status === 0 ? "Couldn't reach the server — check your connection." : r.data?.error || "Couldn't answer that just now — try again." },
-      ),
-    );
-  }, []);
+    void askQuestion(question);
+  };
 
   /* Voice: English, Gujarati or Hindi; the server writes the question down and answers it. */
   const [voiceOk] = useState(() => canRecordVoice());
   const finish = useRef<() => void>(() => {});
   const voice = useVoiceRecorder(() => finish.current());
   const listening = voice.state !== "idle";
+  useEffect(() => {
+    listeningRef.current = listening;
+  }, [listening]);
   const sendVoice = async () => {
     const file = await voice.stop();
     if (!file) return toast("That was too short — hold on and ask again.", "error");
-    const id = ++seq.current + Date.now();
-    setTurns((ts) => [...ts, { id, q: "…", loading: true }]);
-    try {
-      const res = await fetch("/api/ask/voice", { method: "POST", headers: { "Content-Type": file.type || "audio/webm" }, body: file });
-      const data = (await res.json().catch(() => ({}))) as AskResult & { heard?: string; error?: string };
-      setTurns((ts) => ts.map((t) => (t.id !== id ? t : res.ok && data.answer ? { id, q: data.heard || "(voice)", result: data } : { id, q: data.heard || "(voice)", error: data.error || "Couldn't answer that just now — try again." })));
-    } catch {
-      setTurns((ts) => ts.map((t) => (t.id !== id ? t : { id, q: "(voice)", error: "Couldn't reach the server — check your connection." })));
-    }
+    void askByVoice(file);
   };
   useEffect(() => {
     finish.current = () => void sendVoice();
@@ -204,7 +272,7 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
   // Opened with a question (from search) or straight into listening.
   useEffect(() => {
     if (!start) return;
-    if (start.q) void ask(start.q);
+    if (start.q) void askQuestion(start.q);
     else if (start.voice && voiceOk) void startVoice();
     onStarted();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -217,15 +285,16 @@ export function AskPanel({ pathname, start, onStarted, onClose }: { pathname: st
 
   return (
     <section
+      ref={panel}
       aria-label="Ask"
-      className="ask-slide fixed inset-0 z-[60] flex animate-fade-in flex-col bg-surface pb-[env(safe-area-inset-bottom)] motion-reduce:animate-none lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[420px] lg:animate-none lg:border-l lg:border-line lg:shadow-[-24px_0_60px_rgba(28,28,26,.10)]"
+      className="ask-slide fixed inset-0 z-[60] flex animate-fade-in flex-col overflow-hidden bg-surface pb-[env(safe-area-inset-bottom)] motion-reduce:animate-none lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[420px] lg:animate-none lg:rounded-l-2xl lg:border-l lg:border-line lg:shadow-[-24px_0_60px_rgba(28,28,26,.12)] lg:ring-1 lg:ring-ink/5"
     >
       <div className="ask-grad h-[3px] shrink-0" aria-hidden />
       <header className="flex shrink-0 items-center gap-2.5 px-4 pb-2 pt-3 sm:pl-5">
         <Spark size={22} />
         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">Ask</span>
         {!empty && (
-          <button type="button" onClick={() => setTurns([])} className="h-8 shrink-0 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
+          <button type="button" onClick={() => setThread(() => [])} className="h-8 shrink-0 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-muted hover:bg-canvas hover:text-ink">
             New chat
           </button>
         )}

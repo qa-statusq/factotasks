@@ -1,6 +1,8 @@
 import { getSupabase, selectPaged } from "./supabase";
 import { getSettings } from "./settings";
 import { announceInAppChat } from "./chat/announce";
+import { panelPostRecipients } from "./chat/server";
+import { pushToUsers } from "./push";
 import { generate, geminiConfigured } from "./gemini";
 import { fmtYmd } from "./time";
 import { OPEN_STATUSES, PLATFORM_META, taskRef } from "./domain";
@@ -235,18 +237,70 @@ export async function runWeeklyDigest(opts: { dryRun?: boolean; force?: boolean;
   const deadline = Date.now() + 45_000;
   const queue = [...active];
   const preview: { app: string; body: string }[] = [];
+  const sent: { chatId: string; w: AppWeek; summary: string | null }[] = [];
   const worker = async () => {
     for (let item = queue.shift(); item; item = queue.shift()) {
       const [appId, w] = item;
       const summary = opts.dryRun ? null : await aiSummary(w, deadline);
       const body = composeDigest(w, win, summary);
       if (opts.dryRun) preview.push({ app: w.app, body });
-      // Everyone in the app's group hears about it (their chat settings decide: muted, mentions only, open).
-      else if (await announceInAppChat(appId, body, { max: 4000, tasks: digestTaskNumbers(w), push: { ...digestPush(w, summary), tag: `digest:${appId}` } })) res.posted.push(w.app);
+      // Posted in the group with NO push of its own: everyone gets ONE push for all their apps below.
+      else if (await announceInAppChat(appId, body, { max: 4000, tasks: digestTaskNumbers(w), onChat: (chatId) => sent.push({ chatId, w, summary }) })) res.posted.push(w.app);
       else res.skipped.push(w.app);
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
   if (opts.dryRun) res.preview = preview;
+  else await pushDigests(sent, win.week);
   return res;
 }
+
+/**
+ * One push per person for the whole week: only the apps whose group they hear (muted / mentions-only /
+ * viewing skipped as before). One app → that app's line and its chat; several → "InOut: 5 done ·
+ * 2 overdue; NEW PF: 3 done…" opening the chat list. Same tag all week, so a device shows one.
+ */
+export async function pushDigests(sent: { chatId: string; w: AppWeek; summary: string | null }[], week: string): Promise<void> {
+  if (!sent.length) return;
+  try {
+    const byUser = new Map<string, typeof sent>();
+    const lists = await Promise.all(sent.map((x) => panelPostRecipients(x.chatId).catch(() => [] as string[])));
+    sent.forEach((x, i) => lists[i].forEach((uid) => byUser.set(uid, [...(byUser.get(uid) ?? []), x])));
+    // People with the same set of apps get the same push: send once per set.
+    const groups = new Map<string, { users: string[]; apps: typeof sent }>();
+    for (const [uid, apps] of byUser) {
+      const key = apps.map((a) => a.chatId).sort().join(",");
+      const g = groups.get(key) ?? { users: [], apps };
+      g.users.push(uid);
+      groups.set(key, g);
+    }
+    for (const { users, apps } of groups.values()) {
+      await pushToUsers(users, { ...digestPushFor(apps), tag: `digest:${week}`, kind: "chat.message" }).catch((e) => console.error("[digest] push:", e));
+    }
+  } catch (e) {
+    console.error("[digest] pushes:", e);
+  }
+}
+
+/** The one push for a person's apps (pure; tested). */
+export function digestPushFor(apps: { chatId: string; w: AppWeek; summary: string | null }[]): { title: string; body: string; url: string } {
+  if (apps.length === 1) {
+    const p = digestPush(apps[0].w, apps[0].summary);
+    return { title: p.title, body: clip180(p.body), url: `/chat/${apps[0].chatId}` };
+  }
+  // Busiest apps first; each as "App: 5 done · 2 overdue".
+  const score = (w: AppWeek) => w.overdue.length * 3 + w.onHold.length * 2 + w.released.length * 2 + w.done.length;
+  const sorted = [...apps].sort((a, b) => score(b.w) - score(a.w));
+  const short = (w: AppWeek) => [w.released.length ? `${w.released.length} released` : "", w.done.length ? `${w.done.length} done` : "", w.overdue.length ? `${w.overdue.length} overdue` : "", w.onHold.length ? `${w.onHold.length} on hold` : ""].filter(Boolean).join(" · ") || "quiet week";
+  const total = (k: "done" | "overdue") => apps.reduce((n, a) => n + a.w[k].length, 0);
+  const head = [`${total("done")} done`, total("overdue") ? `${total("overdue")} overdue` : ""].filter(Boolean).join(", ");
+  return {
+    title: `📊 Weekly digest · ${apps.length} apps · ${head}`,
+    body: clip180(sorted.map((a) => `${a.w.app}: ${short(a.w)}`).join("; ")),
+    url: "/chat",
+  };
+}
+const clip180 = (s: string) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > 180 ? `${t.slice(0, 179)}…` : t;
+};

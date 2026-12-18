@@ -219,7 +219,7 @@ T-n"; app groups show the next
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (internal types qa/release/research/marketing never; nothing user-facing = "Bug fixes and performance improvements"; fallback: titles; Android 500 chars), written AUTOMATICALLY on release when none exist (`ensureStoreNotes`, before the chat post and the email; never over hand-written notes); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
-  week (`app_digest_claim`), one post per active app group (`chat_system_tasks` keeps T-number cards; `?dry=1&digest=1` previews).
+  week (`app_digest_claim`), one post per active app group (posted WITHOUT a push each; then ONE push per person for all their apps — `pushDigests` / `digestPushFor`, grouped by app set, tag `digest:<week>`; one app opens its group, several open /chat) (`chat_system_tasks` keeps T-number cards; `?dry=1&digest=1` previews).
   Long panel posts render as a card (line breaks + task cards).
 - Chat: "Create task?" chip under messages that read like an assignment (`lib/chat/task-suggest.ts`, client-side rules; click ->
   `/api/chat/suggest-task` Gemini prefill -> the "Make a task" form). Quick replies (059, `/api/chat/quick-replies`, defaults when
@@ -248,7 +248,7 @@ T-n"; app groups show the next
   - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): a slim violet tab on the right edge of every page (a sliver; slides
     out on hover, slim tab on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
     screen on phones): suggestions per page, a running thread (sessionStorage `ft_ask_thread`, 12 turns), answers with task / moment /
-    meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). Gemini look: `.ask-*` classes in globals.css
+    meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). The thread lives outside the panel (module store): a question keeps running when the panel closes (click outside, Esc) and the tab shows a dot when its answer lands. Curved left edge like the task sheet. Gemini look: `.ask-*` classes in globals.css
     (moving blue→purple→rose→amber gradient on the tab, input border, "Hello, <name>"; shimmer + steps while thinking; answers rise in;
     all still under reduced motion). AI busy / slow / out of allowance -> `localPlan` (keyword plan), never an error; the AI call is hedged
     (2nd model after 2.5 s), plans cached 10 min, context 1 min. Ctrl+K is search only: its "Ask" row (a typed question)
