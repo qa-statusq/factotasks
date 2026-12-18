@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { rateLimitedLocal } from "@/lib/rate-limit";
-import { broadcast, cachedMemberIds } from "@/lib/chat/server";
+import { broadcast, cachedMemberIds, notifyReaction } from "@/lib/chat/server";
 import { chatRpcError, messageContext } from "@/lib/chat/message-route";
 import type { ChatMessage } from "@/lib/chat/types";
 
@@ -23,7 +23,11 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (error) return chatRpcError(error) ?? serverError(error);
   const msg = data as ChatMessage;
   if (msg.chat_id !== c.chatId) return fail("Message not found", 404);
-  after(async () => broadcast(await cachedMemberIds(c.chatId), { type: "update", chat_id: c.chatId, seq: msg.seq, message: msg }));
+  after(async () => {
+    await broadcast(await cachedMemberIds(c.chatId), { type: "update", chat_id: c.chatId, seq: msg.seq, message: msg });
+    // The author hears about it on their devices (only when added, never their own).
+    await notifyReaction(c.chatId, msg, c.u.uid, emoji);
+  });
   return NextResponse.json({ message: msg });
 }
 

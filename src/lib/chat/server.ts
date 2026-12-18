@@ -273,3 +273,45 @@ export async function messageJson(messageId: string): Promise<ChatMessage | null
   const { data } = await getSupabase().rpc("chat_message_get", { p_msg: messageId });
   return (data as ChatMessage | null) ?? null;
 }
+
+/* ---------------- push after a reaction ---------------- */
+
+/**
+ * "Asha reacted 👍 to: <your message>" — to the message's author only, when a reaction is ADDED (not
+ * taken back) by someone else. Like a mention it is personal: "mentions only" still hears it; off,
+ * muted, an inactive author or one looking at this chat right now doesn't. One per message on the
+ * device (tag), so a burst of reactions shows as the latest one.
+ */
+export async function notifyReaction(chatId: string, msg: ChatMessage, reactorId: string, emoji: string): Promise<void> {
+  try {
+    const author = msg.sender_id;
+    if (!author || author === reactorId || msg.kind !== "text" || msg.deleted_at) return;
+    if (!msg.reactions?.some((r) => r.emoji === emoji && r.user_ids.includes(reactorId))) return; // taken back
+    const sb = getSupabase();
+    const now = new Date().toISOString();
+    const [{ data: member }, { data: viewing }, { data: chat }, { data: reactor }, { chat_access }] = await Promise.all([
+      sb.from("chat_members").select("notify, muted_until, user:users(is_active, role)").eq("chat_id", chatId).eq("user_id", author).maybeSingle(),
+      sb.from("chat_viewing").select("user_id").eq("chat_id", chatId).eq("user_id", author).gt("until", now).maybeSingle(),
+      sb.from("chats").select("kind, title").eq("id", chatId).maybeSingle(),
+      sb.from("users").select("first_name, last_name, email").eq("id", reactorId).maybeSingle(),
+      getSettings(),
+    ]);
+    if (!member || viewing) return;
+    const u = (Array.isArray(member.user) ? member.user[0] : member.user) as { is_active?: boolean; role?: "admin" | "member" } | null;
+    if (u?.is_active === false || !chatOpenTo(chat_access, u?.role ?? "member")) return;
+    if (member.notify === "none" || (member.muted_until && (member.muted_until as string) > now)) return;
+    const who = [reactor?.first_name, reactor?.last_name].filter(Boolean).join(" ").trim() || reactor?.email?.split("@")[0] || "Someone";
+    const text = msg.body.replace(/\s+/g, " ").trim() || "your message";
+    const quote = text.length > 120 ? `${text.slice(0, 119)}…` : text;
+    const where = chat?.kind === "dm" || !chat?.title ? "" : ` · ${chat.title}`;
+    await pushToUsers([author], {
+      title: `${who} reacted ${emoji}${where}`.slice(0, 120),
+      body: `to: “${quote}”`,
+      url: msg.parent_id ? `/chat/${chatId}?thread=${msg.parent_id}` : `/chat/${chatId}?m=${msg.seq}`,
+      tag: `react:${msg.id}`,
+      kind: "chat.message",
+    });
+  } catch (e) {
+    console.error("[chat] reaction push failed:", e);
+  }
+}

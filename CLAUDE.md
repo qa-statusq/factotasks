@@ -112,7 +112,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
   Push per message (120-char preview) except to people viewing that chat (`chat_viewing`, 45 s heartbeat), muted or mentions-only.
   Phones get a bottom bar (`--bottom-bar-h` on `<html>`, class `has-bottom-bar`); an open conversation hides it and the top bar.
 - Chat phase 2 (050): threads (`parent_id`; thread-only replies don't move the chat's read mark, "Also send to the chat" =
-  `also_in_chat`; replies notify the root's author + repliers, push opens `/chat/<id>?thread=<root>`), reactions (toggle, 20 max),
+  `also_in_chat`; replies notify the root's author + repliers, push opens `/chat/<id>?thread=<root>`), reactions (toggle, 20 max; adding one pushes the message's author — `notifyReaction`, tag `react:<msg>`, opens `?m=<seq>`; mentions-only still hears it, off / muted / viewing don't),
   edit (own, 24 h) / delete (files removed), pinned messages (50), Seen / Seen by N from members' `last_read_seq` (`read` event
   goes to everyone), typing (`typing` broadcast, 3 s throttle), online/away via Realtime presence channel `presence:team` +
   `users.last_seen_at` heartbeat, search (`chat_search`, ILIKE per word; `?m=<seq>` jumps via `chat_messages_around`),
