@@ -472,3 +472,66 @@ export function clockLabel(sec: number): string {
   const ss = String(s % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
+
+/* ---------------- Without the AI ---------------- */
+
+const LOCAL_STOP = new Set(
+  "a an the of for to in on at by with about from and or is are was were be been do does did done what which who whom when where why how show list find tell give get all any some my me i mine our we us you your please can could would will shall should has have had there that this these those it its than then so tasks task item items su shu kya kyare kab kon kaun che chhe hai he ne ma mein na ni nu no karo kar".split(" "),
+);
+
+/**
+ * A plan from the question's own words, used when the AI can't answer in time — so Ask always
+ * gives the closest results instead of an error. Goes through cleanPlan like the AI's plan.
+ */
+export function localPlan(question: string, ctx: AskContext): AskPlan {
+  const q = question.toLowerCase();
+  const has = (re: RegExp) => re.test(q);
+  const target = has(/\b(chat|message|messages|msg|said in chat)\b/) ? "messages"
+    : has(/\b(discuss\w*|talk\w*|said|says|mention\w*|recording|kidhu|kahyu|bola|charcha|baat)\b/) ? "discussions"
+    : has(/\b(meeting|meetings|decid\w*|decision\w*|mom|minutes)\b/) ? "meetings" : "tasks";
+  const used = new Set<string>();
+  const people: string[] = [];
+  if (has(/\b(me|my|mine|i|maru|mara|mera|mere|mujhe)\b/)) people.push("me");
+  const words = q.replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter(Boolean);
+  for (const p of ctx.people) {
+    const first = p.name.toLowerCase().split(/\s+/)[0];
+    if (first.length >= 3 && words.includes(first)) {
+      people.push(p.name);
+      used.add(first);
+    }
+  }
+  const apps = ctx.apps.filter((a) => a.name.length >= 2 && q.includes(a.name.toLowerCase())).map((a) => a.name);
+  for (const a of apps) a.toLowerCase().split(/\s+/).forEach((w) => used.add(w));
+  const statuses: string[] = [];
+  if (has(/\bon ?hold|\bhold\b|blocked/)) statuses.push("on_hold");
+  if (has(/in ?progress|working on/)) statuses.push("in_progress");
+  if (has(/\breview\b/)) statuses.push("in_review");
+  if (has(/\b(to ?do|not started)\b/)) statuses.push("todo");
+  const doneAsk = has(/\b(done|finish\w*|complet\w*|closed|shipped)\b/);
+  const today = ctx.today;
+  const dow = new Date(`${today}T00:00:00Z`).getUTCDay() || 7;
+  const weekStart = shiftYmd(today, 1 - dow);
+  const o: Record<string, unknown> = { target, people, apps, statuses };
+  if (doneAsk) {
+    o.statuses = ["done"];
+    if (has(/this week/)) o.done_from = weekStart;
+    else if (has(/today/)) o.done_from = today;
+    else if (has(/yesterday/)) o.done_from = o.done_to = shiftYmd(today, -1);
+  } else if (has(/\b(due|deadline)\b/)) {
+    o.open_only = true;
+    if (has(/tomorrow/)) o.due_from = o.due_to = shiftYmd(today, 1);
+    else if (has(/today/)) o.due_from = o.due_to = today;
+    else if (has(/this week/)) [o.due_from, o.due_to] = [today, shiftYmd(weekStart, 6)];
+  }
+  if (has(/overdue|\blate\b/)) {
+    o.overdue = true;
+    o.open_only = true;
+  }
+  if (has(/\b(open|pending|left|remaining)\b/)) o.open_only = true;
+  if (target !== "tasks" && has(/\blast\b|latest|recent/)) o.sort = "recent";
+  const filler = /^(due|today|tomorrow|yesterday|week|this|last|latest|recent|open|pending|left|remaining|overdue|late|hold|on|progress|review|done|finished|completed|complete|meeting|meetings|decided|decisions?|discussed|discuss|chat|messages?|recording|team|everyone)$/;
+  const text = words.filter((w) => !LOCAL_STOP.has(w) && !used.has(w) && !filler.test(w) && !ctx.people.some((p) => p.name.toLowerCase().split(/\s+/)[0] === w)).join(" ");
+  o.text = text;
+  o.keywords = text ? text.split(" ") : [];
+  return cleanPlan(o, ctx);
+}

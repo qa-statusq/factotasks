@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, memberJson, readCappedBody, withErrors } from "@/lib/api";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { GeminiError, generate, geminiConfigured } from "@/lib/gemini";
-import { ASK_MAX_CHARS } from "@/lib/ask";
+import { ASK_MAX_CHARS, localPlan } from "@/lib/ask";
 import { loadAskContext, planQuestion, runPlan } from "@/lib/ask-run";
 import { audioPart } from "@/lib/task-drafts";
 
@@ -47,8 +47,9 @@ async function handlePOST(req: NextRequest) {
         ].join("\n"),
         temperature: 0,
         maxOutputTokens: 256,
-        attemptMs: 12_000,
-        deadline: Date.now() + 25_000,
+        attemptMs: 9_000,
+        minLeftMs: 3_000,
+        deadline: Date.now() + 22_000,
       })
     )
       .replace(/\s+/g, " ")
@@ -56,13 +57,17 @@ async function handlePOST(req: NextRequest) {
       .trim()
       .slice(0, ASK_MAX_CHARS);
     if (heard.length < 3) return fail("Couldn't make out a question — try again, a little closer to the microphone");
+  } catch (e) {
+    if (!(e instanceof GeminiError)) throw e;
+    console.warn("[ask/voice] couldn't hear:", e.status, e.message);
+    return fail("Couldn't hear that clearly — type the question instead", 503);
+  }
+  // Heard: the plan falls back to the question's own words if the AI can't read it in time.
+  try {
     plan = await planQuestion(heard, ctx);
   } catch (e) {
-    if (e instanceof GeminiError) {
-      console.error("[ask/voice] AI service:", e.status, e.message);
-      return fail(e.status === 429 ? "The AI is busy or today's allowance is used up — try again later" : "Couldn't understand that just now — try again", e.status === 429 ? 429 : 503);
-    }
-    throw e;
+    if (!(e instanceof GeminiError)) throw e;
+    plan = localPlan(heard, ctx);
   }
   return memberJson(u, { heard, ...(await runPlan(u, plan, ctx.today)) });
 }

@@ -30,7 +30,7 @@ async function handleGET() {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
   const sb = getSupabase();
-  const { day } = istClock();
+  const { day, weekday } = istClock();
   const since = istDayStartUtc(previousWorkday(day));
   const { data: mine, error: e1 } = await sb.from("task_assignees").select("task:tasks(id, number, title, status, due_date, status_since)").eq("user_id", u.uid).limit(500);
   if (e1) return serverError(e1);
@@ -60,7 +60,7 @@ async function handleGET() {
     });
     team.sort((a, b) => Number(!!b.blocker) - Number(!!a.blocker) || Number(a.answered) - Number(b.answered) || a.name.localeCompare(b.name));
   }
-  return memberJson(u, { day, on: (await getSettings()).standup_on, answer: answer ?? null, open: open.map(strip), done: done.map(strip), team });
+  return memberJson(u, { day, weekday, on: (await getSettings()).standup_on, answer: answer ?? null, open: open.map(strip), done: done.map(strip), team });
 }
 
 /** Save my answer for today (again = replace). A new or changed blocker tells the admins. */

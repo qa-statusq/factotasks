@@ -22,6 +22,7 @@ import { PRIORITY_META, STATUS_META, taskRef } from "@/lib/domain";
 import { fmtDateTime, fmtYmd } from "@/lib/time";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
 import { Snippet } from "@/components/chat/conversation";
+import { openAskPanel } from "@/components/ask-panel";
 
 type Filter = "all" | "ask" | "dm" | "group" | "app" | "messages" | "files";
 const ASK_FILTER = { value: "ask" as Filter, label: "Ask", icon: <IconSparkle size={16} /> };
@@ -48,23 +49,23 @@ type Section = { title: string; items: Item[]; loading?: boolean };
 
 const OPEN_EVENT = "ft:chat-search";
 
-const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "When did we discuss the 5 star rating?", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
+export const ASK_EXAMPLES = ["What did I finish this week?", "Which tasks are on hold?", "When did we discuss the 5 star rating?", "What was decided in the last meeting?", "Tasks due tomorrow for me"];
 
 /** Where a recording moment opens: the Recordings screen plays it from that second. */
 export const momentHref = (m: Pick<AskMoment, "recording_id" | "at">) => `/recordings?play=${m.recording_id}&t=${Math.max(0, Math.floor(m.at - 3))}`;
 
 type AskState = { q: string; loading: boolean; result?: AskResult; error?: string };
 
-type OpenDetail = { q?: string; ask?: boolean };
+type OpenDetail = { q?: string; ask?: boolean; voice?: boolean };
 
 /** Opens the chat search from anywhere (the quick chat's "Ctrl K" button), with text already typed. */
 export function openChatSearch(q = "") {
   window.dispatchEvent(new CustomEvent<OpenDetail>(OPEN_EVENT, { detail: { q } }));
 }
 
-/** Opens the search straight in "Ask" (the Ask button in the menu and the phone's top bar). */
-export function openAsk() {
-  window.dispatchEvent(new CustomEvent<OpenDetail>(OPEN_EVENT, { detail: { ask: true } }));
+/** Asking happens in the Ask side panel; the search only hands a question over. */
+export function openAsk(opts: { voice?: boolean; q?: string } = {}) {
+  openAskPanel(opts);
 }
 
 /**
@@ -73,7 +74,7 @@ export function openAsk() {
  */
 export function ChatSearchHost() {
   const { me } = useSession();
-  const [open, setOpen] = useState<{ q: string; ask: boolean } | null>(null);
+  const [open, setOpen] = useState<{ q: string; ask: boolean; voice?: boolean } | null>(null);
   const on = !!me;
   const chat = !!me && me.chat !== false;
   useEffect(() => {
@@ -81,12 +82,15 @@ export function ChatSearchHost() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        // Without chat there is nothing to search: Ctrl K opens Ask.
+        if (!chat) return openAskPanel();
         setOpen((o) => o ?? { q: "", ask: false });
       }
     };
     const onOpen = (e: Event) => {
       const d = ((e as CustomEvent<OpenDetail>).detail ?? {}) as OpenDetail;
-      setOpen({ q: typeof d.q === "string" ? d.q : "", ask: !!d.ask });
+      if (d.ask || !chat) return openAskPanel({ q: d.q, voice: d.voice });
+      setOpen({ q: typeof d.q === "string" ? d.q : "", ask: !!d.ask, voice: !!d.voice });
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener(OPEN_EVENT, onOpen);
@@ -94,12 +98,12 @@ export function ChatSearchHost() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(OPEN_EVENT, onOpen);
     };
-  }, [on]);
-  return open ? <QuickSwitcher key={open.ask ? "ask" : "all"} initial={open.q} startAsk={open.ask || !chat} askOnly={!chat} onClose={() => setOpen(null)} /> : null;
+  }, [on, chat]);
+  return open ? <QuickSwitcher key={open.ask ? (open.voice ? "voice" : "ask") : "all"} initial={open.q} startAsk={open.ask || !chat} askOnly={!chat} listenAtOnce={!!open.voice} onClose={() => setOpen(null)} /> : null;
 }
 
 /** Ctrl/⌘+K: chats, people, messages and files in one search, one filter; Enter opens, a preview on the right. */
-export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly = false }: { onClose: () => void; initial?: string; startAsk?: boolean; askOnly?: boolean }) {
+export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly = false, listenAtOnce = false }: { onClose: () => void; initial?: string; startAsk?: boolean; askOnly?: boolean; listenAtOnce?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const { me } = useSession();
@@ -111,7 +115,7 @@ export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly
   // "Ask the panel": offered only when the server has the AI set up.
   const { data: askInfo } = useCachedFetch<{ enabled: boolean }>("/api/ask");
   const askOn = !!askInfo?.enabled;
-  const filters = useMemo(() => (askOnly ? [ASK_FILTER] : askOn ? [FILTERS[0], ASK_FILTER, ...FILTERS.slice(1)] : FILTERS), [askOn, askOnly]);
+  const filters = useMemo(() => (askOnly ? [ASK_FILTER] : FILTERS), [askOnly]);
   const [ask, setAsk] = useState<AskState | null>(null);
   const askSeq = useRef(0);
   const [active, setActive] = useState(0);
@@ -168,6 +172,14 @@ export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly
     const err = await voice.start();
     if (err) toast(err, "error");
   };
+  // Opened from the Ask bar's mic: start listening straight away (once).
+  const listenedOnce = useRef(false);
+  useEffect(() => {
+    if (!listenAtOnce || listenedOnce.current || !voiceOk) return;
+    listenedOnce.current = true;
+    void startVoice();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listenAtOnce, voiceOk]);
   const sendVoice = async () => {
     const file = await voice.stop();
     if (!file) return toast("That was too short — hold on and ask again.", "error");
@@ -300,8 +312,8 @@ export function QuickSwitcher({ onClose, initial = "", startAsk = false, askOnly
       router.push(href);
     };
     if (it.type === "ask") {
-      pickFilter("ask");
-      void runAsk(term);
+      onClose();
+      openAskPanel({ q: term });
     } else if (it.type === "task") openPage(`/tasks/${it.t.id}`);
     else if (it.type === "meeting") openPage(`/meetings/${it.mt.id}`);
     else if (it.type === "moment") openPage(momentHref(it.mo));

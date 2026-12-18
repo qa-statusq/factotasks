@@ -5,9 +5,9 @@ import { fakeSupabase, has, opArgs, type Call, type Handler } from "../helpers/f
 const db = vi.hoisted(() => ({ sb: null as null | ReturnType<typeof import("../helpers/fake-supabase").fakeSupabase>, chatOff: false }));
 vi.mock("@/lib/supabase", () => ({ getSupabase: () => db.sb!.client }));
 vi.mock("@/lib/chat/server", () => ({ chatGate: async () => (db.chatOff ? new Response(null, { status: 403 }) : null) }));
-vi.mock("@/lib/gemini", () => ({ generateJson: vi.fn(async () => ({})) }));
+vi.mock("@/lib/gemini", () => ({ generateJson: vi.fn(async () => ({})), modelOrder: () => ["m1", "m2"], GeminiError: class GeminiError extends Error {} }));
 
-import { answerLine, cleanPlan, clockLabel, looksLikeQuestion, matchNames, rangeLabel, rankByTopic, topicTerms, weekStart, wordMatches, type AskContext } from "@/lib/ask";
+import { answerLine, cleanPlan, localPlan, clockLabel, looksLikeQuestion, matchNames, rangeLabel, rankByTopic, topicTerms, weekStart, wordMatches, type AskContext } from "@/lib/ask";
 import { memberTaskFilter, runPlan } from "@/lib/ask-run";
 import { NONE_ID } from "@/lib/visibility";
 
@@ -336,5 +336,40 @@ describe("recording discussions", () => {
     expect(clockLabel(0)).toBe("0:00");
     expect(clockLabel(1472)).toBe("24:32");
     expect(clockLabel(3725)).toBe("1:02:05");
+  });
+});
+
+describe("localPlan (Ask without the AI)", () => {
+  const ctx = {
+    today: "2026-12-18",
+    meId: "me-id",
+    people: [{ id: "me-id", name: "Sanket Santoki" }, { id: "k", name: "Kashish Patel" }],
+    apps: [{ id: "app1", name: "InOut" }],
+    series: [],
+  };
+  it("reads status, person and app from the words", () => {
+    const p = localPlan("Which tasks are on hold for Kashish in InOut?", ctx);
+    expect(p.target).toBe("tasks");
+    expect(p.statuses).toContain("on_hold");
+    expect(p.personIds).toEqual(["k"]);
+    expect(p.appIds).toEqual(["app1"]);
+    expect(p.unknown).toEqual([]);
+  });
+  it("my due today", () => {
+    const p = localPlan("What's due today for me?", ctx);
+    expect(p.personIds).toEqual(["me-id"]);
+    expect(p.dueFrom).toBe("2026-12-18");
+    expect(p.openOnly).toBe(true);
+  });
+  it("done this week starts on Monday", () => {
+    const p = localPlan("What did I finish this week?", ctx);
+    expect(p.statuses).toEqual(["done"]);
+    expect(p.doneFrom).toBe("2026-12-14");
+  });
+  it("meetings and discussions keep the topic", () => {
+    expect(localPlan("What was decided in the last meeting?", ctx).target).toBe("meetings");
+    const d = localPlan("When did we discuss the 5 star rating?", ctx);
+    expect(d.target).toBe("discussions");
+    expect(d.text).toContain("rating");
   });
 });

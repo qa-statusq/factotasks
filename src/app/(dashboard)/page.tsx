@@ -1,6 +1,7 @@
 "use client";
 
 import { UnreleasedWorkBanner } from "@/components/release-banners";
+import { StandupDashboardCard } from "@/components/standup-card";
 
 import Link from "next/link";
 import { useState } from "react";
@@ -55,6 +56,8 @@ export default function DashboardPage() {
           <IconPlus size={16} /> New task
         </Button>
       </div>
+
+      <StandupDashboardCard />
 
       {loading ? (
         <ListSkeleton rows={6} />

@@ -245,11 +245,18 @@ T-n"; app groups show the next
   ChangeTable, names resolved); approve replays it as the admin's save (`applyTaskEdit`, same code as a direct save), row claimed by
   delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
 - Team features (069 `job_claim`, `standups`, `store_reviews`, `app_vitals`, `releases.vitals_alerted_at`, `share_links`):
-  - Ask: a visible "Ask anything" button (sidebar, phone header) opens the Ctrl+K box in Ask; without chat it opens Ask-only
-    (`openAsk()`, `ChatSearchHost` always mounted). Mic in the box -> `/api/ask/voice` (Gemini hears English / Gujarati / Hindi, then the same plan + run).
+  - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): a slim violet tab on the right edge of every page (a sliver; slides
+    out on hover, slim tab on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
+    screen on phones): suggestions per page, a running thread (sessionStorage `ft_ask_thread`, 12 turns), answers with task / moment /
+    meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). Ctrl+K is search only: its "Ask" row (a typed question)
+    and `openAsk()` hand over to the panel; without chat Ctrl+K opens the panel.
+  - Sidebar is 9 items (Work: Dashboard, Tasks, Apps, Releases, Meetings, Chat, Inbox; Team: Team, Approvals, Settings); the rest are
+    tabs on the list page (`components/section-tabs.tsx`): Meetings | Recordings | Decisions, People | Workload | Analytics, Settings | Activity.
   - Standup (`lib/standup.ts`, `/standup`, `/api/standup`; `app_settings.standup_on`, OFF until Settings → Tasks): weekdays the store-check
     cron asks at 10:00 IST (`standup.ask`, `job_claim('standup_ask_day')`), posts one "🌅 Standup" per app group at 11:30 (`standup_post_day`);
-    a blocker pushes admins at once (`standup.blocker`). Admins see "Team today".
+    a blocker pushes admins at once (`standup.blocker`). UI `components/standup-card.tsx`: tap-to-pick task chips (8 shown, 12 max,
+    "Something else" note), Blocking No/Yes, done chips preselected; a card on the Dashboard on weekdays when on (sent = one line + Edit);
+    admins see "Team today" as person cards (blocked first).
   - Decisions log (`/decisions`, `lib/decisions.ts`): every `kind: decision` action item of recordings the viewer may open, matched to the
     time index (`decisionMoment`) so "Play" jumps to the moment.
   - Version compare (`/releases/compare`): two versions of one app + platform, tasks grouped by type, store notes.

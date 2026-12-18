@@ -7,7 +7,7 @@
  * The AI never writes SQL and never sees a row: it only fills the search fields.
  */
 import { getSupabase } from "@/lib/supabase";
-import { generateJson } from "@/lib/gemini";
+import { GeminiError, generateJson, modelOrder } from "@/lib/gemini";
 import { displayName } from "@/lib/name";
 import { istDayStartUtc, istToday, shiftYmd } from "@/lib/ist";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
@@ -48,10 +48,24 @@ async function teamVocab(): Promise<string[]> {
 }
 
 /** Who and what the question may name: active people, the apps and series the asker can see. */
-export async function loadAskContext(u: SessionUser, recordingId: string | null = null): Promise<AskContext> {
+/** A person's lists change rarely: kept a minute per instance so asking again starts at once. */
+const ctxCache = new Map<string, { at: number; ctx: Promise<AskContext> }>();
+export function loadAskContext(u: SessionUser, recordingId: string | null = null): Promise<AskContext> {
+  const key = `${u.uid}:${u.role}:${u.meetingsOnly ? 1 : 0}`;
+  const hit = ctxCache.get(key);
+  const base = hit && Date.now() - hit.at < 60_000 ? hit.ctx : null;
+  const ctx = base ?? buildAskContext(u);
+  if (!base) {
+    if (ctxCache.size > 300) ctxCache.clear();
+    ctxCache.set(key, { at: Date.now(), ctx });
+    ctx.catch(() => ctxCache.delete(key));
+  }
+  return ctx.then((c) => ({ ...c, today: istToday(), recordingId }));
+}
+
+async function buildAskContext(u: SessionUser): Promise<AskContext> {
   const sb = getSupabase();
-  const appIds = await visibleAppIds(u);
-  const seriesIds = u.role === "admin" ? null : await memberSeriesIds(u.uid);
+  const [appIds, seriesIds, vocab] = await Promise.all([visibleAppIds(u), u.role === "admin" ? null : memberSeriesIds(u.uid), teamVocab().catch(() => [] as string[])]);
   const [people, apps, series] = await Promise.all([
     sb.from("users").select("id, first_name, last_name, email").eq("is_active", true).limit(500),
     appIds === null ? sb.from("apps").select("id, name").neq("status", "archived").limit(300) : appIds.length ? sb.from("apps").select("id, name").in("id", appIds).limit(300) : Promise.resolve({ data: [] }),
@@ -65,23 +79,42 @@ export async function loadAskContext(u: SessionUser, recordingId: string | null 
     apps: (apps.data ?? []) as { id: string; name: string }[],
     series: (series.data ?? []) as { id: string; name: string }[],
     meetingsOnly: u.role !== "admin" && !!u.meetingsOnly,
-    vocab: await teamVocab().catch(() => []),
-    recordingId,
+    vocab,
+    recordingId: null,
   };
 }
 
 /** The question → a checked plan. A short wait: the person is looking at the search box. */
 export async function planQuestion(question: string, ctx: AskContext): Promise<AskPlan> {
-  const raw = await generateJson<unknown>([{ text: `Question:\n"""\n${question}\n"""` }], {
-    system: askSystemPrompt(ctx),
-    schema: ASK_SCHEMA,
-    temperature: 0,
-    maxOutputTokens: 1024,
-    attemptMs: 8_000,
-    deadline: Date.now() + 25_000,
+  const key = `${ctx.meId}:${ctx.today}:${ctx.recordingId ?? ""}:${question.toLowerCase()}`;
+  const cached = planCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60_000) return cached.plan;
+  const opts = { system: askSystemPrompt(ctx), schema: ASK_SCHEMA, temperature: 0, maxOutputTokens: 1024, attemptMs: 6_000, minLeftMs: 2_000, deadline: Date.now() + 12_000 };
+  const parts = [{ text: `Question:\n"""\n${question}\n"""` }];
+  // Hedged: if the first model hasn't answered in 2.5 s a second one is asked too; the first good answer wins.
+  let settled = false;
+  const first = generateJson<unknown>(parts, opts).finally(() => {
+    settled = true;
   });
-  return cleanPlan(raw, ctx);
+  const second = new Promise<unknown>((resolve, reject) =>
+    setTimeout(() => {
+      if (settled) return reject(new Error("not needed"));
+      generateJson<unknown>(parts, { ...opts, avoidModels: [modelOrder()[0]], startKey: 1 }).then(resolve, reject);
+    }, 2_500),
+  );
+  let raw: unknown;
+  try {
+    raw = await Promise.any([first, second]);
+  } catch (e) {
+    const errs = e instanceof AggregateError ? e.errors : [e];
+    throw errs.find((x) => x instanceof GeminiError) ?? errs[0];
+  }
+  const plan = cleanPlan(raw, ctx);
+  if (planCache.size > 500) planCache.clear();
+  planCache.set(key, { at: Date.now(), plan });
+  return plan;
 }
+const planCache = new Map<string, { at: number; plan: AskPlan }>();
 
 /** The plan → rows the asker may see + the one-line answer. */
 export async function runPlan(u: SessionUser, plan: AskPlan, today = istToday()): Promise<AskResult> {

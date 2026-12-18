@@ -110,6 +110,8 @@ export interface GenerateOptions {
   startKey?: number;
   /** Ask other models first (a second opinion): these go last. */
   avoidModels?: string[];
+  /** Don't start another try with less time than this left (default 12 s — long jobs; quick answers pass ~2 s). */
+  minLeftMs?: number;
   /** Told which model gave the answer. */
   onModel?: (model: string) => void;
 }
@@ -169,7 +171,7 @@ export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}):
       }
       const left = deadline - Date.now();
       // Not enough time left for a real answer: give up now (the caller retries later) rather than be cut off.
-      if (left < 12_000) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now", 504);
+      if (left < (opts.minLeftMs ?? 12_000)) throw last instanceof GeminiError ? last : new GeminiError("The AI is slow right now", 504);
       try {
         const text = await generateWith(model, k, parts, { ...opts, attemptMs: Math.min(opts.attemptMs ?? 120_000, left - 2000) });
         opts.onModel?.(model);

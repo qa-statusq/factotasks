@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { fail, memberJson, readJsonObject, withErrors } from "@/lib/api";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { GeminiError, geminiConfigured } from "@/lib/gemini";
-import { ASK_MAX_CHARS } from "@/lib/ask";
+import { ASK_MAX_CHARS, localPlan } from "@/lib/ask";
 import { isUuid } from "@/lib/validate";
 import { loadAskContext, planQuestion, runPlan } from "@/lib/ask-run";
 
@@ -33,15 +33,15 @@ async function handlePOST(req: NextRequest) {
   // Asked from a recording's player: about that recording only (runDiscussions still checks it may be opened).
   const recordingId = typeof b.recording_id === "string" && isUuid(b.recording_id) ? b.recording_id.toLowerCase() : null;
   const ctx = await loadAskContext(u, recordingId);
+  // The AI only reads the question; if it can't (busy, slow, allowance used up) the question's own
+  // words make the plan instead — the person always gets results, never an error.
   let plan;
   try {
     plan = await planQuestion(q, ctx);
   } catch (e) {
-    if (e instanceof GeminiError) {
-      console.error("[ask] AI service:", e.status, e.message);
-      return fail(e.status === 429 ? "The AI is busy or today's allowance is used up — try again later" : "Couldn't understand that just now — try again", e.status === 429 ? 429 : 503);
-    }
-    throw e;
+    if (!(e instanceof GeminiError)) throw e;
+    console.warn("[ask] AI unavailable, keyword plan:", e.status, e.message);
+    plan = localPlan(q, ctx);
   }
   return memberJson(u, await runPlan(u, plan, ctx.today));
 }
