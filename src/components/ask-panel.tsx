@@ -158,29 +158,29 @@ export function AskPanelHost() {
   );
 }
 
-/** Compact: a sliver of moving Gemini colours on the right edge; hover / focus slides the whole tab out. */
+/** Closed: Jugnu peeks in from the right edge (half his face, blinking); hover / focus slides him out with a wave and "Ask Jugnu · Ctrl J". */
 export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?: boolean }) {
   return (
     <button
       type="button"
       onClick={onOpen}
       title={fresh ? `${JUGNU} has your answer` : `Ask ${JUGNU} (Ctrl J)`}
-      aria-label={fresh ? "Ask — your answer is ready" : "Ask anything"}
+      aria-label={fresh ? `${JUGNU} — your answer is ready` : `Ask ${JUGNU}`}
       className={cn(
         // svh, not %: the small viewport height stays put when a phone's address bar hides on scroll.
-        "group fixed right-0 top-[42svh] z-30 h-[92px] w-10 translate-x-[20px] overflow-hidden rounded-l-[14px] text-white shadow-[-3px_3px_14px_rgba(155,114,203,.35)] outline-none transition-transform duration-200 ease-out hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
-        // Touch screens: a slim flat tab against the edge (no hover to slide it out).
-        "[@media(hover:none)]:top-[46svh] [@media(hover:none)]:h-11 [@media(hover:none)]:w-[22px] [@media(hover:none)]:translate-x-0 [@media(hover:none)]:rounded-l-[10px] [@media(hover:none)]:shadow-[-1px_1px_6px_rgba(155,114,203,.28)]",
+        "jugnu-wave group fixed right-0 top-[42svh] z-30 flex h-[52px] items-center gap-2.5 rounded-l-full border border-r-0 border-line bg-surface py-0 pl-1.5 pr-4 text-left text-ink shadow-[-6px_6px_22px_rgba(80,60,140,.18)] outline-none",
+        "translate-x-[calc(100%-30px)] transition-transform duration-[450ms] ease-[cubic-bezier(.2,.9,.3,1.15)] hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
+        // Touch screens: a little more of Jugnu shows (no hover); a tap opens the panel.
+        "[@media(hover:none)]:top-[46svh] [@media(hover:none)]:translate-x-[calc(100%-36px)]",
       )}
     >
-      <span className="ask-ring absolute inset-0" aria-hidden />
-      {fresh && <span className="absolute left-1.5 top-2 h-2 w-2 rounded-full bg-white shadow ring-2 ring-rose-500" aria-hidden />}
-      <span className="relative flex h-full items-center">
-        <span className="flex w-5 shrink-0 justify-center group-hover:hidden group-focus-visible:hidden [@media(hover:none)]:!flex [@media(hover:none)]:w-[22px]"><JugnuAvatar size={17} follow={false} mood={fresh ? "happy" : "idle"} /></span>
-        <span className="hidden w-10 flex-col items-center gap-1.5 group-hover:flex group-focus-visible:flex [@media(hover:none)]:!hidden">
-          <JugnuAvatar size={24} follow={false} />
-          <span className="rotate-180 text-[11.5px] font-semibold tracking-wide [writing-mode:vertical-rl]">{JUGNU}</span>
-        </span>
+      <span className="relative grid shrink-0 place-items-center transition-transform duration-[450ms] [transform:rotate(-8deg)] group-hover:[transform:none] group-focus-visible:[transform:none]">
+        <JugnuAvatar size={38} mood={fresh ? "happy" : "idle"} />
+        {fresh && <span className="absolute -left-0.5 top-0 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-surface" aria-hidden />}
+      </span>
+      <span className="flex flex-col whitespace-nowrap leading-tight opacity-0 transition-opacity delay-100 duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+        <span className="text-[13px] font-semibold">{fresh ? "Your answer is ready" : `Ask ${JUGNU}`}</span>
+        <span className="text-[11px] text-ink-subtle">{fresh ? `${JUGNU} found it` : "Ctrl J"}</span>
       </span>
     </button>
   );

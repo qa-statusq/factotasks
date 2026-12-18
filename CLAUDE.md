@@ -247,8 +247,8 @@ T-n"; app groups show the next
   delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
 - Team features (069 `job_claim`, `standups`, `store_reviews`, `app_vitals`, `releases.vitals_alerted_at`, `share_links`):
   - The assistant is called **Jugnu** (जुगनू, firefly; `components/jugnu.tsx`: `JUGNU` name + `JugnuAvatar` — gradient badge with a face, blinks, eyes follow the pointer, looks around while thinking, smiles/hops on an answer, pulsing tail light; `.jugnu-*` CSS). Waiting = a checklist of steps worded from the question (tasks / meetings / recordings / chat / releases; random phrasings), a seconds counter after 5 s, shimmer lines; answers write in word by word (`RevealText`, once per turn).
-  - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): a slim violet tab on the right edge of every page (a sliver; slides
-    out on hover, slim tab on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
+  - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): Jugnu peeking in from the right edge of every page (half his face, blinking; hover / focus slides
+    him out with a wave and "Ask Jugnu · Ctrl J"; a little more shows on touch screens; hidden on /present and /print) or Ctrl+J opens a side panel (400 px, page stays usable; full
     screen on phones): suggestions per page, a running thread (sessionStorage `ft_ask_thread`, 12 turns), answers with task / moment /
     meeting / message rows, mic -> `/api/ask/voice` (English / Gujarati / Hindi). The thread lives outside the panel (module store): a question keeps running when the panel closes (click outside, Esc) and the tab shows a dot when its answer lands. Curved left edge like the task sheet. Gemini look: `.ask-*` classes in globals.css
     (moving blue→purple→rose→amber gradient on the tab, input border, "Hello, <name>"; shimmer + steps while thinking; answers rise in;
