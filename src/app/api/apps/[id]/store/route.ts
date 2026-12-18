@@ -13,7 +13,7 @@ export const maxDuration = 90;
 
 export type StoreReview = { id: string; platform: "android" | "ios"; author: string | null; rating: number; body: string | null; version: string | null; reviewed_at: string | null; topic: string | null };
 export type StoreTopic = { topic: string; count: number; low: number; avg: number };
-export type StoreVersion = { id: string; platform: "android" | "ios"; version_name: string; build_number: string | null; released_at: string | null; crash: number | null; anr: number | null; users: number; reviews: number; avg: number | null; alerted: boolean };
+export type StoreVersion = { id: string; platform: "android" | "ios"; version_name: string; build_number: string | null; released_at: string | null; crash: number | null; anr: number | null; users: number; daily_users: number; reviews: number; avg: number | null; alerted: boolean };
 export type StorePack = {
   platforms: { android: boolean; ios: boolean };
   setup: { play: boolean; ios_link: boolean };
@@ -69,9 +69,9 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const { data: vit } = codes.length ? await sb.from("app_vitals").select("version_code, day, crash_rate, anr_rate, users").eq("app_id", id).in("version_code", codes) : { data: [] };
   const vrows = (vit ?? []) as { version_code: string; day: string; crash_rate: number | null; anr_rate: number | null; users: number | null }[];
   const versions: StoreVersion[] = releases.map((r) => {
-    const v = r.platform === "android" && r.build_number ? averageRates(vrows, r.build_number.trim()) : { crash: null, anr: null, users: 0 };
+    const v = r.platform === "android" && r.build_number ? averageRates(vrows, r.build_number.trim()) : { crash: null, anr: null, users: 0, dailyUsers: 0 };
     const mine = reviews.filter((x) => x.platform === r.platform && x.version === r.version_name);
-    return { id: r.id, platform: r.platform, version_name: r.version_name, build_number: r.build_number, released_at: r.released_at, crash: v.crash, anr: v.anr, users: v.users, reviews: mine.length, avg: mine.length ? mine.reduce((s, x) => s + x.rating, 0) / mine.length : null, alerted: !!r.vitals_alerted_at };
+    return { id: r.id, platform: r.platform, version_name: r.version_name, build_number: r.build_number, released_at: r.released_at, crash: v.crash, anr: v.anr, users: v.users, daily_users: v.dailyUsers, reviews: mine.length, avg: mine.length ? mine.reduce((s, x) => s + x.rating, 0) / mine.length : null, alerted: !!r.vitals_alerted_at };
   });
 
   const pack: StorePack = {
@@ -97,7 +97,8 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
   if (limited) return limited;
   const { data: app } = await getSupabase().from("apps").select(APP_COLS).eq("id", id).maybeSingle();
   if (!app) return fail("App not found", 404);
-  const res = await syncApp(app as Parameters<typeof syncApp>[0], Date.now() + 70_000);
+  // Kept well inside the browser's wait (75 s): topics the AI can't label in time are labelled next sync.
+  const res = await syncApp(app as Parameters<typeof syncApp>[0], Date.now() + 40_000);
   return NextResponse.json(res);
 }
 

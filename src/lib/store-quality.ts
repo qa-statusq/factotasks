@@ -107,8 +107,9 @@ export async function labelTopics(appId: string, deadline = Date.now() + 40_000)
 type VitalsDay = { version_code: string; day: string; crash_rate: number | null; anr_rate: number | null; users: number | null };
 
 /** A version's rates over the given days, weighted by users (null with no data). */
-export function averageRates(rows: VitalsDay[], versionCode: string, fromDay = "", toDay = "9999-12-31"): { crash: number | null; anr: number | null; users: number } {
+export function averageRates(rows: VitalsDay[], versionCode: string, fromDay = "", toDay = "9999-12-31"): { crash: number | null; anr: number | null; users: number; dailyUsers: number } {
   let users = 0;
+  let days = 0;
   let c = 0;
   let cw = 0;
   let a = 0;
@@ -117,6 +118,7 @@ export function averageRates(rows: VitalsDay[], versionCode: string, fromDay = "
     if (r.version_code !== versionCode || r.day < fromDay || r.day > toDay) continue;
     const w = Math.max(1, r.users ?? 1);
     users += r.users ?? 0;
+    if (r.users != null) days += 1;
     if (r.crash_rate != null) {
       c += Number(r.crash_rate) * w;
       cw += w;
@@ -126,7 +128,8 @@ export function averageRates(rows: VitalsDay[], versionCode: string, fromDay = "
       aw += w;
     }
   }
-  return { crash: cw ? c / cw : null, anr: aw ? a / aw : null, users };
+  // users = person-days added up (a weight); dailyUsers = the average a day, what people mean by "users".
+  return { crash: cw ? c / cw : null, anr: aw ? a / aw : null, users, dailyUsers: days ? Math.round(users / days) : 0 };
 }
 
 /** Clearly worse: at least 30% higher AND at least 0.1 percentage point more. */
@@ -167,21 +170,27 @@ async function checkVitals(app: AppRow): Promise<string | null> {
 /** Sync one app: reviews (both stores), vitals (Android), topics, and the vitals check. */
 export async function syncApp(app: AppRow, deadline = Date.now() + 60_000): Promise<SyncResult> {
   const res: SyncResult = { app: app.name, reviews: 0, vitals: 0, play: null };
-  if (app.has_android && app.android_package) {
-    if (!playConfigured()) res.play = "not_set_up";
-    else {
-      try {
-        res.reviews += await saveReviews(app.id, "android", await playReviews(app.android_package));
-        res.vitals += await saveVitals(app.id, app.android_package);
-        res.play = "ok";
-      } catch (e) {
-        res.play = e instanceof PlayAccessError ? "no_access" : "error";
-        if (!(e instanceof PlayAccessError)) console.error("[store-quality] play:", app.name, e);
-      }
+  // Google Play and the App Store are read at the same time (Play's reviews and vitals too): a sync
+  // used to run them one after another and could outlast the browser's wait.
+  const play = async () => {
+    if (!(app.has_android && app.android_package)) return;
+    if (!playConfigured()) return void (res.play = "not_set_up");
+    const pkg = app.android_package;
+    try {
+      const [rev, vit] = await Promise.all([playReviews(pkg).then((r) => saveReviews(app.id, "android", r)), saveVitals(app.id, pkg)]);
+      res.reviews += rev;
+      res.vitals += vit;
+      res.play = "ok";
+    } catch (e) {
+      res.play = e instanceof PlayAccessError ? "no_access" : "error";
+      if (!(e instanceof PlayAccessError)) console.error("[store-quality] play:", app.name, e);
     }
-  }
-  const iosId = app.has_ios ? appStoreId(app.appstore_url) : null;
-  if (iosId) res.reviews += await saveReviews(app.id, "ios", await appStoreReviews(iosId)).catch((e) => (console.error("[store-quality] app store:", app.name, e), 0));
+  };
+  const ios = async () => {
+    const iosId = app.has_ios ? appStoreId(app.appstore_url) : null;
+    if (iosId) res.reviews += await saveReviews(app.id, "ios", await appStoreReviews(iosId)).catch((e) => (console.error("[store-quality] app store:", app.name, e), 0));
+  };
+  await Promise.all([play(), ios()]);
   await labelTopics(app.id, deadline).catch((e) => console.error("[store-quality] topics:", app.name, e));
   if (res.play === "ok") res.alerted = await checkVitals(app).catch((e) => (console.error("[store-quality] vitals check:", app.name, e), null));
   await getSupabase().from("app_settings").upsert({ key: `store_quality:${app.id}`, value: { at: new Date().toISOString(), play: res.play }, updated_at: new Date().toISOString() }, { onConflict: "key" });

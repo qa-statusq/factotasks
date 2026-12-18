@@ -268,7 +268,7 @@ T-n"; app groups show the next
   - Store tab on an app (`components/app-store-tab.tsx`, `/api/apps/[id]/store`, `lib/store-quality.ts`, `lib/google-play.ts`): Play reviews +
     Android vitals (crash / ANR per version code) via `PLAY_SERVICE_ACCOUNT_JSON` (secret `FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON`: the shared
     Play robot FactoReviews uses, already invited for every app), else the Drive robot; App Store reviews from Apple's public feed (needs the App Store link with its id). AI topic per review. Synced by the
-    store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. A released Android
+    store-check cron from 08:00 IST (each app every ~20 h; mark `app_settings.store_quality:<app>`), "Sync now" for admins. "By version" = one table per store (Android: rating, crash rate, ANR rate vs Google's 1.09% / 0.47% limits, average DAILY users of the last 3 weeks; iOS: rating only), newest version first by its numbers. Sync reads Play and the App Store in parallel; Sync now gives the AI topics ~40 s and the browser waits 75 s (a timeout = "still syncing", data refetched). A released Android
     version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
   - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
     token's hash stored (link shown once); live versions, dates, store notes, next version's progress — nothing internal.

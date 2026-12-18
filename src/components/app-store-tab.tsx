@@ -15,7 +15,8 @@ import { fmtDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
 import { IconAlert, IconPlus, IconRefresh, IconX } from "@/components/ui/icons";
 import type { AppOverview } from "@/lib/types";
-import type { StorePack, StoreReview } from "@/app/api/apps/[id]/store/route";
+import type { StorePack, StoreReview, StoreVersion } from "@/app/api/apps/[id]/store/route";
+import { fmtYmd } from "@/lib/time";
 
 const pct = (x: number | null) => (x == null ? "—" : `${(x * 100).toFixed(2)}%`);
 const avg = (x: number | null) => (x == null ? "—" : x.toFixed(1));
@@ -56,9 +57,14 @@ export function StoreTab({ app }: { app: AppOverview }) {
 
   const sync = async () => {
     setSyncing(true);
-    const r = await postJson<{ reviews?: number; vitals?: number; play?: string | null; error?: string }>(url, {});
+    const r = await postJson<{ reviews?: number; vitals?: number; play?: string | null; error?: string }>(url, {}, "POST", 75_000);
     setSyncing(false);
-    if (!r.ok) return toast(r.data?.error || "Couldn't sync", "error");
+    if (!r.ok) {
+      // A dropped line doesn't mean the sync failed: the server keeps going. Show whatever it saved.
+      mutate(url);
+      refresh();
+      return toast(r.status === 0 ? "Still syncing — the numbers will update in a minute" : r.data?.error || "Couldn't sync", r.status === 0 ? "info" : "error");
+    }
     const d = r.data!;
     toast(d.play === "no_access" ? "Play Console hasn't given the panel access yet — App Store reviews were read" : `${d.reviews ?? 0} new review${d.reviews === 1 ? "" : "s"}${d.vitals ? ", vitals updated" : ""}`, d.play === "no_access" ? "error" : "success");
     mutate(url);
@@ -89,7 +95,7 @@ export function StoreTab({ app }: { app: AppOverview }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex min-w-0 items-center gap-3">
-        <p className="min-w-0 flex-1 truncate text-[12.5px] text-ink-subtle">{data.last_sync ? `Synced ${fmtDateTime(data.last_sync.at)} · daily` : "Not synced yet — it happens daily after 08:00"}</p>
+        <p className="min-w-0 flex-1 truncate text-[12.5px] text-ink-subtle" title="Reviews, crash and ANR rates are read once a day, from 8:00 AM IST. Google reports crash rates 1–2 days late.">{data.last_sync ? `Synced ${fmtDateTime(data.last_sync.at)} · updates by itself every morning from 8:00 AM` : "Not synced yet — it updates by itself every morning from 8:00 AM"}</p>
         {isAdmin && (
           <Button variant="secondary" size="sm" onClick={() => void sync()} disabled={syncing}>
             <IconRefresh size={14} className={syncing ? "animate-spin" : undefined} /> <span className="max-[400px]:sr-only">{syncing ? "Syncing…" : "Sync now"}</span>
@@ -148,43 +154,7 @@ export function StoreTab({ app }: { app: AppOverview }) {
           </div>
         </section>
 
-        <section className="min-w-0 rounded-xl border border-line bg-surface">
-          <h3 className="px-4 pt-4 text-[13px] font-semibold text-ink">By version</h3>
-          {data.versions.length ? (
-            <div className="overflow-x-auto overscroll-x-contain">
-              <table className="w-full min-w-[440px] text-[12.5px]">
-                <thead>
-                  <tr className="text-left text-[11.5px] text-ink-subtle">
-                    <th className="px-4 py-2 font-medium">Version</th>
-                    <th className="px-2 py-2 text-right font-medium">Rating</th>
-                    <th className="px-2 py-2 text-right font-medium">Crashes</th>
-                    <th className="px-2 py-2 text-right font-medium">ANRs</th>
-                    <th className="px-4 py-2 text-right font-medium">Users</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.versions.map((v) => (
-                    <tr key={v.id} className="border-t border-line/70">
-                      <td className="max-w-0 px-4 py-2">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <PlatformGlyph platform={v.platform} size={13} />
-                          <span className="truncate font-medium text-ink">{v.version_name}</span>
-                          {v.alerted && <IconAlert size={12} className="shrink-0 text-red-600" aria-label="Less stable than the version before" />}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-ink-muted">{v.avg == null ? "—" : `${avg(v.avg)} ★ · ${v.reviews}`}</td>
-                      <td className={cn("whitespace-nowrap px-2 py-2 text-right tabular-nums", v.alerted ? "font-semibold text-red-700 dark:text-red-400" : "text-ink-muted")}>{v.platform === "ios" ? "—" : pct(v.crash)}</td>
-                      <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-ink-muted">{v.platform === "ios" ? "—" : pct(v.anr)}</td>
-                      <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums text-ink-subtle">{v.users ? v.users.toLocaleString("en-IN") : "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="px-4 pb-4 pt-2 text-[12.5px] text-ink-muted">No released version yet.</p>
-          )}
-        </section>
+        <VersionTables versions={data.versions} />
       </div>
 
       <section className="flex min-w-0 flex-col gap-3">
@@ -241,5 +211,115 @@ export function StoreTab({ app }: { app: AppOverview }) {
         )}
       </section>
     </div>
+  );
+}
+
+/* Google Play's "bad behaviour" limits (user-perceived, all devices): above them Play shows the app less. */
+const CRASH_BAD = 0.0109;
+const ANR_BAD = 0.0047;
+/** Newest first by the version's own numbers (4.4.10 after 4.4.9), then by release day. */
+const byVersion = (a: StoreVersion, b: StoreVersion) => {
+  const pa = a.version_name.split(/[^0-9]+/).filter(Boolean).map(Number);
+  const pb = b.version_name.split(/[^0-9]+/).filter(Boolean).map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pb[i] ?? 0) !== (pa[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0);
+  return (b.released_at ?? "").localeCompare(a.released_at ?? "");
+};
+const compact = (n: number) => (n >= 100_000 ? `${(n / 100_000).toFixed(n >= 1_000_000 ? 0 : 1)} lakh` : n.toLocaleString("en-IN"));
+
+/** "By version": one table per store — Android with crash / ANR rates, iOS with ratings (Apple shares no crash rates here). */
+export function VersionTables({ versions }: { versions: StoreVersion[] }) {
+  const android = versions.filter((v) => v.platform === "android").sort(byVersion);
+  const ios = versions.filter((v) => v.platform === "ios").sort(byVersion);
+  const head = "px-3 py-2 text-[11.5px] font-medium text-ink-subtle whitespace-nowrap";
+  const rate = (x: number | null, bad: number, alerted = false) => (
+    <td className={cn("whitespace-nowrap px-3 py-2.5 text-right tabular-nums", x == null ? "text-ink-subtle" : alerted || x > bad ? "font-semibold text-red-700 dark:text-red-400" : x > bad / 2 ? "text-amber-700 dark:text-amber-400" : "text-ink")}>{pct(x)}</td>
+  );
+  const versionCell = (v: StoreVersion) => (
+    <td className="min-w-[8.5rem] max-w-0 py-2.5 pl-4 pr-3">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span data-nowrap className="truncate font-semibold text-ink">{v.version_name}</span>
+        {v.alerted && <IconAlert size={12} className="shrink-0 text-red-600" aria-label="Less stable than the version before" />}
+      </span>
+      <span data-nowrap className="block truncate text-[11.5px] text-ink-subtle">
+        {v.released_at ? fmtYmd(v.released_at.slice(0, 10)) : "Not dated"}
+        {v.build_number ? ` · code ${v.build_number}` : ""}
+      </span>
+    </td>
+  );
+  const ratingCell = (v: StoreVersion) => (
+    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{v.avg == null ? <span className="text-ink-subtle">—</span> : <><span className="text-ink">{avg(v.avg)} ★</span> <span className="text-ink-subtle">({v.reviews})</span></>}</td>
+  );
+  if (!versions.length)
+    return (
+      <section className="min-w-0 rounded-xl border border-line bg-surface p-4">
+        <h3 className="text-[13px] font-semibold text-ink">By version</h3>
+        <p className="mt-1 text-[12.5px] text-ink-muted">No released version yet.</p>
+      </section>
+    );
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      {android.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex min-w-0 items-center gap-2 px-4 pt-3.5">
+            <PlatformGlyph platform="android" size={14} />
+            <h3 className="text-[13px] font-semibold text-ink">Android versions</h3>
+            <span className="ml-auto truncate text-[11.5px] text-ink-subtle">Google Play · last 3 weeks</span>
+          </div>
+          <div className="overflow-x-auto overscroll-x-contain">
+            <table className="mt-1 w-full min-w-[520px] text-[12.5px]">
+              <thead>
+                <tr className="text-left">
+                  <th className={cn(head, "pl-4")}>Version</th>
+                  <th className={cn(head, "text-right")}>Rating</th>
+                  <th className={cn(head, "text-right")} title="Share of daily users who saw the app crash">Crash rate</th>
+                  <th className={cn(head, "text-right")} title="Share of daily users who saw 'App not responding'">ANR rate</th>
+                  <th className={cn(head, "pr-4 text-right")} title="Average people a day who opened this version (Google Play)">Daily users</th>
+                </tr>
+              </thead>
+              <tbody>
+                {android.map((v) => (
+                  <tr key={v.id} className="border-t border-line/70">
+                    {versionCell(v)}
+                    {ratingCell(v)}
+                    {rate(v.crash, CRASH_BAD, v.alerted)}
+                    {rate(v.anr, ANR_BAD)}
+                    <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right tabular-nums text-ink-muted">{v.daily_users ? compact(v.daily_users) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="border-t border-line/70 px-4 py-2.5 text-[11.5px] leading-relaxed text-ink-subtle">
+            Crash / ANR rate = share of that day&apos;s users who hit a crash or &quot;App not responding&quot;. Red = above Google&apos;s limit (1.09% / 0.47%), where Play starts showing the app less. Daily users = people a day on that version. No numbers = too few users yet, or Google hasn&apos;t reported it (1–2 days behind).
+          </p>
+        </div>
+      )}
+      {ios.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex min-w-0 items-center gap-2 px-4 pt-3.5">
+            <PlatformGlyph platform="ios" size={14} />
+            <h3 className="text-[13px] font-semibold text-ink">iOS versions</h3>
+            <span className="ml-auto truncate text-[11.5px] text-ink-subtle">App Store reviews</span>
+          </div>
+          <table className="mt-1 w-full text-[12.5px]">
+            <thead>
+              <tr className="text-left">
+                <th className={cn(head, "pl-4")}>Version</th>
+                <th className={cn(head, "pr-4 text-right")}>Rating</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ios.map((v) => (
+                <tr key={v.id} className="border-t border-line/70">
+                  {versionCell(v)}
+                  {ratingCell(v)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-line/70 px-4 py-2.5 text-[11.5px] text-ink-subtle">Apple doesn&apos;t share crash rates outside App Store Connect, so iOS shows ratings only.</p>
+        </div>
+      )}
+    </section>
   );
 }
