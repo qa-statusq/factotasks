@@ -116,11 +116,6 @@ export const IconAnalytics = (p: IconProps) => (
     <path d="M7 15l3.5-4 3 2.5L21 7" />
   </Svg>
 );
-export const IconInsights = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 20V11M10 20V5M16 20v-6M22 20H2" />
-  </Svg>
-);
 export const IconHelp = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="9" />

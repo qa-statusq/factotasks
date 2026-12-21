@@ -33,7 +33,7 @@ import { ScrollToTop } from "@/components/ui/scroll-to-top";
 import { StickyContextBar } from "@/components/ui/context-bar";
 import { useScrolled } from "@/lib/use-scrolled";
 import { useOnChange } from "@/lib/use-on-change";
-import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconInsights, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat, IconCheckCircle, IconSun } from "@/components/ui/icons";
+import { IconApps, IconDashboard, IconTasks, IconRocket, IconPresentation, IconUserCheck, IconAnalytics, IconUsers, IconActivity, IconSettings, IconHelp, IconKeyboard, IconLogout, IconUser, IconPlus, IconBell, IconChevronDown, IconPlay, IconChat, IconCheckCircle, IconSun } from "@/components/ui/icons";
 import { startChat, stopChat, unreadTotal, useChatStore } from "@/lib/chat/client";
 import { QuickChatDock } from "@/components/chat/quick-chat";
 import { ChatSearchHost } from "@/components/chat/quick-switcher";
@@ -56,7 +56,6 @@ function screenContext(pathname: string): { label: string; icon: React.ReactNode
   if (pathname === "/decisions") return { label: "Decisions", icon: <IconCheckCircle size={15} /> };
   if (pathname === "/approvals") return { label: "Approvals", icon: <IconUserCheck size={15} /> };
   if (pathname === "/analytics") return { label: "Analytics", icon: <IconAnalytics size={15} /> };
-  if (pathname === "/insights") return { label: "Insights", icon: <IconInsights size={15} /> };
   if (pathname === "/team") return { label: "People", icon: <IconUsers size={15} /> };
   if (pathname === "/team/workload") return { label: "Workload", icon: <IconUsers size={15} /> };
   if (pathname === "/releases/compare") return { label: "Compare versions", icon: <IconRocket size={15} /> };
@@ -141,7 +140,6 @@ function GlobalShortcuts({ isAdmin, meetings, meetingsOnly }: { isAdmin: boolean
           r: "/releases",
           m: meetings ? "/meetings" : undefined,
           o: "/analytics",
-          i: "/insights",
           e: "/team",
           n: "/notifications",
           p: isAdmin ? "/approvals" : undefined,
@@ -547,7 +545,6 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           {!meetingsOnly && item("/tasks", "Tasks", <IconTasks size={18} />, pathname === "/tasks" || pathname.startsWith("/tasks/"), undefined, ["/api/tasks?scope=open", "/api/apps", "/api/users"])}
           {!meetingsOnly && item("/apps", "Apps", <IconApps size={18} />, pathname === "/apps" || pathname.startsWith("/apps/"), undefined, ["/api/apps"])}
           {!meetingsOnly && item("/releases", "Releases", <IconRocket size={18} />, pathname === "/releases" || pathname.startsWith("/releases/"), undefined, ["/api/releases", "/api/apps"])}
-          {!meetingsOnly && item("/insights", "Insights", <IconInsights size={18} />, pathname === "/insights" || pathname.startsWith("/insights/"))}
           {navMeetings && item("/meetings", "Meetings", <IconPresentation size={18} />, inGroup(pathname, "meetings"), undefined, ["/api/meetings"])}
           {chatOn && item("/chat", "Chat", <IconChat size={18} />, chatMode, countBadge(chatUnread, "brand"))}
           {item("/notifications", "Inbox", <IconBell size={18} />, pathname === "/notifications", countBadge(unread, "brand"))}

@@ -66,8 +66,6 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - Plain (apphosting.yaml): `NODE_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (chat realtime), `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (BUILD+RUNTIME), `GOOGLE_DRIVE_ID`, `VAPID_SUBJECT`
 - Secrets: `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET` (signs the chat realtime pass), `AUTH_SECRET`, `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `PLAY_SERVICE_ACCOUNT_JSON` (optional: Play reviews + vitals), `GEMINI_API_KEY` (free AI Studio key(s), comma-separated, ideally from different Google projects — rotated when one is used up; action items + MOM; optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`)
   (stored as `FACTOTASKS_<NAME>`)
-- Insights (optional; the revenue ledger's OWN secrets in the same project, NOT prefixed): secrets `FIREBASE_ADMIN_CREDENTIALS`,
-  `CREDENTIALS_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET` + plain `GOOGLE_OAUTH_CLIENT_ID`; unset = Insights shows "not connected"
 - Release emails (optional): `SMTP_USER` (plain; an existing Gmail/Workspace account, also the sender) + secret `SMTP_PASS` (its App
   Password); unset = off. Optional `SMTP_HOST` (default smtp.gmail.com:465), `PUBLIC_URL` (logo link; defaults to the App Hosting URL)
 - Local only: `APP_PASSWORD` (first-sign-in admin bootstrap), `ADMIN_EMAIL`, `ADMIN_PASSWORD`; optional `XFF_TRUSTED_PROXIES` (IPs/CIDRs skipped in X-Forwarded-For) and `XFF_TRUSTED_HOPS`
@@ -276,21 +274,6 @@ T-n"; app groups show the next
     version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
   - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
     token's hash stored (link shown once); live versions, dates, store notes, next version's progress — nothing internal.
-- Insights (`/insights`, `/insights/[slug]`, `lib/insights/*`, `/api/insights`, `components/insights/*`): app-wise business review read
-  live from the revenue ledger (Firestore `app-revenue-insights`: `dailyEntries`, `config/apps`, `config/sourceMappings`) with the ledger's
-  own service account, plus Play reports (GCS: store traffic, subscriptions per plan, crashes/ANRs, ratings) and Firebase Analytics /
-  Crashlytics (GA4 Data API, realtime by version) through the ledger's sealed "sources" Google connection (AES-GCM, `CREDENTIALS_KEY`) —
-  no second sign-in. No schema change; cached in memory (`cached()`). Admins: every ledger app WITH money. Members: only their
-  `app_members` apps (ledger app ↔ panel app by package name / App Store id) and the report is BUILT with `money=false` (no ₹, plans, spend,
-  paid installs ever leave the server — keep it that way). Meetings-only members blocked. Month picker (`?m=YYYY-MM`): month to date vs
-  the same days of last month + the two full months before; findings (ads/subscription break matched to the release that went live 0–5
-  days before, months of falling users, big jumps) with "Make a task"; release watch (crash-free by version vs the previous one).
-  Tables are `RTable` (container queries: a table while it fits, labelled cards below w4/w6/w8) — never sideways scroll or "…".
-  Layout (`components/insights/viz.tsx`): KPI tiles that switch ONE interactive daily chart (`TrendChart`: hover / tap / arrow keys
-  show the day's numbers, dashed = same day last month, release pins, red = the release that broke something); "Needs attention"
-  (expandable findings); app cards with 30-day sparklines + search/filters; new-version crash cards; every table folded under
-  "All numbers". App page: app switcher with search, Android/iOS toggle, story card, releases with effect chips, crash bars,
-  install sources. "Updated N min ago" popover = each source's latest day + "Read again now" (`?fresh=1`, once a minute per server).
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

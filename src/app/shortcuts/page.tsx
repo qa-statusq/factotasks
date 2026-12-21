@@ -24,7 +24,6 @@ const GROUPS: { title: string; keys: [string | string[], string][] }[] = [
       ["g m", "Meetings (admins and series members)"],
       ["g n", "Inbox"],
       ["g o", "Analytics"],
-      ["g i", "Insights"],
       ["g e", "People"],
       ["g p", "Approvals (admins)"],
       ["g v", "Activity (admins)"],
