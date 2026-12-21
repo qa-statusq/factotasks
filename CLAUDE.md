@@ -286,6 +286,11 @@ T-n"; app groups show the next
   the same days of last month + the two full months before; findings (ads/subscription break matched to the release that went live 0–5
   days before, months of falling users, big jumps) with "Make a task"; release watch (crash-free by version vs the previous one).
   Tables are `RTable` (container queries: a table while it fits, labelled cards below w4/w6/w8) — never sideways scroll or "…".
+  Layout (`components/insights/viz.tsx`): KPI tiles that switch ONE interactive daily chart (`TrendChart`: hover / tap / arrow keys
+  show the day's numbers, dashed = same day last month, release pins, red = the release that broke something); "Needs attention"
+  (expandable findings); app cards with 30-day sparklines + search/filters; new-version crash cards; every table folded under
+  "All numbers". App page: app switcher with search, Android/iOS toggle, story card, releases with effect chips, crash bars,
+  install sources. "Updated N min ago" popover = each source's latest day + "Read again now" (`?fresh=1`, once a minute per server).
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

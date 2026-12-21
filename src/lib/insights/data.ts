@@ -19,6 +19,22 @@ function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<
   return p;
 }
 
+/** When the ledger's daily numbers were last read on this instance (the page shows it as "Updated"). */
+export function readAt(): number {
+  let t = 0;
+  for (const [k, v] of memo) if (k.startsWith("days:") && v.at > t) t = v.at;
+  return t || Date.now();
+}
+
+/** "Refresh": read everything again, at most once a minute per instance. */
+let lastClear = 0;
+export function forgetReads(): boolean {
+  if (Date.now() - lastClear < 60_000) return false;
+  lastClear = Date.now();
+  memo.clear();
+  return true;
+}
+
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** The ledger's apps with what each one is read from. */

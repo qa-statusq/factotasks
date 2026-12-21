@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { useCachedFetch } from "@/lib/client-cache";
 import { useSession } from "@/components/providers/session-provider";
 import { LoadError, EmptyState } from "@/components/ui/misc";
@@ -27,7 +27,18 @@ function AppInsights() {
   const router = useRouter();
   const m = sp.get("m");
   const { isAdmin } = useSession();
-  const { data, loading, error, refresh } = useCachedFetch<Payload>(`/api/insights/${encodeURIComponent(slug)}${m ? `?m=${m}` : ""}`);
+  const url = `/api/insights/${encodeURIComponent(slug)}${m ? `?m=${m}` : ""}`;
+  const { data, loading, error, refresh } = useCachedFetch<Payload>(url);
+  const [busy, setBusy] = useState(false);
+  const reread = async () => {
+    setBusy(true);
+    try {
+      await fetch(`${url}${url.includes("?") ? "&" : "?"}fresh=1`, { cache: "no-store" });
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
   if (loading && !data) return <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6"><PanelSkeleton /></div>;
   if (error && !data)
     return (
@@ -37,6 +48,6 @@ function AppInsights() {
     );
   if (!data) return null;
   if (!data.configured) return <NotSetUp admin={isAdmin} reason={data.reason} />;
-  return <Report r={data} setMonth={(mm) => router.replace(mm === data.months[0] ? `/insights/${slug}` : `/insights/${slug}?m=${mm}`, { scroll: false })} />;
+  return <Report r={data} onRefresh={reread} busy={busy} setMonth={(mm) => router.replace(mm === data.months[0] ? `/insights/${slug}` : `/insights/${slug}?m=${mm}`, { scroll: false })} />;
 }
 

@@ -3,6 +3,7 @@ import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { serverError, withErrors } from "@/lib/api";
 import { buildMain } from "@/lib/insights/build";
 import { InsightsSetupError, insightsConfigured } from "@/lib/insights/google";
+import { forgetReads } from "@/lib/insights/data";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -19,6 +20,8 @@ async function handleGET(req: NextRequest) {
   if (!insightsConfigured()) return NextResponse.json({ configured: false });
   const m = new URL(req.url).searchParams.get("m");
   const month = m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : null;
+  // "Refresh" on the page: read the sources again (at most once a minute per server).
+  if (new URL(req.url).searchParams.get("fresh") === "1") forgetReads();
   try {
     const data = await buildMain({ uid: u.uid, admin: u.role === "admin" }, month);
     return NextResponse.json({ configured: true, ...data }, { headers: { "cache-control": "private, no-store" } });

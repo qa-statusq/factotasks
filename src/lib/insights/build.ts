@@ -1,7 +1,7 @@
 import { getSupabase } from "../supabase";
 import { istDayKey, istToday, shiftYmd } from "../ist";
 import { appStoreId } from "../google-play";
-import { gaRealtime, gaReport, ledgerApps, ledgerSeries, playReport } from "./data";
+import { gaRealtime, gaReport, ledgerApps, ledgerSeries, playReport, readAt } from "./data";
 import {
   agg, buildFindings, crashVerdict, dauOf, releaseEffect, statusOf, sumAgg, windows, monthsBetween, prevMonth,
   type Agg, type AppInput, type DayEntry, type Effect, type Finding, type LedgerApp, type Range, type ReleaseLite, type Status, type Verdict, type Windows,
@@ -130,6 +130,20 @@ function freshness(series: Map<string, DayEntry[]>, slugs: string[], money: bool
 export interface AppRow extends AppMeta {
   w: { D: Agg; N: Agg; P1: Agg; P2: Agg };
   status: Status;
+  /** The last 30 days up to the period's end: net earnings (admins) or daily users (members). */
+  spark: (number | null)[];
+}
+
+/** One day of the chosen period and the same day of the period before, all apps together. */
+export interface DayTotal {
+  d: string;
+  dau: number | null;
+  inst: number | null;
+  net?: number | null;
+  ads?: number | null;
+  sub?: number | null;
+  /** The same day number of the month before. */
+  prev: { d: string; dau: number | null; inst: number | null; net?: number | null } | null;
 }
 
 export interface WatchRow {
@@ -156,6 +170,9 @@ export interface MainReport {
   monthly: { months: string[]; rows: { slug: string; label: string; net?: (number | null)[]; dau: (number | null)[] }[] };
   findings: Finding[];
   watch: WatchRow[];
+  daily: DayTotal[];
+  pins: { slug: string; label: string; version: string; day: string }[];
+  readAt: number;
 }
 
 function monthAggs(series: DayEntry[], months: string[], money: boolean) {
@@ -223,7 +240,9 @@ export async function buildMain(v: Viewer, month: string | null): Promise<MainRe
   const rows: AppRow[] = apps.map((a) => {
     const s = series.get(a.slug) ?? [];
     const w = { D: agg(s, win.D, money), N: agg(s, win.N, money), P1: agg(s, win.P1, money), P2: agg(s, win.P2, money) };
-    return { ...meta.get(a.slug)!, w, status: statusOf(w.D, w.N, money) };
+    const sparkFrom = shiftYmd(win.D[1], -29);
+    const spark = s.filter((e) => e.date >= sparkFrom && e.date <= win.D[1]).map((e) => (money ? (e.net ?? null) : (e.dau ?? null)));
+    return { ...meta.get(a.slug)!, w, status: statusOf(w.D, w.N, money), spark };
   });
   rows.sort((x, y) => (money ? (y.w.P1.net ?? 0) - (x.w.P1.net ?? 0) : dauOf(y.w.P1) - dauOf(x.w.P1)));
   const total = {
@@ -274,7 +293,39 @@ export async function buildMain(v: Viewer, month: string | null): Promise<MainRe
     monthly,
     findings: buildFindings(inputs, money),
     watch: win.current ? await releaseWatch(apps, meta, rels, series, asOf) : [],
+    daily: dailyTotals(series, apps.map((a) => a.slug), win.D, win.N, money),
+    pins: rows.flatMap((r) => (r.appId ? rels.get(relKey(r)) ?? [] : []).filter((x) => x.day >= win.D[0] && x.day <= win.D[1]).map((x) => ({ slug: r.slug, label: r.label, version: x.version, day: x.day }))),
+    readAt: readAt(),
   };
+}
+
+function dailyTotals(series: Map<string, DayEntry[]>, slugs: string[], D: Range, N: Range, money: boolean): DayTotal[] {
+  const byDay = new Map<string, { dau: number; dauN: number; inst: number; instN: number; net: number; ads: number; sub: number; n: number }>();
+  for (const slug of slugs)
+    for (const e of series.get(slug) ?? []) {
+      if (!((e.date >= D[0] && e.date <= D[1]) || (e.date >= N[0] && e.date <= N[1]))) continue;
+      const t = byDay.get(e.date) ?? { dau: 0, dauN: 0, inst: 0, instN: 0, net: 0, ads: 0, sub: 0, n: 0 };
+      if (e.dau) { t.dau += e.dau; t.dauN++; }
+      if (e.inst != null) { t.inst += e.inst; t.instN++; }
+      t.net += e.net ?? 0;
+      t.ads += e.ads ?? 0;
+      t.sub += e.sub ?? 0;
+      t.n++;
+      byDay.set(e.date, t);
+    }
+  const pick = (d: string) => {
+    const t = byDay.get(d);
+    if (!t) return null;
+    return { d, dau: t.dauN ? t.dau : null, inst: t.instN ? t.inst : null, ...(money ? { net: Math.round(t.net), ads: Math.round(t.ads), sub: Math.round(t.sub) } : {}) };
+  };
+  const out: DayTotal[] = [];
+  for (let d = D[0]; d <= D[1]; d = shiftYmd(d, 1)) {
+    const cur = pick(d) ?? { d, dau: null, inst: null, ...(money ? { net: null, ads: null, sub: null } : {}) };
+    const nd = `${N[0].slice(0, 8)}${d.slice(8, 10)}`;
+    const p = nd <= N[1] ? pick(nd) : null;
+    out.push({ ...cur, prev: p ? { d: p.d, dau: p.dau, inst: p.inst, ...(money ? { net: p.net } : {}) } : null });
+  }
+  return out;
 }
 
 /* ------------------------------- one app ---------------------------------- */
@@ -312,6 +363,9 @@ export interface AppReport {
     today: { v: string; users: number; crashed: number }[];
   } | null;
   vitals: { win: { D: Range; N: Range }; D: { crashes: number; anrs: number; days: number }; N: { crashes: number; anrs: number; days: number }; rating: { D: number | null; N: number | null; total: number | null } } | null;
+  /** Every app this viewer may open, for the app switcher. */
+  switcher: { slug: string; label: string; name: string; platform: string; icon: string | null; color: string | null }[];
+  readAt: number;
 }
 
 /** Clip a window pair to where a source's data ends, keeping both the same length. */
@@ -492,6 +546,8 @@ export async function buildApp(v: Viewer, slug: string, month: string | null): P
     store,
     ga,
     vitals,
+    switcher: apps.map((x) => meta.get(x.slug)!).map((x) => ({ slug: x.slug, label: x.label, name: x.name, platform: x.platform, icon: x.icon, color: x.color })),
+    readAt: readAt(),
   };
 }
 

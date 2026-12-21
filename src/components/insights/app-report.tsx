@@ -1,128 +1,409 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTaskComposer } from "@/components/task-composer";
 import { cn } from "@/lib/cn";
 import { inNum, rupees, rupeesShort, monthLong, rangeLabel, dayLabel, pctChange } from "@/lib/insights/format";
 import { dauOf, installsPerDay, d1Of, adsPerUser, perUser, adRate, type Agg } from "@/lib/insights/report";
-import type { AppReport, SeriesPoint } from "@/lib/insights/build";
+import type { AppReport } from "@/lib/insights/build";
 import { scoreCols, scoreRow, crashFree, type Labels, type FnT } from "./shared";
-import { Card, Cnt, Definitions, Delta, DataUpTo, Kv, MonthSelect, Note, Pill, RTable, Section, SectionNav, V, useFootnotes, usePaged, type Col, type Row } from "./kit";
+import { Card, Cnt, Definitions, Delta, Kv, MonthSelect, Note, RTable, V, useFootnotes, usePaged, type Col, type Row } from "./kit";
+import { AppSwitcher, BarRow, C, Head, KpiTiles, MoreNumbers, TipRow, TrendChart, Updated, changeText, freshSources, type Kpi } from "./viz";
 
-export function Report({ r, setMonth }: { r: AppReport; setMonth: (m: string) => void }) {
+export function Report({ r, setMonth, onRefresh, busy }: { r: AppReport; setMonth: (m: string) => void; onRefresh: () => void; busy: boolean }) {
   const money = r.money;
   const { Fn } = useFootnotes(money);
   const win = r.win;
   const L: Labels = { D: rangeLabel(win.D), N: rangeLabel(win.N), P1: monthLong(win.P1[0].slice(0, 7), false), P2: monthLong(win.P2[0].slice(0, 7), false) };
   const android = r.app.platform === "android";
-  const parts: { key: string; title: string; q: string; src?: string; node: React.ReactNode }[] = [
-    { key: "sum", title: "Summary", q: "What happened, why, and what to do", node: <Summary r={r} L={L} /> },
-    { key: "score", title: "Scorecard", q: "Every key number against last month", src: money ? "ledger · Firebase" : "Firebase · Play", node: <Scorecard r={r} L={L} Fn={Fn} /> },
-    { key: "days", title: "Day by day", q: "When it changed, and what went live then", src: "ledger · release log", node: <Timeline r={r} /> },
-    ...(money ? [{ key: "money", title: "Money", q: "Which part of earnings moved", src: "ledger", node: <Money r={r} L={L} Fn={Fn} /> }] : []),
-    ...(money && r.plans?.length ? [{ key: "subs", title: "Subscriptions", q: "Are people still buying, and how many are paying", src: `Play · till ${dayLabel(r.plansWin!.D[1])}`, node: <Plans r={r} Fn={Fn} /> }] : []),
-    ...(android ? [{ key: "acq", title: "Acquisition and store listing", q: "Where installs come from and how well the listing converts", src: money ? "Play · Google Ads" : "Play", node: <Acquisition r={r} Fn={Fn} /> }] : []),
-    { key: "eng", title: "Engagement", q: "Do people use the app as much as before", src: "Firebase", node: <Engagement r={r} L={L} Fn={Fn} /> },
-    { key: "rel", title: "Releases", q: "What each version did to the numbers", src: "release log · ledger", node: <Releases r={r} Fn={Fn} /> },
-    { key: "stab", title: "Stability", q: "Is the app crashing or freezing", src: android ? "Crashlytics · Play vitals" : "Crashlytics", node: <Stability r={r} Fn={Fn} /> },
-    { key: "daily", title: "Daily data", q: "Every day, every number", src: "ledger", node: <Daily r={r} Fn={Fn} /> },
-    { key: "def", title: "Definitions and sources", q: "What every number means and where it comes from", node: <Definitions money={money} /> },
-  ];
-  const nav = parts.map((p) => (p.key === "acq" ? "Acquisition" : p.key === "def" ? "Definitions" : p.title));
+  const qs = win.current ? "" : `?m=${win.month}`;
+  const current = r.switcher.find((x) => x.slug === r.app.slug) ?? { slug: r.app.slug, label: r.app.label, name: r.app.name, platform: r.app.platform, icon: r.app.icon, color: r.app.color };
   return (
-    <div className="ins-page mx-auto w-full max-w-[1400px] px-4 py-5 sm:px-6 sm:py-6">
-      <div className="mb-4 flex flex-wrap items-end gap-x-5 gap-y-3">
-        <div className="flex min-w-0 flex-[1_1_320px] items-center gap-3">
-          {r.app.icon ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={r.app.icon} alt="" className="size-11 flex-none rounded-xl border border-line object-cover" />
-          ) : (
-            <span className="grid size-11 flex-none place-items-center rounded-xl text-sm font-bold text-white" style={{ background: r.app.color ?? "#0b6b4f" }}>{r.app.name.slice(0, 2).toUpperCase()}</span>
-          )}
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-ink-muted">
-              <Link href={`/insights${win.current ? "" : `?m=${win.month}`}`} className="hover:underline">Insights</Link> · App report
-            </div>
-            <h1 className="mt-0.5 text-[21px] font-semibold leading-tight tracking-tight text-ink sm:text-[25px]">
-              {r.app.name} <span className="font-normal text-ink-muted">· {android ? "Android" : "iOS"}</span>
-            </h1>
-            <div className="mt-1 text-[12.5px] text-ink-muted">
-              {win.current ? `${monthLong(win.month)} so far` : monthLong(win.month)} · {L.D} vs {L.N}
-              {r.releases[0] ? ` · live ${r.releases[0].version} since ${dayLabel(r.releases[0].day)}` : ""}
-            </div>
+    <div className="ins-page ins-main mx-auto flex w-full max-w-[1280px] flex-col gap-7 px-4 py-5 sm:px-6 sm:py-6">
+      <header className="flex flex-col gap-3">
+        <Link href={`/insights${qs}`} className="w-max text-[12.5px] font-medium text-ink-muted hover:text-ink">
+          ‹ All apps
+        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <AppSwitcher current={current} items={r.switcher} hrefFor={(s) => `/insights/${s}${qs}`} />
+          <div className="flex flex-wrap items-center gap-2">
+            {r.app.others.length ? (
+              <div className="flex rounded-lg border border-line bg-surface p-0.5 text-[12.5px] font-medium">
+                <span className="rounded-md bg-ink px-2.5 py-1 text-surface">{android ? "Android" : "iOS"}</span>
+                {r.app.others.map((o) => (
+                  <Link key={o.slug} href={`/insights/${o.slug}${qs}`} className="rounded-md px-2.5 py-1 text-ink-muted hover:text-ink">
+                    {o.label.endsWith("iOS") ? "iOS" : "Android"}
+                  </Link>
+                ))}
+              </div>
+            ) : null}
+            <Updated readAt={r.readAt} onRefresh={onRefresh} busy={busy} sources={freshSources(r.fresh, android && r.store ? [{ label: "Store listing (Play)", d: r.store.win.D[1] }] : [])} />
+            <MonthSelect months={r.months} value={win.month} onChange={setMonth} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {r.app.others.map((o) => (
-            <Link key={o.slug} href={`/insights/${o.slug}${win.current ? "" : `?m=${win.month}`}`} className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-medium text-ink hover:bg-canvas">
-              {o.label.endsWith("iOS") ? "iOS" : "Android"} →
-            </Link>
-          ))}
-          <MonthSelect months={r.months} value={win.month} onChange={setMonth} />
-        </div>
+        <p className="text-[13px] text-ink-muted">
+          {win.current ? `${monthLong(win.month, false)} so far` : monthLong(win.month)} · {L.D} compared with {L.N}
+          {r.releases[0] ? ` · latest version ${r.releases[0].version}, out since ${dayLabel(r.releases[0].day)}` : ""}
+        </p>
+      </header>
+      <Story r={r} L={L} />
+      <AppOverview r={r} />
+      <div className="ins-g2">
+        <ReleaseList r={r} />
+        <StabilityCard r={r} />
       </div>
-      <DataUpTo fresh={r.fresh} extra={android && r.store ? [{ label: "Store listing", src: "Play", d: r.store.win.D[1] }] : []} />
-      <div className="ins-lay mt-5">
-        <SectionNav items={nav} />
-        <div className="ins-main flex min-w-0 flex-col gap-8">
-          {parts.map((p, i) => (
-            <Section key={p.key} n={i + 1} title={p.title} q={p.q} src={p.src}>
-              {p.node}
-            </Section>
-          ))}
-        </div>
+      {money ? (
+        <section className="flex flex-col gap-3">
+          <Head title="Money" q="Which part of earnings moved, and by how much" />
+          <Money r={r} L={L} Fn={Fn} />
+        </section>
+      ) : null}
+      <div className={android && r.store ? "ins-g2" : ""}>
+        {android && r.store ? <Sources r={r} /> : null}
+        <EngagementCard r={r} L={L} />
       </div>
+      <MoreNumbers sub={`Scorecard${money && r.plans?.length ? ", plans" : ""}${android ? ", search terms" : ""}, every release, every day, definitions`}>
+        <div className="flex flex-col gap-3">
+          <Head title="Scorecard" q="Every number against last month and the two full months before" />
+          <Scorecard r={r} L={L} Fn={Fn} />
+        </div>
+        {money && r.plans?.length ? (
+          <div className="flex flex-col gap-3">
+            <Head title="Subscription plans" q="Are people still buying, and how many are paying" />
+            <Plans r={r} Fn={Fn} />
+          </div>
+        ) : null}
+        {android ? (
+          <div className="flex flex-col gap-3">
+            <Head title="Store listing and search terms" />
+            <Acquisition r={r} Fn={Fn} />
+          </div>
+        ) : null}
+        <div className="flex flex-col gap-3">
+          <Head title="Every release" q="Up to 7 days after each version vs the 7 days before" />
+          <Releases r={r} Fn={Fn} />
+        </div>
+        <div className="flex flex-col gap-3">
+          <Head title="Crashes in detail" />
+          <Stability r={r} Fn={Fn} />
+        </div>
+        <div className="flex flex-col gap-3">
+          <Head title="Engagement in detail" />
+          <Engagement r={r} L={L} Fn={Fn} />
+        </div>
+        <div className="flex flex-col gap-3">
+          <Head title="Every day" />
+          <Daily r={r} Fn={Fn} />
+        </div>
+        <div className="flex flex-col gap-3">
+          <Head title="What the numbers mean" />
+          <Definitions money={money} />
+        </div>
+      </MoreNumbers>
     </div>
   );
 }
 
-/* --------------------------------- summary --------------------------------- */
+/* ----------------------------------- story ---------------------------------- */
 
-function Summary({ r, L }: { r: AppReport; L: Labels }) {
+const big = (x: number) => (x >= 100000 ? `${(x / 100000).toFixed(1)}L` : x >= 1000 ? `${(x / 1000).toFixed(x >= 10000 ? 0 : 1)}K` : inNum(x));
+
+function Story({ r, L }: { r: AppReport; L: Labels }) {
   const composer = useTaskComposer();
   const { D, N } = r.w;
   const f = r.findings[0];
-  const happened = r.money ? (
-    <>
-      Net earnings {L.D} are <b>{rupees(D.net ?? 0)}</b> against <b>{rupees(N.net ?? 0)}</b> in {L.N} (<Pct a={D.net ?? 0} b={N.net ?? 0} />).
-      {r.win.forecast ? <> The month will end near <b>{rupeesShort((D.net ?? 0) * r.win.forecast)}</b>; {L.P1} was {rupeesShort(r.w.P1.net ?? 0)}.</> : null}
-    </>
-  ) : (
-    <>
-      <b>{inNum(dauOf(D))}</b> people a day used the app in {L.D}, against <b>{inNum(dauOf(N))}</b> in {L.N} (<Pct a={dauOf(D)} b={dauOf(N)} />). Day-1 retention {d1Of(D)?.toFixed(1) ?? "—"}% (was {d1Of(N)?.toFixed(1) ?? "—"}%).
-    </>
-  );
-  const blocks: [string, "blue" | "red" | "green", React.ReactNode][] = [
-    ["WHAT HAPPENED", "blue", happened],
-    ["WHY", f ? "red" : "blue", f ? f.evidence : "No break in ads, subscriptions or users this period; the changes above are within the usual range."],
-    ["DECISION", "green", f ? <><b>{f.action}</b></> : "No action needed. Keep an eye on the release watch after the next version."],
-  ];
+  const main = r.money ? [D.net ?? 0, N.net ?? 0] : [dauOf(D), dauOf(N)];
+  const p = pctChange(main[0], main[1]);
+  const tone = f ? (f.tone === "fix" ? "bad" : f.tone === "scale" ? "good" : "warn") : p == null || Math.abs(p) < 6 ? "calm" : p > 0 ? "good" : "warn";
+  const bar = { bad: C.bad, warn: "#d97706", good: C.money, calm: C.prev }[tone];
+  const what = r.money
+    ? `Net earnings ${rupeesShort(main[0])} in ${L.D}, ${p == null ? "new" : `${p >= 0 ? "up" : "down"} ${Math.abs(p).toFixed(0)}%`} on ${L.N}${r.win.forecast ? `; on pace for about ${rupeesShort(main[0] * r.win.forecast)} this month` : ""}.`
+    : `${big(main[0])} people a day in ${L.D}, ${p == null ? "new" : `${p >= 0 ? "up" : "down"} ${Math.abs(p).toFixed(0)}%`} on ${L.N}.`;
   return (
-    <Card>
-      <div className="ins-g3">
-        {blocks.map(([h, tone, body]) => (
-          <div key={h} className="min-w-0">
-            <Pill tone={tone}>{h}</Pill>
-            <div className="mt-2 text-[13.5px] leading-relaxed text-ink">{body}</div>
+    <section className="overflow-hidden rounded-xl border border-line bg-surface" style={{ boxShadow: `inset 3px 0 0 ${bar}` }}>
+      <div className="px-4 py-4 sm:px-5">
+        <div className="text-[16px] font-semibold leading-snug text-ink sm:text-[17px]">{f ? f.title : what}</div>
+        {f ? <p className="mt-1 text-[13px] text-ink-muted">{what}</p> : <p className="mt-1 text-[13px] text-ink-muted">Nothing broke this period: no fall in ads, subscriptions or users that needs action.</p>}
+        {f ? (
+          <div className="mt-3.5 grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold text-ink-muted">Why</div>
+              <p className="mt-1 text-[13px] leading-relaxed text-ink">{f.evidence}</p>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold text-ink-muted">What to do · {f.owner}</div>
+              <p className="mt-1 text-[13px] leading-relaxed text-ink">{f.action}</p>
+              {r.app.appId ? (
+                <button type="button" className="mt-3 rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-medium text-surface hover:opacity-90" onClick={() => composer.open({ app_id: r.app.appId, platform: r.app.platform, title: f.task.title, description: f.task.description, type: f.tone === "fix" ? "bug" : "research", priority: f.tone === "fix" ? "urgent" : "medium" })}>
+                  Make a task
+                </button>
+              ) : null}
+            </div>
           </div>
-        ))}
+        ) : null}
       </div>
-      {f && r.app.appId ? (
-        <div className="mt-4 flex justify-end border-t border-line/60 pt-3">
-          <button type="button" className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[12.5px] font-medium text-ink hover:bg-canvas" onClick={() => composer.open({ app_id: r.app.appId, platform: r.app.platform, title: f.task.title, description: f.task.description, type: f.tone === "fix" ? "bug" : "research", priority: f.tone === "fix" ? "urgent" : "medium" })}>
-            Make a task
-          </button>
-        </div>
-      ) : null}
-    </Card>
+    </section>
   );
 }
 
-function Pct({ a, b }: { a: number; b: number }) {
-  const p = pctChange(a, b);
-  if (p == null) return <>new</>;
-  return <span className={p < -2 ? "text-red-700" : p > 2 ? "text-emerald-700" : ""}>{p >= 0 ? "+" : "−"}{Math.abs(p).toFixed(0)}%</span>;
+/* ------------------------------ overview + chart ----------------------------- */
+
+type MKey = "net" | "ads" | "sub" | "dau" | "ipu" | "inst" | "d1";
+
+function AppOverview({ r }: { r: AppReport }) {
+  const { D, N } = r.w;
+  const s = r.series;
+  const inD = (d: string) => d >= r.win.D[0] && d <= r.win.D[1];
+  const col = (k: MKey) => s.map((p) => (p[k] ?? null) as number | null);
+  const sparkOf = (k: MKey) => s.filter((p) => inD(p.d)).map((p) => (p[k] ?? null) as number | null);
+  const sub = r.money && r.app.kind === "subscription";
+  const mk = (key: MKey, label: string, a: number | null, b: number | null, f: (x: number) => string, color: string, pts = false): Kpi => ({
+    key,
+    label,
+    value: a == null ? "—" : f(a),
+    change: a == null || b == null ? null : pts ? `${a >= b ? "+" : "−"}${Math.abs(a - b).toFixed(1)} pts` : changeText(a, b),
+    good: a == null || b == null ? null : a >= b,
+    was: b == null ? "—" : f(b),
+    spark: sparkOf(key),
+    color,
+    chartable: true,
+  });
+  const kpis: Kpi[] = [
+    ...(r.money
+      ? [
+          mk("net", "Net earnings", D.net ?? 0, N.net ?? 0, rupeesShort, C.money),
+          mk("ads", "Ad earnings", D.ads ?? 0, N.ads ?? 0, rupeesShort, C.money),
+          ...(sub ? [mk("sub", "Subscriptions", D.sub ?? 0, N.sub ?? 0, rupeesShort, C.money)] : []),
+        ]
+      : []),
+    mk("dau", "Daily users", D.dauDays ? dauOf(D) : null, N.dauDays ? dauOf(N) : null, big, C.users),
+    mk("ipu", "Ads per user a day", D.dauSum ? adsPerUser(D) : null, N.dauSum ? adsPerUser(N) : null, (x) => x.toFixed(2), C.users),
+    mk("inst", "Installs a day", D.instDays ? installsPerDay(D) : null, N.instDays ? installsPerDay(N) : null, big, C.users),
+    mk("d1", "Day-1 retention", d1Of(D), d1Of(N), (x) => `${x.toFixed(1)}%`, C.users, true),
+  ];
+  const [metric, setMetric] = useState<string>(kpis[0].key);
+  const k = kpis.find((x) => x.key === metric) ?? kpis[0];
+  const isMoney = ["net", "ads", "sub"].includes(k.key);
+  const fmtAxis = (v: number) => (isMoney ? rupeesShort(v) : k.key === "ipu" ? v.toFixed(1) : k.key === "d1" ? `${v.toFixed(0)}%` : big(v));
+  const fmtVal = (v: number | null | undefined) => (v == null ? "—" : isMoney ? rupees(v) : k.key === "ipu" ? v.toFixed(2) : k.key === "d1" ? `${v}%` : inNum(v));
+  const brk = r.findings.find((f) => f.day)?.day ?? null;
+  const pins = r.releases
+    .map((x) => ({ i: s.findIndex((p) => p.d >= x.day), label: x.version, bad: brk != null && x.day <= brk && (Date.parse(brk) - Date.parse(x.day)) / 86_400_000 <= 5 }))
+    .filter((p) => p.i >= 0 && s[p.i].d === r.releases.find((x) => x.version === p.label)!.day);
+  const i0 = s.findIndex((p) => inD(p.d));
+  const i1 = s.length - 1 - [...s].reverse().findIndex((p) => inD(p.d));
+  const line = k.key === "dau" || k.key === "d1";
+  const others: { key: MKey; label: string; f: (v: number) => string }[] = [
+    ...(r.money ? [{ key: "net" as MKey, label: "Net", f: rupees }, { key: "ads" as MKey, label: "Ads", f: rupees }, ...(sub ? [{ key: "sub" as MKey, label: "Subscriptions", f: rupees }] : [])] : []),
+    { key: "dau", label: "Daily users", f: (v: number) => inNum(v) },
+    { key: "ipu", label: "Ads per user", f: (v: number) => v.toFixed(2) },
+    { key: "inst", label: "Installs", f: (v: number) => inNum(v) },
+    { key: "d1", label: "Day-1", f: (v: number) => `${v}%` },
+  ];
+  return (
+    <section className="flex flex-col gap-3">
+      <KpiTiles items={kpis} active={metric} onPick={setMetric} />
+      <div className="rounded-xl border border-line bg-surface p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-1">
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold text-ink">{k.label}, last {s.length} days</div>
+            <div className="text-[12px] text-ink-muted">The shaded part is {rangeLabel(r.win.D)}. Hover or tap a day for all its numbers.</div>
+          </div>
+          <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] text-ink-muted">
+            <span className="whitespace-nowrap"><i className="mr-1.5 inline-block size-2 rounded-full" style={{ background: C.release }} />Release</span>
+            {pins.some((p) => p.bad) ? <span className="whitespace-nowrap"><i className="mr-1.5 inline-block size-2 rounded-full" style={{ background: C.bad }} />Release that broke something</span> : null}
+          </div>
+        </div>
+        <TrendChart
+          x={s.map((p) => p.d)}
+          series={[{ key: k.key, label: k.label, color: k.color, values: col(k.key as MKey), kind: line ? "line" : "bar" }]}
+          fmt={fmtAxis}
+          pins={pins}
+          shade={i0 >= 0 ? [i0, i1] : undefined}
+          tip={(i) => {
+            const p = s[i];
+            const rel = r.releases.find((x) => x.day === p.d);
+            return (
+              <>
+                <div className="mb-1 font-semibold text-ink">{new Date(`${p.d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}</div>
+                <TipRow color={k.color} label={k.label} value={fmtVal(p[k.key as MKey])} />
+                <div className="mt-1 border-t border-line pt-1">
+                  {others
+                    .filter((o) => o.key !== k.key)
+                    .map((o) => (
+                      <TipRow key={o.key} label={o.label} value={p[o.key] == null ? "—" : o.f(p[o.key]!)} />
+                    ))}
+                </div>
+                {rel ? (
+                  <div className="mt-1.5 border-t border-line pt-1.5 text-[12px]">
+                    <b style={{ color: C.release }}>{rel.version} went live</b>
+                    {rel.tasks.slice(0, 2).map((t) => (
+                      <div key={t.id} className="text-ink-muted">
+                        T-{t.number} {t.title}
+                      </div>
+                    ))}
+                    {rel.tasks.length > 2 ? <div className="text-ink-subtle">+{rel.tasks.length - 2} more</div> : null}
+                  </div>
+                ) : null}
+              </>
+            );
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------- releases -------------------------------- */
+
+function ReleaseList({ r }: { r: AppReport }) {
+  const brk = r.findings.find((f) => f.day)?.day ?? null;
+  const chip = (label: string, a: number | undefined | null, b: number | undefined | null, f: (x: number) => string) => {
+    if (a == null || b == null || !a) return null;
+    const p = ((b - a) / a) * 100;
+    if (Math.abs(p) < 8) return null;
+    return (
+      <span key={label} className={cn("whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11.5px] font-medium", p < 0 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700")}>
+        {label} {f(a)} → {f(b)}
+      </span>
+    );
+  };
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <Head title="Releases" q="What each version did, 7 days after vs 7 days before" />
+      <div className="divide-y divide-line rounded-xl border border-line bg-surface">
+        {r.releases.length ? (
+          r.releases.slice(0, 5).map((x) => {
+            const e = x.effect;
+            const bad = brk != null && x.day <= brk && (Date.parse(brk) - Date.parse(x.day)) / 86_400_000 <= 5;
+            const chips = e
+              ? [
+                  r.money ? chip("Ads/day", e.before.ads, e.after.ads, rupeesShort) : null,
+                  chip("Ads per user", e.before.ipu, e.after.ipu, (v) => v.toFixed(2)),
+                  r.money && r.app.kind === "subscription" ? chip("Subs/day", e.before.sub, e.after.sub, rupeesShort) : null,
+                  chip("Users", e.before.dau, e.after.dau, big),
+                ].filter(Boolean)
+              : [];
+            return (
+              <div key={x.id} className="flex min-w-0 gap-3 px-4 py-3">
+                <span className="mt-1 size-2.5 flex-none rounded-full" style={{ background: bad ? C.bad : C.release }} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <b className={cn("text-[13.5px] font-semibold", bad ? "text-red-700" : "text-ink")}>{x.version}</b>
+                    <span className="text-[12px] text-ink-subtle">{dayLabel(x.day)} · {x.tasks.length} {x.tasks.length === 1 ? "task" : "tasks"}</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {!e ? <span className="text-[12px] text-ink-subtle">Too early to tell</span> : chips.length ? chips : <span className="text-[12px] text-ink-subtle">No clear change</span>}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="px-4 py-4 text-[13px] text-ink-muted">No version of this app was marked released in the last months.</div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/* --------------------------------- stability -------------------------------- */
+
+function StabilityCard({ r }: { r: AppReport }) {
+  const vers = (r.ga?.versions ?? []).slice(0, 5);
+  const v = r.vitals;
+  const maxRate = Math.max(1e-9, ...vers.map((x) => (x.users ? x.crashed / x.users : 0)));
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <Head title="Crashes" q="Crash-free users per version. Longer bar = more crashes; red above 0.2% of users." />
+      <div className="rounded-xl border border-line bg-surface px-4 py-2">
+        {vers.length ? (
+          vers.map((x) => {
+            const rate = x.users ? x.crashed / x.users : 0;
+            return <BarRow key={x.v} label={x.v} sub={`${big(x.users)} users`} value={`${(100 - rate * 100).toFixed(2)}%`} valueSub="crash-free" frac={rate / maxRate} color={rate > 0.002 ? C.bad : "#e3a008"} tone={rate > 0.002 ? "bad" : undefined} />;
+          })
+        ) : (
+          <div className="py-3 text-[13px] text-ink-muted">No crash data from Firebase for this period.</div>
+        )}
+        {v ? (
+          <div className="mt-1 grid grid-cols-3 gap-2 border-t border-line py-3 text-center">
+            <div>
+              <div className="text-[16px] font-semibold tabular-nums text-ink">{inNum(v.D.crashes)}</div>
+              <div className="text-[11.5px] text-ink-muted">crashes, was {inNum(v.N.crashes)}</div>
+            </div>
+            <div>
+              <div className="text-[16px] font-semibold tabular-nums text-ink">{inNum(v.D.anrs)}</div>
+              <div className="text-[11.5px] text-ink-muted">freezes, was {inNum(v.N.anrs)}</div>
+            </div>
+            <div>
+              <div className="text-[16px] font-semibold tabular-nums text-ink">{v.rating.total?.toFixed(2) ?? "—"}★</div>
+              <div className="text-[11.5px] text-ink-muted">store rating</div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/* -------------------------------- engagement -------------------------------- */
+
+function EngagementCard({ r, L }: { r: AppReport; L: Labels }) {
+  const t = r.ga?.tot;
+  const { D, N } = r.w;
+  const mmss = (x: number) => `${Math.floor(x / 60)}m ${String(Math.round(x % 60)).padStart(2, "0")}s`;
+  const stat = (label: string, v: string, was: string | null, good: boolean | null) => (
+    <div key={label} className="min-w-0 rounded-lg bg-canvas px-3 py-2.5">
+      <div className="text-[12px] text-ink-muted">{label}</div>
+      <div className="mt-0.5 text-[17px] font-semibold tabular-nums text-ink">{v}</div>
+      {was ? <div className={cn("text-[11.5px]", good == null ? "text-ink-subtle" : good ? "text-emerald-700" : "text-red-700")}>was {was}</div> : null}
+    </div>
+  );
+  const tpp = t && t.D[0] ? t.D[2] / t.D[0] : null;
+  const tppN = t && t.N[0] ? t.N[2] / t.N[0] : null;
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <Head title="How people use it" q={`Firebase, ${L.D} compared with ${L.N}`} />
+      <div className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-surface p-3">
+        {stat("Time in app per person", tpp == null ? "—" : mmss(tpp), tppN == null ? null : mmss(tppN), tpp != null && tppN != null ? tpp >= tppN * 0.97 : null)}
+        {stat("Sessions per person", t && t.D[0] ? (t.D[3] / t.D[0]).toFixed(2) : "—", t && t.N[0] ? (t.N[3] / t.N[0]).toFixed(2) : null, t && t.N[0] && t.D[0] ? t.D[3] / t.D[0] >= (t.N[3] / t.N[0]) * 0.97 : null)}
+        {stat("New users", t ? big(t.D[1]) : "—", t ? big(t.N[1]) : null, t ? t.D[1] >= t.N[1] * 0.97 : null)}
+        {stat("Open it on a given day", D.mau ? `1 in ${Math.max(1, Math.round(D.mau / Math.max(1, dauOf(D))))}` : "—", N.mau ? `1 in ${Math.max(1, Math.round(N.mau / Math.max(1, dauOf(N))))}` : null, null)}
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------- sources --------------------------------- */
+
+function Sources({ r }: { r: AppReport }) {
+  const st = r.store!;
+  const max = Math.max(1, ...st.sources.map((x) => x.D[1]));
+  const rate = (x: [number, number]) => (x[1] ? (x[0] / x[1]) * 100 : null);
+  const terms = st.terms.slice(0, 5);
+  const tmax = Math.max(1, ...terms.map((t) => t.D[1]));
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <Head title="Where installs come from" q={`Play store listing, ${rangeLabel(st.win.D)}. The bar is visitors; the % is how many installed.`} />
+      <div className="rounded-xl border border-line bg-surface px-4 py-2">
+        {st.sources.map((x) => {
+          const rd = rate(x.D);
+          const rn = rate(x.N);
+          return <BarRow key={x.name} label={x.name} sub={`${big(x.D[1])} visitors`} value={rd == null ? "—" : `${rd.toFixed(0)}%`} valueSub={rn == null ? undefined : `was ${rn.toFixed(0)}%`} tone={rd != null && rn != null ? (rd < rn - 3 ? "bad" : rd > rn + 3 ? "good" : undefined) : undefined} frac={x.D[1] / max} color={C.users} />;
+        })}
+        {terms.length ? (
+          <div className="mt-1 border-t border-line pt-2">
+            <div className="pt-1 text-[12px] font-semibold text-ink-muted">Top searches</div>
+            {terms.map((t) => {
+              const rd = rate(t.D);
+              return <BarRow key={t.term} label={t.term} sub={`${big(t.D[1])} visitors`} value={rd == null ? "—" : `${rd.toFixed(0)}%`} frac={t.D[1] / tmax} color="#8fa6e6" />;
+            })}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
 /* -------------------------------- scorecard -------------------------------- */
@@ -156,111 +437,6 @@ function Scorecard({ r, L, Fn }: { r: AppReport; L: Labels; Fn: FnT }) {
     <div className="overflow-hidden rounded-xl border border-line bg-surface">
       <RTable size="w6" cols={scoreCols(L, r.win.current, !!r.win.forecast, r.money)} rows={rows} foot="Installs are compared per day: Play's install report arrives about 5 days late." />
     </div>
-  );
-}
-
-/* --------------------------------- timeline -------------------------------- */
-
-function Timeline({ r }: { r: AppReport }) {
-  const s = r.series;
-  const brk = r.findings.find((f) => f.day)?.day ?? null;
-  if (s.length < 7) return <Card><div className="text-[13px] text-ink-muted">Not enough days yet.</div></Card>;
-  const n = s.length;
-  const rels = [...r.releases].filter((x) => x.day >= s[0].d && x.day <= s[n - 1].d);
-  const idx = (d: string) => s.findIndex((p) => p.d >= d);
-  const hasNewSubs = r.money && s.some((p) => p.newSubs != null && p.newSubs > 0);
-  const lines: { title: string; note: string; pick: (p: SeriesPoint) => number | null; fmt: (x: number) => string; line?: boolean }[] = r.money
-    ? [
-        { title: "Ad earnings a day", note: "AdMob", pick: (p) => p.ads ?? null, fmt: (x) => rupeesShort(x) },
-        hasNewSubs
-          ? { title: "New subscriptions a day", note: "Play, all plans", pick: (p) => p.newSubs ?? null, fmt: (x) => inNum(x) }
-          : { title: "Subscriptions a day", note: "after the store fee", pick: (p) => p.sub ?? null, fmt: (x) => rupeesShort(x) },
-        { title: "Daily users", note: "Firebase", pick: (p) => p.dau, fmt: (x) => (x >= 1000 ? `${(x / 1000).toFixed(0)}K` : inNum(x)), line: true },
-      ]
-    : [
-        { title: "Ads per user a day", note: "ads shown ÷ daily users", pick: (p) => p.ipu, fmt: (x) => x.toFixed(1) },
-        { title: "Daily users", note: "Firebase", pick: (p) => p.dau, fmt: (x) => (x >= 1000 ? `${(x / 1000).toFixed(0)}K` : inNum(x)), line: true },
-        { title: "Day-1 retention", note: "%", pick: (p) => p.d1, fmt: (x) => `${x.toFixed(0)}%`, line: true },
-      ];
-  const bi = brk ? idx(brk) : -1;
-  const level = (pick: (p: SeriesPoint) => number | null, from: number, to: number) => {
-    const v = s.slice(Math.max(0, from), Math.max(0, to)).map(pick).filter((x): x is number => x != null);
-    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-  };
-  const W = 1000;
-  const H = 110;
-  const bw = W / n;
-  const x = (i: number) => i * bw + bw / 2;
-  return (
-    <Card title="Day by day" sub={`${dayLabel(s[0].d)} – ${dayLabel(s[n - 1].d)}, one bar per day. Dashed lines are this app's releases from the release log.${brk ? " Red: from the day it broke." : ""}`}>
-      <div className="ins-cq">
-        <div className="ins-tl">
-          <span className="ins-gap" />
-          <span />
-          <div className="relative h-5">
-            {rels.map((rel) => {
-              const i = idx(rel.day);
-              if (i < 0) return null;
-              const bad = brk != null && rel.day <= brk && (Date.parse(brk) - Date.parse(rel.day)) / 86_400_000 <= 5;
-              return (
-                <span key={rel.id} className={cn("ins-mk absolute top-0 -translate-x-1/2 whitespace-nowrap rounded px-1.5 text-[10.5px] font-semibold", bad ? "ins-mk-bad bg-red-50 text-red-700" : "bg-violet-50 text-violet-700")} style={{ left: `${((i + 0.5) / n) * 100}%` }}>
-                  {rel.version}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-        {lines.map((ln) => {
-          const vals = s.map(ln.pick);
-          const max = Math.max(1, ...vals.map((v) => v ?? 0)) * 1.1;
-          const pre = bi > 0 ? level(ln.pick, bi - 7, bi) : null;
-          const post = bi > 0 ? level(ln.pick, bi, n) : null;
-          return (
-            <div key={ln.title} className="ins-tl mt-4">
-              <div className="ins-tlt min-w-0">
-                <div className="text-[12.5px] font-semibold text-ink">{ln.title}</div>
-                <div className="mt-0.5 text-[11.5px] leading-snug text-ink-subtle">
-                  {pre != null && post != null ? `${ln.fmt(pre)} → ${ln.fmt(post)} a day around ${dayLabel(brk!)}` : ln.note}
-                </div>
-              </div>
-              <div className="flex flex-col justify-between text-right text-[10.5px] text-ink-subtle" style={{ height: H }}>
-                <span>{ln.fmt(max / 1.1)}</span>
-                <span>0</span>
-              </div>
-              <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={ln.title}>
-                <line x1={0} y1={H - 0.5} x2={W} y2={H - 0.5} stroke="currentColor" className="text-line" vectorEffect="non-scaling-stroke" />
-                {ln.line ? (
-                  <polyline fill="none" stroke="currentColor" className="text-ink-muted" strokeWidth={2} vectorEffect="non-scaling-stroke" points={vals.map((v, i) => (v == null ? null : `${x(i)},${H - (v / max) * H}`)).filter(Boolean).join(" ")} />
-                ) : (
-                  vals.map((v, i) => {
-                    const h = v == null ? 0 : Math.max(1, (v / max) * H);
-                    return <rect key={i} x={i * bw + bw * 0.12} y={H - h} width={bw * 0.76} height={h} fill={bi >= 0 && i >= bi ? "#d92d20" : "#2f5bd3"} />;
-                  })
-                )}
-                {rels.map((rel) => {
-                  const i = idx(rel.day);
-                  return i < 0 ? null : <line key={rel.id} x1={x(i)} y1={0} x2={x(i)} y2={H} stroke={brk && rel.day <= brk && (Date.parse(brk) - Date.parse(rel.day)) / 86_400_000 <= 5 ? "#d92d20" : "#9b72cb"} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />;
-                })}
-              </svg>
-            </div>
-          );
-        })}
-        <div className="ins-tl">
-          <span className="ins-gap" />
-          <span />
-          <div className="mt-1.5 flex justify-between text-[11px] text-ink-subtle">
-            <span>{dayLabel(s[0].d)}</span>
-            <span>{dayLabel(s[Math.floor(n / 2)].d)}</span>
-            <span>{dayLabel(s[n - 1].d)}</span>
-          </div>
-        </div>
-      </div>
-      {rels.length ? (
-        <div className="mt-3 text-xs text-ink-muted">
-          Releases: {rels.map((x) => `${x.version} ${dayLabel(x.day)}`).join(" · ")}
-        </div>
-      ) : null}
-    </Card>
   );
 }
 
