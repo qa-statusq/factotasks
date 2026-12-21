@@ -17,6 +17,7 @@ function titleFor(pathname: string): string {
   if (pathname.startsWith("/apps/")) return "App";
   if (pathname.startsWith("/apps")) return "Apps";
   if (pathname.startsWith("/releases")) return "Releases";
+  if (pathname.startsWith("/insights")) return "Insights";
   if (pathname.startsWith("/approvals")) return "Approvals";
   if (pathname.startsWith("/meetings/")) return "Meeting";
   if (pathname.startsWith("/meetings")) return "Meetings";

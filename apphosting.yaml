@@ -104,6 +104,24 @@ env:
       - RUNTIME
   - variable: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
     secret: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
+  # Insights: reads the revenue ledger with the ledger's OWN secrets (same project, not FACTOTASKS_-prefixed;
+  # access granted to this backend 2026-12-21). The OAuth client id is public.
+  - variable: FIREBASE_ADMIN_CREDENTIALS
+    secret: FIREBASE_ADMIN_CREDENTIALS
+    availability:
+      - RUNTIME
+  - variable: CREDENTIALS_KEY
+    secret: CREDENTIALS_KEY
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_OAUTH_CLIENT_SECRET
+    secret: GOOGLE_OAUTH_CLIENT_SECRET
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_OAUTH_CLIENT_ID
+    value: 38076246556-35lk4a7q70lqfdhdf6f2cok0umcr6vuo.apps.googleusercontent.com
+    availability:
+      - RUNTIME
   # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
   # the admin account is created once (locally via `npm run create-admin`, or the
   # first sign-in bootstrap), after which they are not needed anywhere.
