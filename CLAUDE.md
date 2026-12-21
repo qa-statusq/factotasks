@@ -240,11 +240,11 @@ T-n"; app groups show the next
   dates and notes still save at once. Approvals lists each in full (fields, every task with description + status; edits as
   adds / takes out); approve runs `createRelease` / `setReleaseTasks` as an admin's own save (claimed by deleting the row, put
   back if it fails); send back / withdraw drop it. Without 067 the older path applies (below).
-- Task edit requests (068, `lib/task-edits.ts`, `/api/task-edits`): under any approval policy but "none" a MEMBER's edit of a task
-  (any field, apps, people) goes to `task_edit_requests` (one per task, a newer edit merges in; only fields that really differ are
-  kept) and the task stays as it is. Approvals and the task page show each field Now → Asked for (`components/edit-changes.tsx`
-  ChangeTable, names resolved); approve replays it as the admin's save (`applyTaskEdit`, same code as a direct save), row claimed by
-  delete and put back on failure. A member may ask to move a set due date (saved at once it stays admin-only). Without 068: saved at once.
+- Task edit requests (068, `lib/task-edits.ts`, `/api/task-edits`): a MEMBER's task edit saves at once (title, description, apps,
+  people…); only moving or clearing a due date that is already set goes to `task_edit_requests` (under any approval policy but
+  "none"; with "none", or without 068, it is refused). The rest of the same edit still saves. Approvals and the task page show
+  Now → Asked for (`components/edit-changes.tsx` ChangeTable); approve replays it as the admin's save (`applyTaskEdit`), row claimed
+  by delete and put back on failure. (Before 2026-12-21 every member edit waited; older requests still decide the same way.)
 - Team features (069 `job_claim`, `standups`, `store_reviews`, `app_vitals`, `releases.vitals_alerted_at`, `share_links`):
   - The assistant is called **Jugnu** (जुगनू, firefly; `components/jugnu.tsx`: `JUGNU` name + `JugnuAvatar` — gradient badge with a face, blinks, eyes follow the pointer, looks around while thinking, smiles/hops on an answer, pulsing tail light; `.jugnu-*` CSS). Waiting = a checklist of steps worded from the question (tasks / meetings / recordings / chat / releases; random phrasings), a seconds counter after 5 s, shimmer lines; answers write in word by word (`RevealText`, once per turn).
   - Ask (`components/ask-panel.tsx`, `AskPanelHost` in the shell): Jugnu peeking in from the right edge of every page (half his face, blinking; hover / focus slides

@@ -148,13 +148,14 @@ function TaskScreen({ task, cacheKey }: { task: TaskDetail; cacheKey: string }) 
       setEditing(false);
       return null;
     }
-    const { ok, data } = await postJson<{ task?: TaskDetail; error?: string; pending?: boolean }>(cacheKey, changed, "PATCH");
+    const { ok, data } = await postJson<{ task?: TaskDetail; error?: string; pending?: boolean; saved?: boolean }>(cacheKey, changed, "PATCH");
     if (!ok) return data?.error || "Couldn't save the task.";
-    // A member's edit waits for an admin (068): the task stays as it is meanwhile.
+    // A member moving a set due date: that part waits for an admin; the rest of the edit is saved.
     if (data?.pending) {
-      toast("Sent for approval", "info", "An admin will see each change (now → asked for). The task updates once they approve.");
+      toast(data.saved ? "Saved; due date sent for approval" : "Due date sent for approval", "info", "An admin sees the date now → asked for. It changes once they approve.");
       setEditing(false);
       mutate(cacheKey);
+      if (data.saved) refreshTaskViews();
       mutate("/api/notifications?limit=1");
       return null;
     }

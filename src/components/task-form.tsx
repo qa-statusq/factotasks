@@ -306,7 +306,7 @@ export function TaskFormSheet({
     prune(targets.length ? targets : ids.map((app_id) => ({ app_id, platform: "android" as const })));
   };
   const [due, setDue] = useState(initial?.due_date ?? "");
-  // A member's edit goes to an admin for approval (068) — then the due date may be asked for too.
+  // A member's edit saves at once; only moving a due date that is set goes to an admin (068).
   const editAsks = useNeedsApproval() && mode === "edit";
   // Saved at once, a due date, once set, is the admins' to move (the server enforces it too): members may add one, not change it.
   const dueLocked = mode === "edit" && !!initial?.due_date && me?.role !== "admin" && !editAsks;
@@ -483,7 +483,7 @@ export function TaskFormSheet({
         </Button>
       )}
       <Button onClick={() => void run("primary")} disabled={!!busy}>
-        {busy === "primary" ? <Spinner /> : mode === "create" ? "Create task" : editAsks ? "Send for approval" : "Save changes"}
+        {busy === "primary" ? <Spinner /> : mode === "create" ? "Create task" : "Save changes"}
       </Button>
     </div>
   );
@@ -491,7 +491,7 @@ export function TaskFormSheet({
   return (
     <Sheet
       title={mode === "create" ? "New task" : "Edit task"}
-      description={mode === "create" ? "Describe the work, pick where it ships and who's on it." : editAsks ? "Your changes go to an admin for approval; the task stays as it is until they approve. Status is changed from the task page." : "Status is changed from the task page, not here."}
+      description={mode === "create" ? "Describe the work, pick where it ships and who's on it." : "Status is changed from the task page, not here."}
       onClose={close}
       footer={footer}
     >
@@ -558,7 +558,7 @@ export function TaskFormSheet({
         </Field>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Due date" hint={dueLocked ? "Set — only an admin can change it." : undefined}>
+          <Field label="Due date" hint={dueLocked ? "Set — only an admin can change it." : editAsks && !!initial?.due_date && me?.role !== "admin" ? "A new date goes to an admin for approval." : undefined}>
             {dueLocked ? <Input value={prettyDate(due)} readOnly disabled aria-readonly title="Only an admin can change the due date once it is set" /> : <DateInput value={due} onChange={setDue} />}
           </Field>
           <Field label="Estimate (hours)">

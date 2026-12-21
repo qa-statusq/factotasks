@@ -146,13 +146,12 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const b = await readJsonObject(req);
   const v = taskPatch(b, true);
   if ("error" in v) return fail(v.error);
-  // A member's edit waits for an admin under any approval policy but "none" (068).
-  const asks = u.role !== "admin" && (await getSettings(true)).approval_policy.mode !== "none";
-  // Saved at once, a due date, once set, is the admins' to move: a member may add one to a task
-  // that has none, never change or clear it. (Resending the same date is fine.) As a request, an admin decides.
-  if (!asks && u.role !== "admin" && "due_date" in v.patch && own.due_date && v.patch.due_date !== own.due_date) {
-    return fail("Only an admin can change the due date once it is set", 403);
-  }
+  // A member's edit saves at once. Only moving or clearing a due date that is already set is the
+  // admins' call: under any approval policy but "none" it goes to them as a request (068); with
+  // "none" it is refused. Adding a due date to a task that has none saves at once.
+  const movesDue = u.role !== "admin" && "due_date" in v.patch && !!own.due_date && v.patch.due_date !== own.due_date;
+  const asks = movesDue && (await getSettings(true)).approval_policy.mode !== "none";
+  if (movesDue && !asks) return fail("Only an admin can change the due date once it is set", 403);
   if (Object.keys(v.patch).length === 0 && !v.assignees) return fail("Nothing to update");
   if (!(await canSeeTask(u, id))) return fail("Task not found", 404);
   if (v.patch.series_id && !(await canAccessSeries(u, v.patch.series_id))) return fail("You can attach a task only to a meeting series you take part in");
@@ -173,26 +172,31 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const refErr = await validateTaskRefs(v.patch, v.assignees, { id }, await visibleAppIds(u));
   if (refErr) return fail(refErr);
 
+  // The due-date move becomes a request; everything else in the edit saves now.
+  let duePending = false;
   if (asks) {
     try {
-      const waiting = await fileTaskEdit(u, id, own, v.patch, v.assignees, cleanText(b.note, LIMITS.note) || null);
-      if (!waiting) return fail("Nothing to update");
-      return memberJson(u, { task: await loadCard(id), pending: true, fields: waiting });
+      duePending = (await fileTaskEdit(u, id, own, { due_date: v.patch.due_date }, undefined, cleanText(b.note, LIMITS.note) || null)) > 0;
     } catch (e) {
       if (!editsMissing(e)) return serverError(e);
-      // Without 068: saved at once, as before.
+      return fail("Only an admin can change the due date once it is set", 403); // without 068
     }
+    delete v.patch.due_date;
   }
 
-  let card: TaskCard | null;
-  let fields: string[];
-  try {
-    ({ card, fields } = await applyTaskEdit(u, id, own, v.patch, v.assignees));
-  } catch (e) {
-    // A part of the edit that failed must not come back as saved.
-    return serverError(e);
+  let card: TaskCard | null = null;
+  let fields: string[] = [];
+  if (Object.keys(v.patch).length > 0 || v.assignees) {
+    try {
+      ({ card, fields } = await applyTaskEdit(u, id, own, v.patch, v.assignees));
+    } catch (e) {
+      // A part of the edit that failed must not come back as saved.
+      return serverError(e);
+    }
+    after(() => logActivity({ action: "task.update", entityType: "task", entityId: id, summary: `Edited ${taskRef(own.number)} (${fields.join(", ")})`, metadata: { number: own.number } }));
   }
-  after(() => logActivity({ action: "task.update", entityType: "task", entityId: id, summary: `Edited ${taskRef(own.number)} (${fields.join(", ")})`, metadata: { number: own.number } }));
+  if (duePending) return memberJson(u, { task: card ?? (await loadCard(id)), pending: true, saved: fields.length > 0 });
+  if (!fields.length) return fail("Nothing to update");
   return memberJson(u, { task: card });
 }
 
