@@ -7,6 +7,7 @@ import { cleanLine, isUuid } from "@/lib/validate";
 import { renameFile, deleteFile, unshareFile } from "@/lib/google-drive";
 import { loadRecording, loadShares, canManage, publicRecording, recordingFileName } from "@/lib/recordings";
 import { canAccessRecording, canKeepUploading } from "@/lib/series-access";
+import { clipFilesOf } from "@/lib/clips";
 
 export const dynamic = "force-dynamic";
 
@@ -80,8 +81,11 @@ async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ i
       return storageFail(e, "Couldn't delete the recording");
     }
   }
+  // (071) Its public clips go with it: the rows cascade, their files are removed after.
+  const clipFiles = await clipFilesOf([id]);
   const { error } = await getSupabase().from("meeting_recordings").delete().eq("id", id);
   if (error) return serverError(error);
+  if (clipFiles.length) after(() => Promise.all(clipFiles.map((f) => deleteFile(f).catch((e) => console.error("[storage] clip:", e)))));
   after(() => logActivity({ action: "meeting.record", entityType: "meeting", entityId: rec.meeting_id, summary: `Recording deleted: “${rec.name}”` }));
   return ok();
 }

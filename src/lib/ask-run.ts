@@ -300,8 +300,19 @@ export async function runMessages(sb: Sb, u: SessionUser, p: AskPlan, today: str
 export type RecRow = { id: string; name: string; meeting_id: string | null; created_at: string; meeting: { id: string; title: string; held_at: string; series_id: string | null } | { id: string; title: string; held_at: string; series_id: string | null }[] | null };
 const REC_COLS = "id, name, meeting_id, created_at, meeting:meetings(id, title, held_at, series_id)";
 
-/** The recordings the asker may open (the Recordings screen's rule): admins all; members their meetings'. */
-export async function visibleRecordings(sb: Sb, u: SessionUser): Promise<RecRow[]> {
+/** The recordings the asker may open (the Recordings screen's rule): admins all; members their meetings'. `ids` = only among these. */
+export async function visibleRecordings(sb: Sb, u: SessionUser, ids?: string[]): Promise<RecRow[]> {
+  if (ids) {
+    const { data, error } = await sb.from("meeting_recordings").select(REC_COLS).eq("status", "ready").in("id", ids);
+    if (error) throw error;
+    const rows = (data ?? []) as unknown as RecRow[];
+    if (u.role === "admin" || !rows.length) return rows;
+    const [series, oneTime] = await Promise.all([memberSeriesIds(u.uid), memberMeetingIds(u.uid)]);
+    return rows.filter((r) => {
+      const m = Array.isArray(r.meeting) ? r.meeting[0] : r.meeting;
+      return !!m && (m.series_id ? series.includes(m.series_id) : oneTime.includes(m.id));
+    });
+  }
   if (u.role === "admin") {
     const { data, error } = await sb.from("meeting_recordings").select(REC_COLS).eq("status", "ready").order("created_at", { ascending: false }).limit(300);
     if (error) throw error;

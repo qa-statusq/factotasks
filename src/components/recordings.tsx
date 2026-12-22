@@ -25,6 +25,7 @@ import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, Ico
 import type { Recording, RecordingShare, RecordingTopic, RecordingTranscript } from "@/lib/types";
 import { clockLabel, rankByTopic, topicTerms, type AskResult } from "@/lib/ask";
 import { timeoutSignal, copyText } from "@/lib/compat";
+import { shareMoment, ShareMomentButton, useCanShareMoments } from "@/components/share-moment";
 
 /** The recordings of one meeting (sidebar card) or of every meeting (the Recordings screen). */
 export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: { recordings: Recording[]; cacheKey: string; showMeeting?: boolean; emptyText?: string }) {
@@ -232,8 +233,15 @@ export async function prepareRecording(id: string): Promise<boolean> {
  * background while it plays; then the player switches over to that version
  * without losing the place (or the play / pause state).
  */
-function MediaPlayer({ r, start = 0, seek }: { r: Recording; start?: number; seek?: { t: number; n: number } | null }) {
+export function MediaPlayer({ r, start = 0, seek, onTime }: { r: Recording; start?: number; seek?: { t: number; n: number } | null; onTime?: (sec: number) => void }) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  // The Share sheet opened over it: two videos never talk at once.
+  useEffect(() => {
+    const quiet = () => ref.current?.pause();
+    window.addEventListener("ft:share-moment", quiet);
+    return () => window.removeEventListener("ft:share-moment", quiet);
+  }, []);
+  const time = (e: React.SyntheticEvent<HTMLMediaElement>) => onTime?.(Math.floor(e.currentTarget.currentTime));
   const started = useRef(false);
   // A topic picked in the list: jump there and play.
   useEffect(() => {
@@ -288,10 +296,10 @@ function MediaPlayer({ r, start = 0, seek }: { r: Recording; start?: number; see
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ink text-on-ink">
             <IconMic size={24} />
           </span>
-          <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onLoadedMetadata={onLoaded} className="w-full" />
+          <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onLoadedMetadata={onLoaded} onTimeUpdate={time} className="w-full" />
         </div>
       ) : (
-        <video ref={ref} key={src} src={src} controls autoPlay={!rev} playsInline preload="metadata" onLoadedMetadata={onLoaded} className="aspect-video w-full rounded-lg bg-black" />
+        <video ref={ref} key={src} src={src} controls autoPlay={!rev} playsInline preload="metadata" onLoadedMetadata={onLoaded} onTimeUpdate={time} className="aspect-video w-full rounded-lg bg-black" />
       )}
       {preparing && (
         <p className="flex items-center gap-2 text-[12px] text-ink-subtle" role="status">
@@ -327,6 +335,7 @@ export function PlayerSheet({ r, onClose, start }: { r: Recording; onClose: () =
 function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
   const { isAdmin } = useSession();
   const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
+  const [at, setAt] = useState(Math.floor(start ?? 0));
   // (065) The storage cleanup removed the video: the topics stay (their times can't be played).
   const gone = r.status === "ready" && !r.drive_file_id;
   return (
@@ -346,10 +355,32 @@ function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => v
           </p>
         </div>
       ) : (
-        <MediaPlayer r={r} start={start} seek={seek} />
+        <>
+          <MediaPlayer r={r} start={start} seek={seek} onTime={setAt} />
+          {r.status === "ready" && <ShareBar r={r} at={at} />}
+        </>
       )}
       <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} />
     </Sheet>
+  );
+}
+
+/** Where the player is now, and sharing from there. */
+function ShareBar({ r, at }: { r: Recording; at: number }) {
+  const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(r.transcript_status === "done" ? `/api/recordings/${r.id}/transcript` : null);
+  const can = useCanShareMoments();
+  if (!can) return null;
+  const topic = (data?.transcript?.topics ?? []).filter((t) => t.at <= at + 3).sort((a, b) => b.at - a.at)[0]?.topic ?? null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-canvas px-3 py-2.5">
+      <p className="min-w-0 flex-1 basis-48 break-words text-[13px] leading-snug text-ink-muted">
+        You are at <b className="font-semibold tabular-nums text-ink">{clockLabel(at)}</b>
+        {topic ? `, ${topic}` : ""}
+      </p>
+      <Button size="sm" variant="secondary" onClick={() => shareMoment({ recordingId: r.id, at, title: topic ?? (r.meeting?.title || recordingLabel(r)) })}>
+        <IconSend size={13} /> Share from {clockLabel(at)}
+      </Button>
+    </div>
   );
 }
 
@@ -405,14 +436,14 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
       ) : null}
       <ul className="scroll-quiet flex max-h-[38vh] flex-col overflow-y-auto rounded-lg border border-line/70">
         {shown.map((t) => (
-          <li key={`${t.at}-${t.topic}`} className="border-b border-line/60 last:border-b-0">
+          <li key={`${t.at}-${t.topic}`} className={cn("flex items-start border-b border-line/60 last:border-b-0", at === t.at && "bg-ink/[0.05]")}>
             <button
               type="button"
               onClick={() => {
                 setAt(t.at);
                 onPick(Math.max(0, t.at - 3));
               }}
-              className={cn("flex w-full items-start gap-3 px-3 py-2 text-left transition-colors hover:bg-ink/[0.04]", at === t.at && "bg-ink/[0.05]")}
+              className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-left transition-colors hover:bg-ink/[0.04]"
             >
               <span className="mt-px w-[52px] shrink-0 rounded-md bg-ink/[0.06] py-0.5 text-center text-[12px] font-semibold tabular-nums text-ink">{clockLabel(t.at)}</span>
               <span className="min-w-0 flex-1">
@@ -420,6 +451,7 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
                 <span className="block text-[12px] leading-snug text-ink-muted">{t.said}</span>
               </span>
             </button>
+            {!!r.drive_file_id && <ShareMomentButton m={{ recordingId: r.id, at: t.at, title: t.topic }} className="my-2 mr-2.5" />}
           </li>
         ))}
       </ul>

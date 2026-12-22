@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { useModalChrome } from "@/components/ui/use-modal-chrome";
 import { cn } from "@/lib/cn";
 import { RichText } from "@/components/ui/rich-text";
+import { ChatMoment } from "@/components/chat/moment-card";
+import { flatBody, momentIn } from "@/lib/chat/moment";
 import { useDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { IconAlert, IconChat, IconCopy, IconEdit, IconFile, IconInfo, IconPin, IconPlay, IconRefresh, IconReply, IconTasks, IconTrash, IconX, IconMore } from "@/components/ui/icons";
@@ -50,7 +52,7 @@ export interface MessageActions {
 /** The short line for a quoted message: its text, or what it carried. */
 export function quoteText(q: { body: string; deleted: boolean; files: number; mime: string | null }): string {
   if (q.deleted) return "Message deleted";
-  if (q.body.trim()) return q.body.replace(/s+/g, " ").trim();
+  if (q.body.trim()) return flatBody(q.body);
   if (!q.files) return "Message";
   if (q.mime?.startsWith("audio/")) return "🎤 Voice note";
   if (q.mime?.startsWith("image/")) return q.files > 1 ? `📷 ${q.files} photos` : "📷 Photo";
@@ -200,6 +202,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const emoji = !deleted && isOnlyEmoji(m.body) && !m.attachments.length;
   const member = m.sender_id ? a.members.get(m.sender_id) : undefined;
   const marks = mentionMarks(m, a.members, a.meId);
+  const moment = deleted ? null : momentIn(m.body);
 
   const body = deleted ? (
     <p className="text-[13.5px] italic text-ink-subtle">Message deleted</p>
@@ -210,8 +213,13 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
         (emoji ? (
           <p className="text-[34px] leading-tight">{m.body}</p>
         ) : (
-          <RichText text={m.body} highlight={marks} className="text-[14.5px] leading-[1.5]" />
+          (moment ? moment.note : m.body) && <RichText text={moment ? moment.note : m.body} highlight={marks} className="text-[14.5px] leading-[1.5]" />
         ))}
+      {moment && (
+        <div className={cn(moment.note && "mt-1.5")}>
+          <ChatMoment m={moment} />
+        </div>
+      )}
       {m.attachments.length > 0 && <Files chatId={a.chatId} m={m} onOpen={a.onOpenFile} mine={mine} />}
     </>
   );
@@ -286,7 +294,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
   const after = (
     <>
       {!deleted && m.task_numbers.length > 0 && <TaskCards numbers={m.task_numbers} mine={mine} />}
-      {!deleted && !inThread && a.onSuggestTask && <TaskSuggestChip m={m} members={a.members} meId={a.meId} mine={mine} onSuggest={a.onSuggestTask} />}
+      {!deleted && !moment && !inThread && a.onSuggestTask && <TaskSuggestChip m={m} members={a.members} meId={a.meId} mine={mine} onSuggest={a.onSuggestTask} />}
       {m.reactions.length > 0 && <Reactions m={m} a={a} mine={mine} />}
       {!inThread && m.reply_count > 0 && a.onReply && (
         <button type="button" onClick={() => a.onReply?.(m)} className={cn("mt-1 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] font-semibold text-brand-700 hover:bg-surface", mine && "self-end")}>
@@ -701,7 +709,7 @@ export function PendingRow({ p, chatId, members, meId }: { p: PendingMessage; ch
       <div className="flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
         <div className={cn("rounded-[18px_18px_6px_18px] px-3.5 py-2", MINE_BUBBLE, !failed && "opacity-70", failed && "ring-2 ring-red-400")}>
           {p.reply_to && <QuoteBlock q={p.reply_to} a={{ members: members ?? new Map(), meId: meId ?? null }} mine />}
-          {p.body && <RichText text={p.body} className="text-[14.5px] leading-[1.5]" />}
+          {p.body && <RichText text={momentIn(p.body) ? flatBody(p.body) : p.body} className="text-[14.5px] leading-[1.5]" />}
           {p.files.length > 0 && <p className={cn("text-[12.5px] text-ink-muted", p.body && "mt-1")}>{p.files.length === 1 ? p.files[0].file_name : `${p.files.length} files`}</p>}
         </div>
         {failed ? (

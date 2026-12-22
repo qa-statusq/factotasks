@@ -5,6 +5,7 @@ import { getSupabase } from "@/lib/supabase";
 import { pushToUsers } from "@/lib/push";
 import { logError } from "@/lib/error-log";
 import type { ChatEvent, ChatMessage, ChatRole } from "@/lib/chat/types";
+import { flatBody } from "@/lib/chat/moment";
 
 /**
  * Chat on the server: who may see a chat, live delivery to members' private channels, and the push
@@ -203,7 +204,7 @@ export async function notifyMessage(chatId: string, chatTitle: string, kind: Cha
       })
       .map((m) => m.user_id as string);
     if (!to.length) return;
-    const text = msg.body.trim() ? msg.body.replace(/\s+/g, " ").trim() : msg.attachments.length ? (msg.attachments.length === 1 ? "Sent a file" : `Sent ${msg.attachments.length} files`) : "";
+    const text = msg.body.trim() ? flatBody(msg.body) : msg.attachments.length ? (msg.attachments.length === 1 ? "Sent a file" : `Sent ${msg.attachments.length} files`) : "";
     const preview = text.length > 120 ? `${text.slice(0, 119)}…` : text;
     await pushToUsers(to, {
       title: thread ? `${senderName} replied in a thread${kind === "dm" ? "" : ` · ${chatTitle}`}` : kind === "dm" ? senderName : `${chatTitle} · ${senderName}`,
@@ -301,7 +302,7 @@ export async function notifyReaction(chatId: string, msg: ChatMessage, reactorId
     if (u?.is_active === false || !chatOpenTo(chat_access, u?.role ?? "member")) return;
     if (member.notify === "none" || (member.muted_until && (member.muted_until as string) > now)) return;
     const who = [reactor?.first_name, reactor?.last_name].filter(Boolean).join(" ").trim() || reactor?.email?.split("@")[0] || "Someone";
-    const text = msg.body.replace(/\s+/g, " ").trim() || "your message";
+    const text = flatBody(msg.body) || "your message";
     const quote = text.length > 120 ? `${text.slice(0, 119)}…` : text;
     const where = chat?.kind === "dm" || !chat?.title ? "" : ` · ${chat.title}`;
     await pushToUsers([author], {

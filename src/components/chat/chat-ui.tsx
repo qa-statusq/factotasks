@@ -7,6 +7,7 @@ import { iconSrc } from "@/components/ui/task-chips";
 import { nameInitials } from "@/lib/name";
 import { dateTimeParts } from "@/lib/time";
 import type { ChatMember, ChatMessage, ChatSummary } from "@/lib/chat/types";
+import { flatBody } from "@/lib/chat/moment";
 
 /** India-time day key ("2026-12-07") — chat dividers and "Today" follow the panel's one clock. */
 let dayFmt: Intl.DateTimeFormat | null = null;
@@ -86,7 +87,7 @@ export function previewText(c: ChatSummary, meId: string | null, nameOf: (id: st
   if (!m) return c.kind === "app" ? "App group — say hello" : c.kind === "group" ? "Group created" : "Say hello";
   if (m.kind === "system") return m.body;
   if (m.deleted) return "Message deleted";
-  const text = m.body.replace(/\s+/g, " ").trim() || (m.files === 1 ? "Sent a file" : m.files > 1 ? `Sent ${m.files} files` : "");
+  const text = flatBody(m.body) || (m.files === 1 ? "Sent a file" : m.files > 1 ? `Sent ${m.files} files` : "");
   const who = m.sender_id === meId ? "You" : c.kind === "dm" ? "" : nameOf(m.sender_id);
   return who ? `${who}: ${text}` : text;
 }

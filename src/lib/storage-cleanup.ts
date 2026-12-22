@@ -12,6 +12,7 @@ import { istDate } from "@/lib/time";
 import { istToday } from "@/lib/ist";
 import { taskRef } from "@/lib/domain";
 import { recordingLabel } from "@/lib/recordings";
+import { CLIPS_FOLDER, clipsMissing } from "./clips";
 
 /**
  * Storage cleanup (065, Settings -> Storage). Nothing is removed while it is off. When on, the
@@ -226,12 +227,16 @@ export async function findOrphans(now: Date): Promise<{ orphans: Orphan[]; scann
   await read("meeting_attachments", ["drive_file_id", "preview_file_id"]);
   await read("chat_attachments", ["drive_file_id", "preview_file_id"]);
   await read("meeting_recordings", ["drive_file_id"]);
+  // (071) Public clips. Before the migration there is no table and no folder: nothing to look at.
+  const clips = await sb.from("recording_clips").select("id").limit(1);
+  if (clips.error && !clipsMissing(clips.error)) throw new Error(`Reading recording_clips: ${clips.error.message}`);
+  if (!clips.error) await read("recording_clips", ["drive_file_id"]);
 
   const root = driveRootId();
   const places: { id: string; where: string; only?: (f: ListedFile) => boolean }[] = [];
   // Recordings are written at the drive's root, where people may keep their own files too: only audio / video there.
   if (root) places.push({ id: root, where: "Recordings", only: (f) => /^(video|audio)\//.test(f.mimeType) });
-  for (const name of [ATTACHMENTS_FOLDER, MEETING_FILES_FOLDER, CHAT_FILES_FOLDER, PREVIEWS_FOLDER]) {
+  for (const name of [ATTACHMENTS_FOLDER, MEETING_FILES_FOLDER, CHAT_FILES_FOLDER, PREVIEWS_FOLDER, ...(clips.error ? [] : [CLIPS_FOLDER])]) {
     const id = await findFolder(name);
     if (id) places.push({ id, where: name });
   }

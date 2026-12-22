@@ -39,6 +39,7 @@ import { QuickChatDock } from "@/components/chat/quick-chat";
 import { ChatSearchHost } from "@/components/chat/quick-switcher";
 import { AskPanelHost } from "@/components/ask-panel";
 import { MomentPlayerHost } from "@/components/moment-player";
+import { ShareMomentHost } from "@/components/share-moment";
 import { TaskPeekHost } from "@/components/task-peek";
 import { Glide } from "@/components/ui/motion";
 import { SectionTabs, inGroup } from "@/components/section-tabs";
@@ -596,6 +597,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ChatSearchHost />
       <AskPanelHost />
       <MomentPlayerHost />
+      <ShareMomentHost />
       <TaskPeekHost />
       {chatOn && <QuickChatDock />}
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>

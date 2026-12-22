@@ -7,6 +7,7 @@ import { advanceIdle, indexOldTopics } from "@/lib/transcript/run";
 import { withErrors } from "@/lib/api";
 import { runWeeklyDigest, type DigestResult } from "@/lib/app-digest";
 import { retryReleaseMails } from "@/lib/release-mail";
+import { removeEndedClips } from "@/lib/clips";
 import { runStorageCleanup, type CleanupRunResult } from "@/lib/storage-cleanup";
 import { runStandup, type StandupRunResult } from "@/lib/standup";
 import { runStoreQuality, type SyncResult } from "@/lib/store-quality";
@@ -74,9 +75,11 @@ async function handleGET(req: NextRequest) {
     });
     // Storage cleanup (Settings -> Storage): once a night between 01:00 and 07:00 IST, only when turned on.
     const storage: CleanupRunResult | null = dryRun ? null : await runStorageCleanup(Math.min(Date.now() + 90_000, started + 200_000)).catch((e) => (console.error("[cron] storage cleanup:", e), null));
+    // Public clips whose link ended or was turned off: their files go.
+    const clipsRemoved = dryRun ? 0 : await removeEndedClips().catch((e) => (console.error("[cron] public clips:", e), 0));
     // Release emails that failed or never went out (a crash after the release) — retried here.
     const releaseMails = dryRun ? 0 : await retryReleaseMails(started + 290_000).catch((e) => (console.error("[cron] release emails:", e), 0));
-    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest, release_mails: releaseMails, storage, standup, quality });
+    return NextResponse.json({ ok: true, dryRun, ...result, meetings_created: meetings?.created.length ?? 0, transcript_units: transcriptUnits, topic_parts: topicParts, digest, release_mails: releaseMails, storage, clips_removed: clipsRemoved, standup, quality });
   } catch (e) {
     console.error("[cron] store check:", e);
     return NextResponse.json({ error: "Store check failed" }, { status: 500 });

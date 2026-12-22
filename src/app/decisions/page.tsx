@@ -12,6 +12,7 @@ import { istDate } from "@/lib/time";
 import { clockLabel } from "@/lib/ask";
 import { IconCheckCircle, IconPlay, IconPresentation, IconSearch } from "@/components/ui/icons";
 import type { Decision } from "@/lib/decisions";
+import { ShareMomentButton } from "@/components/share-moment";
 
 const GENERAL = "__general__";
 
@@ -108,6 +109,8 @@ export default function DecisionsPage() {
                             <span className="truncate">{d.app ?? "General"}</span>
                           </span>
                         </div>
+                        <span className="flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center">
+                        <ShareMomentButton m={{ recordingId: d.recording_id, at: d.at ?? 0, title: d.text }} className="order-2 sm:order-none" />
                         <button
                           type="button"
                           onClick={() => openMoment(d.recording_id, d.at === null ? null : d.at)}
@@ -117,6 +120,7 @@ export default function DecisionsPage() {
                           <IconPlay size={12} />
                           <span className="tabular-nums">{d.at !== null ? clockLabel(d.at) : "Play"}</span>
                         </button>
+                        </span>
                       </li>
                     ))}
                   </ul>

@@ -1019,8 +1019,8 @@ console.log("\n— team features (069) —");
   try { await db.query("insert into store_reviews (app_id, platform, review_id, rating) values ($1, 'android', 'r1', 5)", [a.id]); } catch (e) { code = e.code; }
   assert(code === "23505", "a store review is stored once (069)");
   await db.query("delete from store_reviews");
-  const priv = await one("select has_table_privilege('anon','share_links','select') s, has_table_privilege('anon','standups','select') t, has_table_privilege('anon','app_vitals','select') v");
-  assert(priv.s === false && priv.t === false && priv.v === false, "069 tables are closed to the public API");
+  const priv = await one("select has_table_privilege('anon','share_links','select') s, has_table_privilege('anon','standups','select') t, has_table_privilege('anon','app_vitals','select') v, has_table_privilege('anon','recording_clips','select') c");
+  assert(priv.s === false && priv.t === false && priv.v === false && priv.c === false, "069 and 071 tables are closed to the public API");
 }
 
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");

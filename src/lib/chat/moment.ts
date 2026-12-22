@@ -1,0 +1,34 @@
+/**
+ * A recording moment shared in a chat. It travels as ordinary text — "▶ <title>" and the recording's own
+ * link on the last line — so it needs no column, still opens anywhere, and the chat draws it as a card.
+ */
+export interface SharedMoment {
+  /** What was written above it. */
+  note: string;
+  title: string;
+  recordingId: string;
+  at: number;
+}
+/** What the card shows, for people who may open the recording. */
+export interface MomentCard {
+  id: string;
+  meeting: string;
+  held_at: string;
+}
+
+const RE = /(?:^|\n)(?:▶ ([^\n]+)\n)?https?:\/\/[^\s/]+\/recordings\?play=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:&t=(\d{1,6}))?\s*$/i;
+
+export function momentIn(body: string): SharedMoment | null {
+  const m = RE.exec(body);
+  return m ? { note: body.slice(0, m.index).trim(), title: m[1]?.trim() || "Recording", recordingId: m[2].toLowerCase(), at: Number(m[3] ?? 0) } : null;
+}
+
+export function momentBody(m: SharedMoment, origin: string): string {
+  const title = m.title.replace(/\s+/g, " ").trim().slice(0, 300) || "Recording";
+  return `${m.note.trim() ? `${m.note.trim()}\n` : ""}▶ ${title}\n${origin}/recordings?play=${m.recordingId}&t=${Math.max(0, Math.floor(m.at))}`;
+}
+
+/** One line for lists, quotes and notifications: the card's title without its long address (also when cut short). */
+export function flatBody(body: string): string {
+  return body.replace(/\s*https?:\/\/[^\s/]+\/recordings\?play=\S*/g, (_, at: number) => (at === 0 ? "▶ Recording" : "")).replace(/\s+/g, " ").trim();
+}

@@ -807,3 +807,13 @@ select:focus-visible,
   .glide-slide, .av-stack > :not(:last-child), .drop-zone { transition: none; }
   .drop-over { transform: none; }
 }
+
+/* Long text in the task hover card: opens and closes in place. */
+.fold { overflow: hidden; transition: max-height 0.28s var(--ease-soft); }
+.fold-more { mask-image: linear-gradient(#000 calc(100% - 26px), transparent); -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+@media (prefers-reduced-motion: reduce) { .fold { transition: none; } }
+
+/* Two handles on one line: the part of a recording to share (components/share-moment.tsx). */
+.clip-range { appearance: none; -webkit-appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: none; pointer-events: none; }
+.clip-range::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 14px; height: 44px; border-radius: 5px; background: var(--color-ink); border: 4px solid var(--color-surface); box-shadow: 0 0 0 1px var(--color-line); cursor: ew-resize; }
+.clip-range::-moz-range-thumb { pointer-events: auto; width: 8px; height: 36px; border-radius: 5px; background: var(--color-ink); border: 4px solid var(--color-surface); cursor: ew-resize; }

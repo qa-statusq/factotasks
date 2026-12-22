@@ -22,6 +22,7 @@ import type { TaskCard, UserBrief } from "@/lib/types";
 import { clockLabel, looksLikeQuestion, type AskMeeting, type AskMessage, type AskMoment, type AskResult } from "@/lib/ask";
 import { PRIORITY_META, STATUS_META, taskRef } from "@/lib/domain";
 import { fmtDateTime, fmtYmd } from "@/lib/time";
+import { flatBody } from "@/lib/chat/moment";
 import { ChatAvatar, listTime, previewText } from "@/components/chat/chat-ui";
 import { Snippet } from "@/components/chat/conversation";
 import { openAskPanel } from "@/components/ask-panel";
@@ -649,7 +650,7 @@ function ResultRow({ it, chat, meId, term, nameOf }: { it: Item; chat?: ChatSumm
             {it.m.sender_id === meId ? "You" : nameOf(it.m.sender_id)} · {listTime(it.m.created_at)}
           </span>
         </span>
-        <Snippet text={it.m.body} term={term} />
+        <Snippet text={flatBody(it.m.body)} term={term} />
       </span>
     );
   }
@@ -690,7 +691,7 @@ function Preview({ it, chatById, meId, nameOf, term, toDock, onOpen }: { it: Ite
             last.map((m) => (
               <div key={m.id} className="rounded-xl bg-surface px-3 py-2 text-[12.5px] text-ink ring-1 ring-line">
                 <span className="font-semibold">{who(m.sender_id)}</span> <span className="text-ink-muted">· {listTime(m.created_at)}</span>
-                <div className="line-clamp-3 break-words">{m.body || (m.attachments.length ? "File" : "")}</div>
+                <div className="line-clamp-3 break-words">{flatBody(m.body) || (m.attachments.length ? "File" : "")}</div>
               </div>
             ))
           ) : it.chat.last_message ? (
@@ -704,7 +705,7 @@ function Preview({ it, chatById, meId, nameOf, term, toDock, onOpen }: { it: Ite
               <span className="font-semibold text-ink">{who(it.m.sender_id)}</span> · {listTime(it.m.created_at)}
               {it.m.parent_id && !it.m.also_in_chat ? " · in a thread" : ""}
             </div>
-            <Snippet text={it.m.body} term={term} />
+            <Snippet text={flatBody(it.m.body)} term={term} />
           </div>
         )}
         {it.type === "file" && (

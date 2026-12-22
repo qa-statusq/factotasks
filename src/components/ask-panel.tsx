@@ -15,6 +15,7 @@ import { canRecordVoice, useVoiceRecorder, voiceTime } from "@/components/chat/v
 import { clockLabel, type AskResult } from "@/lib/ask";
 import { RELEASE_STATUS_META, taskRef } from "@/lib/domain";
 import { fmtDateTime, istDate } from "@/lib/time";
+import { ShareMomentButton } from "@/components/share-moment";
 
 /**
  * "Ask": Jugnu peeking in from the right edge of every page (steps out on hover) opens a side panel
@@ -526,7 +527,8 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
               {!!r.moments?.length && (
                 <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
                   {r.moments.slice(0, 5).map((m) => (
-                    <button type="button" key={`${m.recording_id}-${m.at}`} onClick={() => openMoment(m.recording_id, m.at)} className={cn(row, "w-full text-left")} title="Play here — closing the player brings you back">
+                    <div key={`${m.recording_id}-${m.at}`} className="flex items-center">
+                    <button type="button" onClick={() => openMoment(m.recording_id, m.at)} className={cn(row, "min-w-0 flex-1 text-left")} title="Play here — closing the player brings you back">
                       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-canvas text-ink-muted ring-1 ring-line"><IconPlay size={11} /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block break-words font-medium leading-snug">{m.topic}</span>
@@ -535,6 +537,8 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                         </span>
                       </span>
                     </button>
+                    <ShareMomentButton m={{ recordingId: m.recording_id, at: m.at, title: m.topic }} className="mr-2.5" />
+                    </div>
                   ))}
                 </div>
               )}

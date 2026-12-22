@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-070 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-071 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -298,6 +298,15 @@ T-n"; app groups show the next
   - Text people typed is shown with `LinkedText` / `RichText` / `ClampedText` (`ui/rich-text.tsx`, `lib/linkify.ts`: http(s) and www. links, T-numbers), never as a bare string, except inside a link or button. `taskLinks={false}` in the deck and minutes; `shortLinks` ("Google Doc") in the hover card.
   - Inbox: opening it marks everything read after 1.5 s (the user wants it so; no per-row reading); what was unread keeps its dot for that visit, new rows slide in (`FoldLi entering`).
   - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
+- Sharing a recording moment (`components/share-moment.tsx`: `shareMoment()`, `ShareMomentHost` in the shell, `ShareMomentButton` in the player, topic list, Decisions, Ask):
+  - In chat (everyone): plain text "note / ▶ title / <origin>/recordings?play=<id>&t=<sec>" (`lib/chat/moment.ts`), no column; `ChatMoment` draws it as a card that plays in place
+    (`/api/chat/moment-cards` returns only recordings the viewer may open; others see it locked). `flatBody` hides the address in lists, quotes and pushes.
+    `/api/recordings/[id]/viewers` = who may open it (`?chat=` = how many of that group can't).
+  - Public link (admins, 071 `recording_clips`, `lib/clips.ts`): the browser plays the part once and re-records it (`lib/cut-clip.ts`: canvas + MediaRecorder, max 5 min, 24 MB;
+    a server cut would only start at a keyframe and leak what came before), the server turns it into an ordinary MP4 (`lib/plain-mp4.ts`, no re-encoding) in the folder "Public clips".
+    `/share/clip/<token>` + `/video` (public, noindex), only the token's hash stored. Turned off / ended = 404 at once, file deleted (store-check cron `removeEndedClips`);
+    deleting the recording or meeting deletes its clips; the orphan sweep knows them. The storage cleanup of old videos leaves clips alone.
+- Task hover card: title and buttons fixed, one scroll in the middle; long text folds (`Fold`, "Read more"), ‹ n of N › steps through comments.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

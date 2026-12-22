@@ -18,7 +18,7 @@ export interface Peek {
 const OPEN_MS = 420;
 const SWITCH_MS = 120;
 const CLOSE_MS = 220;
-export const PEEK_WIDTH = 360;
+export const PEEK_WIDTH = 400;
 
 let peek: Peek | null = null;
 let held = false;

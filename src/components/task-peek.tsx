@@ -3,9 +3,11 @@
 import { LinkedText } from "@/components/ui/rich-text";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Avatar } from "@/components/ui/avatar";
+import { cn } from "@/lib/cn";
+import { Avatar, AvatarStack } from "@/components/ui/avatar";
+import { StatusBadge } from "@/components/ui/task-chips";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/misc";
 import { When } from "@/components/ui/live-time";
@@ -42,7 +44,11 @@ function PeekCard({ peek }: { peek: Peek }) {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const draft = mode === "comment" && !!text.trim();
-  const last = data?.comments[data.comments.length - 1];
+  // The newest comment first; the arrows step to the older ones.
+  const all = data?.comments ?? [];
+  const [back, setBack] = useState(0);
+  const at = Math.max(0, all.length - 1 - back);
+  const shown = all[at];
 
   useEffect(() => {
     peekHold(mode !== null);
@@ -105,8 +111,8 @@ function PeekCard({ peek }: { peek: Peek }) {
   return (
     <div
       ref={ref}
-      style={{ left: peek.left, top: peek.top, bottom: peek.bottom, width: PEEK_WIDTH, maxHeight: peek.room, transformOrigin: peek.bottom === undefined ? "15% 0" : "15% 100%" }}
-      className="peek-in fixed z-[60] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-left shadow-pop"
+      style={{ left: peek.left, top: peek.top, bottom: peek.bottom, width: PEEK_WIDTH, maxHeight: Math.min(peek.room, 520), transformOrigin: peek.bottom === undefined ? "15% 0" : "15% 100%" }}
+      className="peek-in fixed z-[60] flex max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left shadow-pop"
       onPointerEnter={peekStay}
       onPointerLeave={(e) => {
         // Selecting text to copy: the card stays until a click elsewhere.
@@ -115,39 +121,64 @@ function PeekCard({ peek }: { peek: Peek }) {
         peekLeave();
       }}
     >
-      <p className="break-words text-[14px] font-semibold leading-snug text-ink">{task.title}</p>
-      <p className="mt-0.5 text-[12px] text-ink-subtle">
-        {taskRef(task.number)}
-        {task.due_date ? `, due ${fmtYmd(task.due_date)}` : ", no due date"}
-      </p>
-      <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-muted">{task.description?.trim() ? <LinkedText text={task.description.trim()} shortLinks /> : "No description yet."}</p>
-
-      {task.comment_count > 0 && !error && (
-        <div className="mt-2.5 min-h-[58px] rounded-xl bg-canvas px-3 py-2 text-[12.5px]">
-          {last ? (
-            <>
-              <span className="flex flex-wrap items-center gap-x-1.5 text-ink-subtle">
-                <Avatar user={last.author} size="xs" />
-                <span className="font-medium text-ink">{last.author?.name ?? "Someone"}</span>
-                <When iso={last.created_at} />
-              </span>
-              <span className="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-ink"><LinkedText text={last.body} shortLinks /></span>
-            </>
-          ) : (
-            <span className="block h-3 w-2/3 animate-pulse rounded bg-ink/[0.06]" />
+      <div className="shrink-0 px-4 pb-3 pt-4">
+        <p className="break-words text-[14.5px] font-semibold leading-snug text-ink">{task.title}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12.5px] text-ink-muted">
+          <StatusBadge status={task.status} />
+          <span>{taskRef(task.number)}</span>
+          <span>{task.due_date ? `Due ${fmtYmd(task.due_date)}` : "No due date"}</span>
+          {task.assignees.length > 0 && (
+            <span className="ml-auto flex">
+              <AvatarStack users={task.assignees} size="xs" />
+            </span>
           )}
         </div>
-      )}
+      </div>
 
-      {(task.comment_count > 1 || task.attachment_count > 0) && (
-        <Link href={`/tasks/${task.id}`} onClick={closePeek} className="mt-2 block text-[12.5px] font-medium text-ink-muted hover:text-ink hover:underline">
-          {[task.comment_count > 1 && `All ${task.comment_count} comments`, task.attachment_count > 0 && `${task.attachment_count} file${task.attachment_count === 1 ? "" : "s"}`].filter(Boolean).join(", ")}
-        </Link>
-      )}
+      {/* The one place that scrolls: the title above and the buttons below always stay in view. */}
+      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line/70 px-4 py-3">
+        {task.description?.trim() ? <Fold text={task.description.trim()} lines={3} className="text-ink-muted" /> : <p className="text-[13px] text-ink-subtle">No description yet.</p>}
+        {task.comment_count > 0 && !error && (
+          <div className="mt-3 min-h-[86px] border-t border-line/70 pt-3">
+            {shown ? (
+              <>
+                <div className="mb-1.5 flex min-h-7 items-center gap-2 text-[12.5px]">
+                  <Avatar user={shown.author} size="sm" />
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block break-words font-semibold text-ink">{shown.author?.name ?? "Someone"}</span>
+                    <span className="block text-[12px] text-ink-subtle">
+                      <When iso={shown.created_at} />
+                    </span>
+                  </span>
+                  {all.length > 1 && (
+                    <span className="ml-auto flex shrink-0 items-center whitespace-nowrap text-[12px] tabular-nums text-ink-muted">
+                      <Step title="Older comment" off={at === 0} onClick={() => setBack(all.length - at)}>
+                        ‹
+                      </Step>
+                      {at + 1} of {all.length}
+                      <Step title="Newer comment" off={at === all.length - 1} onClick={() => setBack(all.length - 2 - at)}>
+                        ›
+                      </Step>
+                    </span>
+                  )}
+                </div>
+                <Fold key={shown.id} text={shown.body} lines={4} className="text-ink" />
+              </>
+            ) : (
+              <span className="block h-3 w-2/3 animate-pulse rounded bg-ink/[0.06]" />
+            )}
+          </div>
+        )}
+        {task.attachment_count > 0 && (
+          <Link href={`/tasks/${task.id}`} onClick={closePeek} className="mt-3 block text-[12.5px] font-medium text-ink-muted hover:text-ink hover:underline">
+            {task.attachment_count} file{task.attachment_count === 1 ? "" : "s"}
+          </Link>
+        )}
+      </div>
 
+      <div className="shrink-0 border-t border-line/70 px-4 py-3">
       {mode === "comment" && (
         <form
-          className="mt-3"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -173,7 +204,6 @@ function PeekCard({ peek }: { peek: Peek }) {
       )}
       {mode === "due" && (
         <form
-          className="mt-3"
           onSubmit={(e) => {
             e.preventDefault();
             void saveDue();
@@ -195,7 +225,10 @@ function PeekCard({ peek }: { peek: Peek }) {
         </form>
       )}
       {mode === null && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/tasks/${task.id}`} onClick={closePeek} className={buttonClass("primary", "sm")}>
+            Open task
+          </Link>
           <Button size="sm" variant="secondary" onClick={() => setMode("comment")}>
             Comment
           </Button>
@@ -204,10 +237,47 @@ function PeekCard({ peek }: { peek: Peek }) {
               {task.due_date ? "Move due date" : "Add due date"}
             </Button>
           )}
-          <Link href={`/tasks/${task.id}`} onClick={closePeek} className={buttonClass("secondary", "sm")}>
-            Open
-          </Link>
         </div>
+      )}
+      </div>
+    </div>
+  );
+}
+
+function Step({ title, off, onClick, children }: { title: string; off: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" title={title} disabled={off} onClick={onClick} className="grid h-7 w-7 place-items-center rounded-md text-[17px] leading-none text-ink-muted hover:bg-canvas hover:text-ink disabled:opacity-30">
+      {children}
+    </button>
+  );
+}
+
+/** Long text: its first lines, softly faded, with "Read more"; it opens in the same card. */
+function Fold({ text, lines, className }: { text: string; lines: number; className: string }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(0);
+  const [open, setOpen] = useState(false);
+  const room = lines * 20;
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setFull(el.scrollHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const long = full > room + 24;
+  return (
+    <div>
+      <div className={cn("fold", long && !open && "fold-more")} style={{ maxHeight: long ? (open ? full : room) : undefined }}>
+        <div ref={inner} className={cn("whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere]", className)}>
+          {/* Folded: no empty lines, so the few lines shown say something. */}
+          <LinkedText text={long && !open ? text.replace(/\n\s*\n/g, "\n") : text} shortLinks />
+        </div>
+      </div>
+      {long && (
+        <button type="button" onClick={() => setOpen(!open)} className="mt-1 text-[12.5px] font-semibold text-ink hover:underline">
+          {open ? "Show less" : "Read more"}
+        </button>
       )}
     </div>
   );

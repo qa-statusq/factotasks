@@ -11,6 +11,7 @@ import { splitMeetingPack, type SplittablePack } from "@/lib/meeting-split";
 import { NO_APPS_ID, isNoApps } from "@/lib/meeting-agenda";
 import { deleteFile } from "@/lib/google-drive";
 import { canAccessMeeting, closeOverdueMeetings } from "@/lib/series-access";
+import { clipFilesOfMeeting } from "@/lib/clips";
 
 export const dynamic = "force-dynamic";
 
@@ -191,13 +192,14 @@ async function handleDELETE(_req: NextRequest, { params }: { params: Promise<{ i
   // only once that succeeded, after the response — a failed delete never leaves a meeting whose
   // recordings are already gone.
   const sb = getSupabase();
-  const [files, recs] = await Promise.all([
+  const [files, recs, clipFiles] = await Promise.all([
     sb.from("meeting_attachments").select("drive_file_id, preview_file_id").eq("meeting_id", id),
     sb.from("meeting_recordings").select("drive_file_id").eq("meeting_id", id),
+    clipFilesOfMeeting(id),
   ]);
   if (files.error || recs.error) return serverError((files.error ?? recs.error)!);
   const fileRows = (files.data ?? []) as { drive_file_id: string | null; preview_file_id: string | null }[];
-  const driveIds = [...fileRows.flatMap((f) => [f.drive_file_id, f.preview_file_id]), ...((recs.data ?? []) as { drive_file_id: string | null }[]).map((f) => f.drive_file_id)].filter((x): x is string => !!x);
+  const driveIds = [...fileRows.flatMap((f) => [f.drive_file_id, f.preview_file_id]), ...((recs.data ?? []) as { drive_file_id: string | null }[]).map((f) => f.drive_file_id), ...clipFiles].filter((x): x is string => !!x);
   // One round trip: delete and read back the title for the activity log.
   const { data: gone, error } = await sb.from("meetings").delete().eq("id", id).select("title").maybeSingle();
   if (error) return serverError(error);
