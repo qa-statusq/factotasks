@@ -295,7 +295,7 @@ T-n"; app groups show the next
   - `Roll` = rolling numbers; `DashStat` = dashboard cards that link to their list and show the first 4 tasks on hover (same filters as the count in `dashboard_pack` — keep in step).
   - `Glide` = one sliding highlight (sidebar, section tabs, app tabs): first child of a `glide-track relative` box, active item marked `data-glide-on`.
   - Task preview (`lib/task-peek.ts`, `TaskPeekHost`): mouse resting on a task title; comment / due date / open; never on touch or inside dialogs.
-  - Inbox: opening it no longer marks rows read; a row is read when opened, answered or by Mark read (`/api/notifications/read` `{id}`), or Mark all read.
+  - Inbox: opening it marks everything read after 1.5 s (the user wants it so; no per-row reading); what was unread keeps its dot for that visit, new rows slide in (`FoldLi entering`).
   - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PageHeader, EmptyState, LoadError, Spinner } from "@/components/ui/misc";
@@ -13,7 +13,6 @@ import { closeSystemNotifications } from "@/lib/push-client";
 import { timeoutSignal } from "@/lib/compat";
 import { When } from "@/components/ui/live-time";
 import { FoldLi } from "@/components/ui/motion";
-import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { IconBell, IconCheck, IconUser, IconUserCheck, IconCheckCircle, IconXCircle, IconMessage, IconRefresh, IconPaperclip, IconTrash, IconClock, IconPresentation, IconRocket, IconSun } from "@/components/ui/icons";
 import { useSession } from "@/components/providers/session-provider";
@@ -81,47 +80,37 @@ export default function InboxPage() {
   const hrefFor = (n: Notification): string | null =>
     // A task first; then where the server said the row leads ("My day": a meeting, approvals or my tasks).
     n.task_id ? `/tasks/${n.task_id}` : n.url ? n.url : n.kind === "my.day" ? (me?.meetings_only ? "/meetings" : "/tasks?scope=mine") : null;
-  const { toast } = useToast();
-
-  /** Paint rows as read here (one, or all when no id), in the list and in the badge. */
-  function paintRead(id?: string) {
-    const at = new Date().toISOString();
-    const read = (n: Notification) => (!n.read_at && (!id || n.id === id) ? { ...n, read_at: at } : n);
-    mutateWhere("/api/notifications?limit=", (cur) => {
-      const d = cur as Page | undefined;
-      if (!d || typeof d.unread !== "number") return undefined;
-      return { ...d, unread: id ? Math.max(0, d.unread - 1) : 0, notifications: (d.notifications ?? []).map(read) };
-    });
-    setMore((m) => m.map(read));
-  }
-
-  /** One row: opened, answered or marked by its button. It stays unread until then. */
-  async function markRead(n: Notification) {
-    if (n.read_at) return;
-    paintRead(n.id);
-    if (n.task_id) void closeSystemNotifications(`task-${n.task_id}`);
-    const { ok } = await postJson("/api/notifications/read", { id: n.id });
-    if (!ok) toast("Couldn't mark it read", "error");
-    mutate(url);
-    mutate("/api/notifications?limit=1");
-  }
-
-  async function markAll() {
-    paintRead();
-    const { ok } = await postJson("/api/notifications/read", { all: true });
-    if (ok) void closeSystemNotifications();
-    else toast("Couldn't mark them read", "error");
-    mutate(url);
-    mutate("/api/notifications?limit=1");
-  }
-
-  // Rows that arrive while the Inbox is open slide in with a tint; what was there already doesn't.
+  // What was unread when the inbox opened stays highlighted until you leave,
+  // even though it is marked read in the background a moment later.
+  const [openedUnread, setOpenedUnread] = useState<Set<string> | null>(null);
+  if (data && openedUnread === null) setOpenedUnread(new Set(data.notifications.filter((n) => !n.read_at).map((n) => n.id)));
+  // Rows that arrive while the inbox is open slide in with a tint and keep their dot too.
   const [arrived, setArrived] = useState<{ top: string | null; ids: Set<string> } | null>(null);
   const top = data?.notifications[0]?.created_at ?? null;
   if (data && arrived?.top !== top) {
     const before = arrived?.top;
-    setArrived({ top, ids: arrived ? new Set(data.notifications.filter((n) => !before || n.created_at > before).map((n) => n.id)) : new Set() });
+    setArrived({ top, ids: new Set(arrived ? [...arrived.ids, ...data.notifications.filter((n) => !before || n.created_at > before).map((n) => n.id)] : []) });
   }
+  const isUnread = (n: { id: string; read_at: string | null }) => !n.read_at || !!openedUnread?.has(n.id) || !!arrived?.ids.has(n.id);
+
+  // Opening the inbox reads it: mark everything read shortly after it paints,
+  // so the badge clears without a click — the Gmail/Linear convention.
+  useEffect(() => {
+    if (!data || data.unread === 0) return;
+    const t = window.setTimeout(async () => {
+      await postJson("/api/notifications/read", { all: true });
+      void closeSystemNotifications();
+      // Functional update: a poll may have delivered a newer page meanwhile.
+      mutateWhere(url, (cur, key) => {
+        if (key !== url || !cur) return undefined;
+        const d = cur as { unread: number; notifications: { read_at: string | null }[] };
+        return { ...d, unread: 0, notifications: d.notifications.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })) };
+      });
+      setMore((m) => m.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
+      mutate("/api/notifications?limit=1");
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [data]);
 
   // Page 1 changed under us (new rows arrived): the older tail no longer
   // joins up with it, so it is dropped and "Load older" starts again.
@@ -163,7 +152,12 @@ export default function InboxPage() {
             size="sm"
             disabled={unread === 0}
             title={unread === 0 ? "Everything is read" : undefined}
-            onClick={markAll}
+            onClick={async () => {
+              await postJson("/api/notifications/read", { all: true });
+              void closeSystemNotifications();
+              mutate(url);
+              mutate("/api/notifications?limit=1");
+            }}
           >
             <IconCheck size={14} /> {unread === 0 ? "All read" : "Mark all read"}
           </Button>
@@ -185,7 +179,7 @@ export default function InboxPage() {
                     {(KIND_META[n.kind] ?? FALLBACK_META).icon}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className={cn("break-words text-sm transition-colors duration-300", n.read_at ? "text-ink-muted" : "font-medium text-ink")}>{n.message}</p>
+                    <p className={cn("break-words text-sm", n.read_at ? "text-ink-muted" : "font-medium text-ink")}>{n.message}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-subtle">
                       {n.actor && (
                         <span className="inline-flex min-w-0 max-w-full items-center gap-1" title={n.actor.name}>
@@ -195,43 +189,24 @@ export default function InboxPage() {
                       <When iso={n.created_at} />
                     </div>
                   </div>
+                  {isUnread(n) && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand-600" aria-label="Unread" />}
                 </>
               );
               const href = hrefFor(n);
               const nudge = n.task_id && answerable.has(n.id);
               const fresh = !!arrived?.ids.has(n.id);
               return (
-                <FoldLi key={n.id} entering={fresh} className={cn("cv-card group transition-colors duration-300 hover:bg-canvas/70", !n.read_at && "bg-brand-50/30", fresh && "row-new")}>
-                  <div className="flex items-start">
-                    {href ? (
-                      <Link href={href} onClick={() => void markRead(n)} className={cn("flex min-w-0 flex-1 items-start gap-3 py-3 pl-4 sm:pl-5", nudge && "pb-2")}>
-                        {inner}
-                      </Link>
-                    ) : (
-                      <div className="flex min-w-0 flex-1 items-start gap-3 py-3 pl-4 sm:pl-5">{inner}</div>
-                    )}
-                    {/* The same width read or unread, so the text never reflows when a row is marked. */}
-                    <span className="flex w-20 shrink-0 items-center justify-end gap-2 py-3 pr-4 sm:w-40 sm:pr-5">
-                      <button
-                        type="button"
-                        onClick={() => void markRead(n)}
-                        disabled={!!n.read_at}
-                        aria-label="Mark read"
-                        title="Mark read"
-                        className={cn(
-                          "tap inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface px-2 text-[12.5px] font-medium text-ink-muted transition-[opacity,transform,color] duration-200 hover:text-ink sm:px-2.5",
-                          n.read_at ? "invisible opacity-0" : "focus-visible:translate-x-0 focus-visible:opacity-100 [@media(hover:hover)]:translate-x-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:translate-x-0 [@media(hover:hover)]:group-hover:opacity-100"
-                        )}
-                      >
-                        <IconCheck size={14} />
-                        <span className="hidden sm:inline">Mark read</span>
-                      </button>
-                      <span className={cn("h-2 w-2 shrink-0 rounded-full bg-brand-600 transition-[transform,opacity] duration-300", n.read_at && "scale-0 opacity-0")} />
-                    </span>
-                  </div>
+                <FoldLi key={n.id} entering={fresh} className={cn("cv-card", isUnread(n) && "bg-brand-50/30", fresh && "row-new")}>
+                  {href ? (
+                    <Link href={href} className={cn("flex items-start gap-3 px-4 py-3 transition-colors hover:bg-canvas/70 sm:px-5", nudge && "pb-2")}>
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div className="flex items-start gap-3 px-4 py-3 sm:px-5">{inner}</div>
+                  )}
                   {nudge && (
                     <div className="pb-3 pr-4 pl-15 sm:pr-5 sm:pl-16">
-                      <NudgeActions notificationId={n.id} taskId={n.task_id!} onAnswered={() => void markRead(n)} />
+                      <NudgeActions notificationId={n.id} taskId={n.task_id!} />
                     </div>
                   )}
                 </FoldLi>

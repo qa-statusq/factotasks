@@ -43,7 +43,7 @@ const DONE_TEXT: Record<Answer, string> = {
  * changes), Blocked (→ On hold) and Done — both through the normal status route, so the
  * approval policy decides whether it applies now or waits for an admin.
  */
-export function NudgeActions({ notificationId, taskId, onAnswered }: { notificationId: string; taskId: string; onAnswered?: () => void }) {
+export function NudgeActions({ notificationId, taskId }: { notificationId: string; taskId: string }) {
   const { toast } = useToast();
   const [answer, setAnswer] = useState<Answer | null>(() => (typeof window === "undefined" ? null : readAnswers()[notificationId] ?? null));
   const [busy, setBusy] = useState<"still" | "blocked" | "done" | null>(null);
@@ -66,7 +66,6 @@ export function NudgeActions({ notificationId, taskId, onAnswered }: { notificat
     const a: Answer = kind !== "still" && (res.data as { mode?: string } | null)?.mode === "requested" ? "requested" : kind;
     saveAnswer(notificationId, a);
     setAnswer(a);
-    onAnswered?.();
     // Task screens pick the change up at once instead of on the next poll.
     if (kind !== "still") mutatePrefix("/api/tasks");
   }
