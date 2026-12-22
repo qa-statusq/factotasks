@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
@@ -130,7 +131,7 @@ export function ReleaseStoreNotes({ release: r }: { release: Release }) {
         </div>
       ) : notes ? (
         <div className="rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5">
-          <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]">{notes}</p>
+          <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]"><LinkedText text={notes} /></p>
           {r.platform === "android" && notes.length > PLAY_MAX && <p className="mt-1.5 text-[11.5px] text-red-600">{notes.length}/{PLAY_MAX} — too long for Google Play.</p>}
         </div>
       ) : (

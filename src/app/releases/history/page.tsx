@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { Collapse } from "@/components/ui/collapse";
 import Link from "next/link";
@@ -275,7 +276,7 @@ function ReleaseCard({ r, events, showApp, onOpen }: { r: Release; events: Relea
           {r.description && (
             <div className="mt-2.5">
               <p className="mb-1 text-[12px] font-medium text-ink-muted">Release notes</p>
-              <p className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-ink-muted [overflow-wrap:anywhere]">{r.description}</p>
+              <p className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-ink-muted [overflow-wrap:anywhere]"><LinkedText text={r.description} /></p>
             </div>
           )}
         </div>

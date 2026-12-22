@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { DecideButtons, type Verdict } from "@/components/decide-buttons";
 import { FoldLi } from "@/components/ui/motion";
 import { AppTile, PlatformBadge, StatusBadge } from "@/components/ui/task-chips";
@@ -86,7 +87,7 @@ export function ReleaseRequestCard({ r, busy, verdict, leaving, onDecide }: { r:
             Requested by {r.requested_by ? [r.requested_by.first_name, r.requested_by.last_name].filter(Boolean).join(" ") || r.requested_by.email : "a teammate"}
             {" · "}
             <When iso={r.requested_at} />
-            {r.note ? ` · “${r.note}”` : ""}
+            {r.note && <>{" · "}“<LinkedText text={r.note} />”</>}
           </p>
 
           <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
@@ -94,8 +95,8 @@ export function ReleaseRequestCard({ r, busy, verdict, leaving, onDecide }: { r:
             <Detail label={r.platform === "android" ? "Version code" : "Build number"} value={code || "—"} />
             <Detail label="Status" value={status ? RELEASE_STATUS_META[status].label : null} />
             <Detail label="Release date" value={(isNew ? f.planned_date : rel?.planned_date) ? prettyDate(isNew ? f.planned_date : rel?.planned_date) : "—"} />
-            {isNew && <Detail label="Release notes" value={f.description} wide />}
-            {isNew && <Detail label="Internal notes" value={f.notes} wide />}
+            {isNew && <Detail label="Release notes" value={f.description && <LinkedText text={f.description} />} wide />}
+            {isNew && <Detail label="Internal notes" value={f.notes && <LinkedText text={f.notes} />} wide />}
           </dl>
 
           <div className="mt-2 flex flex-col gap-2">

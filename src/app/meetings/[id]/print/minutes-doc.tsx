@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { useMemo } from "react";
 import { buildAgenda, notesByTask, nameLabels, packPeople, ownerText, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
 import { istDate, fmtYmd, fmtDateTime } from "@/lib/time";
@@ -85,7 +86,7 @@ export function MinutesDoc({ pack, onBack }: { pack: DeckPack; onBack: () => voi
         {m.notes && (
           <section className="mt-5">
             <H2>Agenda & remarks</H2>
-            <p className="whitespace-pre-wrap break-words">{m.notes}</p>
+            <p className="whitespace-pre-wrap break-words"><LinkedText text={m.notes} taskLinks={false} /></p>
           </section>
         )}
 
@@ -141,12 +142,12 @@ export function MinutesDoc({ pack, onBack }: { pack: DeckPack; onBack: () => voi
                               <li key={t.id}>
                                 <span className="mr-1 tabular-nums text-ink-subtle">{taskRef(t.number)}</span>
                                 <span className="font-medium text-ink">{t.title}</span>
-                                {t.description && <p className="whitespace-pre-wrap break-words text-[9pt]">{t.description}</p>}
+                                {t.description && <p className="whitespace-pre-wrap break-words text-[9pt]"><LinkedText text={t.description} taskLinks={false} /></p>}
                               </li>
                             ))}
                           </ul>
                         )}
-                        {r.description ? <p className="whitespace-pre-wrap break-words">{r.description}</p> : !r.tasks?.length && "—"}
+                        {r.description ? <p className="whitespace-pre-wrap break-words"><LinkedText text={r.description} taskLinks={false} /></p> : !r.tasks?.length && "—"}
                       </Td>
                     </tr>
                   ))}
@@ -240,7 +241,7 @@ export function MinutesDoc({ pack, onBack }: { pack: DeckPack; onBack: () => voi
                     <Td className="font-semibold uppercase tracking-wide text-[8pt]">{NOTE_KIND_META[x.kind].label}</Td>
                     <Td>{x.task ? <><span className="tabular-nums text-ink-subtle">{taskRef(x.task.number)}</span> {x.task.title}</> : x.about ? x.about.name : <span className="text-ink-subtle">General</span>}</Td>
                     <Td className="whitespace-pre-wrap break-words">
-                      {x.body}
+                      <LinkedText text={x.body} taskLinks={false} />
                       {x.link_url && <NoteLink url={x.link_url} label={x.link_label} size="print" className={x.body ? "ml-1.5" : undefined} />}
                     </Td>
                     <Td className="text-ink-muted">{x.author ? ownerText([x.author], labels) : "—"}</Td>
@@ -332,14 +333,14 @@ function TaskRow({ t, notes, labels, done, showApp }: { t: TaskCard; notes: Meet
           {typeof t.carry === "number" && t.carry > 0 && <span className="ml-1.5 text-[8pt] font-semibold text-amber-700">{t.carry}× carried</span>}
           {t.pinned && <span className="ml-1.5 text-[8pt] font-semibold text-ink-subtle">pinned</span>}
         </div>
-        {desc && <p className="mt-0.5 whitespace-pre-wrap break-words text-[9pt] text-ink-muted">{desc}</p>}
+        {desc && <p className="mt-0.5 whitespace-pre-wrap break-words text-[9pt] text-ink-muted"><LinkedText text={desc} taskLinks={false} /></p>}
         {t.requested_status && <p className="mt-0.5 text-[8.5pt] text-amber-700">Asked to move to {STATUS_META[t.requested_status].label} — awaiting approval</p>}
         {notes.length > 0 && (
           <ul className="mt-1 border-l-2 border-line pl-2">
             {notes.filter((x) => x.body.trim()).map((x) => (
               <li key={x.id} className="py-0.5 text-[9pt]">
                 <span className="mr-1.5 text-[7.5pt] font-bold uppercase tracking-wide text-ink-muted">{NOTE_KIND_META[x.kind].label}</span>
-                <span className="whitespace-pre-wrap break-words">{x.body}</span>
+                <span className="whitespace-pre-wrap break-words"><LinkedText text={x.body} taskLinks={false} /></span>
                 {x.link_url && <NoteLink url={x.link_url} label={x.link_label} size="print" className="ml-1.5" />}
               </li>
             ))}

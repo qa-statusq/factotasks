@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -107,14 +108,19 @@ function PeekCard({ peek }: { peek: Peek }) {
       style={{ left: peek.left, top: peek.top, bottom: peek.bottom, width: PEEK_WIDTH, maxHeight: peek.room, transformOrigin: peek.bottom === undefined ? "15% 0" : "15% 100%" }}
       className="peek-in fixed z-[60] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-left shadow-pop"
       onPointerEnter={peekStay}
-      onPointerLeave={peekLeave}
+      onPointerLeave={(e) => {
+        // Selecting text to copy: the card stays until a click elsewhere.
+        const s = window.getSelection();
+        if (e.buttons || (s && !s.isCollapsed && ref.current?.contains(s.anchorNode))) return;
+        peekLeave();
+      }}
     >
       <p className="break-words text-[14px] font-semibold leading-snug text-ink">{task.title}</p>
       <p className="mt-0.5 text-[12px] text-ink-subtle">
         {taskRef(task.number)}
         {task.due_date ? `, due ${fmtYmd(task.due_date)}` : ", no due date"}
       </p>
-      <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-muted">{task.description?.trim() || "No description yet."}</p>
+      <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-muted">{task.description?.trim() ? <LinkedText text={task.description.trim()} shortLinks /> : "No description yet."}</p>
 
       {task.comment_count > 0 && !error && (
         <div className="mt-2.5 min-h-[58px] rounded-xl bg-canvas px-3 py-2 text-[12.5px]">
@@ -125,12 +131,18 @@ function PeekCard({ peek }: { peek: Peek }) {
                 <span className="font-medium text-ink">{last.author?.name ?? "Someone"}</span>
                 <When iso={last.created_at} />
               </span>
-              <span className="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-ink">{last.body}</span>
+              <span className="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-ink"><LinkedText text={last.body} shortLinks /></span>
             </>
           ) : (
             <span className="block h-3 w-2/3 animate-pulse rounded bg-ink/[0.06]" />
           )}
         </div>
+      )}
+
+      {(task.comment_count > 1 || task.attachment_count > 0) && (
+        <Link href={`/tasks/${task.id}`} onClick={closePeek} className="mt-2 block text-[12.5px] font-medium text-ink-muted hover:text-ink hover:underline">
+          {[task.comment_count > 1 && `All ${task.comment_count} comments`, task.attachment_count > 0 && `${task.attachment_count} file${task.attachment_count === 1 ? "" : "s"}`].filter(Boolean).join(", ")}
+        </Link>
       )}
 
       {mode === "comment" && (

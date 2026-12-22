@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import Link from "next/link";
 import { memo } from "react";
 import { cn } from "@/lib/cn";
@@ -242,7 +243,7 @@ export function RequestSummary({ task, className }: { task: TaskCard; className?
           </span>
         )}
       </div>
-      {task.request_note && <p className="break-words rounded-md bg-canvas px-2 py-1 text-[12px] text-ink">“{task.request_note}”</p>}
+      {task.request_note && <p className="break-words rounded-md bg-canvas px-2 py-1 text-[12px] text-ink">“<LinkedText text={task.request_note} />”</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
@@ -278,7 +279,7 @@ export default function ApprovalsPage() {
                             Edit by {who}
                             {"\u00a0· "}
                             <When iso={e.requested_at} />
-                            {e.note ? `\u00a0· “${e.note}”` : ""}
+                            {e.note && <>{"\u00a0"}· “<LinkedText text={e.note} />”</>}
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
@@ -335,7 +336,7 @@ export default function ApprovalsPage() {
                                 <When iso={r.requested_at} />
                               </>
                             )}
-                            {r.request_note ? `\u00a0· “${r.request_note}”` : ""}
+                            {r.request_note && <>{"\u00a0"}· “<LinkedText text={r.request_note} />”</>}
                           </p>
                           {open.length ? (
                             <div className="mt-2 rounded-lg bg-canvas/70 px-3 py-2">

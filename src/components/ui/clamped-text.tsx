@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { RichText } from "@/components/ui/rich-text";
+import { LinkedText } from "@/components/ui/rich-text";
 import { cn } from "@/lib/cn";
 
 const CLAMP: Record<number, string> = { 1: "line-clamp-1", 2: "line-clamp-2", 3: "line-clamp-3", 4: "line-clamp-4", 5: "line-clamp-5", 6: "line-clamp-6" };
@@ -10,9 +10,9 @@ const CLAMP: Record<number, string> = { 1: "line-clamp-1", 2: "line-clamp-2", 3:
  * Text folded to `lines` lines with a More/Less toggle that appears ONLY when
  * the text really overflows — measured in the browser, not guessed from the
  * character count (a 230-character line and a 5-line note are both "long"
- * by count, but only one needs a button).
+ * by count, but only one needs a button). Links in it are clickable.
  */
-export function ClampedText({ text, lines = 2, rich = false, className, buttonClassName, moreLabel = "More", lessLabel = "Less" }: { text: string | null | undefined; lines?: number; rich?: boolean; className?: string; buttonClassName?: string; moreLabel?: string; lessLabel?: string }) {
+export function ClampedText({ text, lines = 2, taskLinks, className, buttonClassName, moreLabel = "More", lessLabel = "Less" }: { text: string | null | undefined; lines?: number; taskLinks?: boolean; className?: string; buttonClassName?: string; moreLabel?: string; lessLabel?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -34,7 +34,7 @@ export function ClampedText({ text, lines = 2, rich = false, className, buttonCl
   return (
     <div className={className}>
       <div ref={ref} className={cn("whitespace-pre-wrap break-words", !open && (CLAMP[lines] ?? "line-clamp-2"))}>
-        {rich ? <RichText text={body} /> : body}
+        <LinkedText text={body} taskLinks={taskLinks} />
       </div>
       {(overflows || open) && (
         <button

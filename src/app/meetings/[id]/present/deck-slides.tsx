@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { buildAgenda, notesByTask, deckRows, deckOtherRows, nameLabels, packPeople, SHARED_KEY, meetingWindowText, isNoApps } from "@/lib/meeting-agenda";
 import { istDate, fmtDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
@@ -196,7 +197,7 @@ export function buildSlides(p: DeckPack, files: DeckFileItem[] = []): Slide[] {
           {m.notes && (
             <div className="mb-[1.2cqw] shrink-0 rounded-[0.8cqw] border border-line bg-surface px-[1.6cqw] py-[1.1cqw]">
               <p className="mb-[0.4cqw] text-[0.95cqw] font-semibold uppercase tracking-[0.18em] text-ink-subtle">Agenda & remarks</p>
-              <p className="whitespace-pre-wrap break-words text-[1.3cqw] leading-relaxed text-ink">{m.notes}</p>
+              <p className="whitespace-pre-wrap break-words text-[1.3cqw] leading-relaxed text-ink"><LinkedText text={m.notes} taskLinks={false} /></p>
             </div>
           )}
           {minutes.length > 0 && <MinutesTable notes={minutes} labels={labels} />}

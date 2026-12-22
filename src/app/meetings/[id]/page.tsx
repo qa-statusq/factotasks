@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import Link from "next/link";
 import { useMemo, useState, useRef, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -564,7 +565,7 @@ function ReleaseRow({ release: r }: { release: MeetingPack["releases"][number] }
                       <StatusBadge status={t.status} />
                     </span>
                   </div>
-                  <ClampedText text={t.description} rich lines={2} className="mt-0.5 text-[12px] text-ink-muted" />
+                  <ClampedText text={t.description} lines={2} className="mt-0.5 text-[12px] text-ink-muted" />
                 </li>
               ))}
               {r.tasks.length > TASK_PEEK && (
@@ -772,7 +773,7 @@ function GeneralMinutes({ pack, cacheKey, canEdit }: { pack: MeetingPack; cacheK
       {canEdit ? (
         <Textarea ref={areaRef} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} rows={4} maxLength={LIMITS.meetingNotes} placeholder="Announcements, anything not tied to a task. Saves when you click away." className="text-[13px]" />
       ) : (
-        <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">{pack.meeting.notes}</p>
+        <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink"><LinkedText text={pack.meeting.notes} /></p>
       )}
     </section>
   );

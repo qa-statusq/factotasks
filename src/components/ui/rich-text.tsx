@@ -1,69 +1,64 @@
 import Link from "next/link";
 import { Fragment } from "react";
+import { IconExternal } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
+import { linkName, splitText } from "@/lib/linkify";
 
-const URL_RE = /(https?:\/\/[^\s<>"')\]]+)|(\bT-\d+\b)/g;
-
-/**
- * Plain text, rendered well: paragraphs preserved, long strings wrapped,
- * http(s) links clickable (new tab, no referrer) and T-123 references linked
- * to their task. No markdown engine — nothing to sanitise, nothing to ship.
- * Text is React-escaped; the only elements created are our own <a>/<Link>.
- */
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export function RichText({
-  text,
-  className,
-  taskLinks = true,
-  highlight,
-}: {
+interface LinkedProps {
   text: string | null | undefined;
-  className?: string;
+  /** T-123 opens its task (off in the deck and the printed minutes). */
   taskLinks?: boolean;
+  /** Long addresses as a short name ("Google Doc"), the full one on hover. */
+  shortLinks?: boolean;
   /** Words to mark (chat @mentions): "me" ones stand out more. */
   highlight?: { token: string; me?: boolean }[];
-}) {
+}
+
+/**
+ * Text with its web links clickable (new tab, no referrer) and T-123 references linked to their
+ * task, in whatever style it sits in. Use it for anything people typed. Not inside a link or button.
+ * No markdown engine: text is React-escaped; the only elements created are our own <a>/<Link>.
+ */
+export function LinkedText({ text, taskLinks = true, shortLinks = false, highlight }: LinkedProps) {
   if (!text) return null;
-  const parts: React.ReactNode[] = [];
-  let last = 0;
-  let key = 0;
-  const marks = (highlight ?? []).filter((h) => h.token);
-  const re = marks.length
-    ? new RegExp(String.raw`(https?:\/\/[^\s<>"')\]]+)|(\bT-\d+\b)|((?:` + marks.map((h) => escapeRe(h.token)).sort((a, b) => b.length - a.length).join("|") + String.raw`)(?![\p{L}\p{N}]))`, "gu")
-    : URL_RE;
-  for (const m of text.matchAll(re)) {
-    const idx = m.index ?? 0;
-    if (idx > last) parts.push(<Fragment key={key++}>{text.slice(last, idx)}</Fragment>);
-    const tok = m[0];
-    if (m[1]) {
-      // Trailing punctuation belongs to the sentence, not the link.
-      const trimmed = tok.replace(/[.,;:!?]+$/, "");
-      const tail = tok.slice(trimmed.length);
-      parts.push(
-        <a key={key++} href={trimmed} target="_blank" rel="noopener noreferrer nofollow" className="break-all font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800">
-          {trimmed}
+  return splitText(text, highlight?.map((h) => h.token)).map((p, i) => {
+    if (p.kind === "url")
+      return (
+        <a
+          key={i}
+          href={p.href}
+          title={shortLinks ? p.href : undefined}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          onClick={(e) => e.stopPropagation()}
+          className={cn("font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800", shortLinks ? "break-words" : "break-all")}
+        >
+          {shortLinks ? linkName(p.href) : p.text}
+          {shortLinks && <IconExternal size={11} className="ml-1 inline-block align-[-1px] opacity-70" />}
         </a>
       );
-      if (tail) parts.push(<Fragment key={key++}>{tail}</Fragment>);
-    } else if (m[3]) {
-      const me = marks.find((h) => h.token === tok)?.me;
-      parts.push(
-        <span key={key++} className={cn("rounded px-0.5 font-semibold", me ? "bg-amber-200/70 text-ink" : "bg-brand-100/80 text-ink")}>
-          {tok}
+    if (p.kind === "mark")
+      return (
+        <span key={i} className={cn("rounded px-0.5 font-semibold", highlight?.find((h) => h.token === p.text)?.me ? "bg-amber-200/70 text-ink" : "bg-brand-100/80 text-ink")}>
+          {p.text}
         </span>
       );
-    } else if (taskLinks) {
-      parts.push(
-        <Link key={key++} href={`/tasks/${tok.slice(2)}`} className="font-medium text-brand-700 hover:underline">
-          {tok}
+    if (p.kind === "task" && taskLinks)
+      return (
+        <Link key={i} href={`/tasks/${p.text.slice(2)}`} className="font-medium text-brand-700 hover:underline">
+          {p.text}
         </Link>
       );
-    } else {
-      parts.push(<Fragment key={key++}>{tok}</Fragment>);
-    }
-    last = idx + tok.length;
-  }
-  if (last < text.length) parts.push(<Fragment key={key++}>{text.slice(last)}</Fragment>);
-  return <div className={cn("whitespace-pre-wrap break-words text-sm leading-relaxed text-ink", className)}>{parts}</div>;
+    return <Fragment key={i}>{p.text}</Fragment>;
+  });
+}
+
+/** The same as a block of its own: paragraphs preserved, long strings wrapped. */
+export function RichText({ className, ...rest }: LinkedProps & { className?: string }) {
+  if (!rest.text) return null;
+  return (
+    <div className={cn("whitespace-pre-wrap break-words text-sm leading-relaxed text-ink", className)}>
+      <LinkedText {...rest} />
+    </div>
+  );
 }

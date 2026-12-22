@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/field";
 import { Breadcrumb, LoadError, Spinner } from "@/components/ui/misc";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar } from "@/components/ui/avatar";
-import { RichText } from "@/components/ui/rich-text";
+import { LinkedText, RichText } from "@/components/ui/rich-text";
 import { NoteLink } from "@/components/ui/note-link";
 import { SeriesBadge, MeetingStatusBadge } from "@/components/meeting-series";
 import { PriorityBadge, TypeBadge, PlatformBadge, LabelChip, TargetChips, ReleaseProgress, AppTile, SeriesChip, ZohoChip } from "@/components/ui/task-chips";
@@ -405,7 +405,7 @@ function RequestBanner({ task, isAdmin, iRequested, cacheKey }: { task: TaskDeta
               · <When iso={task.requested_at} />
             </span>
           )}
-          {task.request_note && <div className="mt-0.5 break-words text-ink-muted">“{task.request_note}”</div>}
+          {task.request_note && <div className="mt-0.5 break-words text-ink-muted">“<LinkedText text={task.request_note} />”</div>}
           {!isAdmin && <div className="mt-0.5 text-xs text-ink-subtle">An admin reviews it; the status updates once approved.</div>}
         </div>
       </div>
@@ -712,7 +712,7 @@ function Timeline({ task }: { task: TaskDetail }) {
               {/* No person: the store check found the version live and settled the task. */}
               <span className="font-medium text-ink">{e.actor?.name ?? "Store check"}</span> {KIND_LABEL[e.kind]}{" "}
               {e.to_status && <span className="font-medium text-ink">{STATUS_META[e.to_status].label}</span>}
-              {e.note && <span> — “{e.note}”</span>}
+              {e.note && <span> — “<LinkedText text={e.note} />”</span>}
               <span className="text-ink-subtle">
                 {" "}
                 · <When iso={e.created_at} />

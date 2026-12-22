@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { ownerText, targetMatrix, SHARED_KEY, type AgendaGroup } from "@/lib/meeting-agenda";
 import { istDate, fmtYmd } from "@/lib/time";
 import { cn } from "@/lib/cn";
@@ -429,7 +430,7 @@ export function TaskTable({
                     <AttachmentChip t={t} />
                     <CommentChip t={t} />
                   </div>
-                  <ClampedText text={desc} lines={2} className="mt-[0.4cqw] text-[1.15cqw] leading-snug text-ink-muted" buttonClassName="mt-[0.2cqw] text-[1.05cqw]" moreLabel="Show more" lessLabel="Show less" />
+                  <ClampedText text={desc} taskLinks={false} lines={2} className="mt-[0.4cqw] text-[1.15cqw] leading-snug text-ink-muted" buttonClassName="mt-[0.2cqw] text-[1.05cqw]" moreLabel="Show more" lessLabel="Show less" />
                   {matrix && <DeckTargets t={t} />}
                   {t.requested_status && <p className="mt-[0.4cqw] text-[1.1cqw] font-medium text-amber-700">Asked to move to {STATUS_META[t.requested_status].label} — awaiting approval</p>}
                   {taskNotes.length > 0 && <TaskNotes notes={taskNotes} />}
@@ -519,7 +520,7 @@ export function ReleaseCards({ releases, labels }: { releases: Release[]; labels
                         <span className="pt-[0.15cqw] text-[1.05cqw] tabular-nums whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
                         <div className="min-w-0">
                           <p className="break-words text-[1.3cqw] font-semibold leading-snug text-ink">{t.title}</p>
-                          {t.description?.trim() ? <p className="mt-[0.35cqw] whitespace-pre-wrap break-words text-[1.1cqw] leading-snug text-ink-muted">{t.description.trim()}</p> : <p className="mt-[0.3cqw] text-[1cqw] text-ink-subtle">No description.</p>}
+                          {t.description?.trim() ? <p className="mt-[0.35cqw] whitespace-pre-wrap break-words text-[1.1cqw] leading-snug text-ink-muted"><LinkedText text={t.description.trim()} taskLinks={false} /></p> : <p className="mt-[0.3cqw] text-[1cqw] text-ink-subtle">No description.</p>}
                           {t.assignees.length > 0 && <p className="mt-[0.35cqw] break-words text-[1cqw] text-ink-subtle">{ownerText(t.assignees, labels)}</p>}
                         </div>
                         <span className={cn(BADGE_SM, "self-start", DECK_STATUS[t.status])}>{STATUS_META[t.status].label}</span>
@@ -531,7 +532,7 @@ export function ReleaseCards({ releases, labels }: { releases: Release[]; labels
               {r.description?.trim() ? (
                 <div className={cn(count > 0 && "mt-[1cqw] border-t border-line/60 pt-[0.9cqw]")}>
                   <p className="mb-[0.35cqw] text-[0.9cqw] font-semibold uppercase tracking-[0.16em] text-ink-subtle">Release notes</p>
-                  <p className="whitespace-pre-wrap break-words text-[1.15cqw] leading-snug text-ink">{r.description.trim()}</p>
+                  <p className="whitespace-pre-wrap break-words text-[1.15cqw] leading-snug text-ink"><LinkedText text={r.description.trim()} taskLinks={false} /></p>
                 </div>
               ) : count === 0 ? (
                 <p className="text-[1.15cqw] text-ink-subtle">No tasks linked and no release notes.</p>
@@ -581,7 +582,7 @@ export function MinutesTable({ notes, labels }: { notes: MeetingNote[]; labels: 
                 )}
               </td>
               <td className={cn(TD, "whitespace-pre-wrap break-words text-ink")}>
-                {x.body}
+                <LinkedText text={x.body} taskLinks={false} />
                 {x.link_url && <NoteLink url={x.link_url} label={x.link_label} size="deck" className={x.body ? "ml-[0.7cqw]" : undefined} />}
               </td>
               <td className={cn(TD, "text-ink-muted")}>{x.author ? ownerText([x.author], labels) : "—"}</td>
@@ -609,7 +610,7 @@ function TaskNotes({ notes }: { notes: MeetingNote[] }) {
         <li key={x.id} className="flex items-start gap-[0.7cqw] text-[1.15cqw] leading-snug text-ink">
           <NoteKind kind={x.kind} />
           <span className="min-w-0 whitespace-pre-wrap break-words">
-            {x.body}
+            <LinkedText text={x.body} taskLinks={false} />
             {x.link_url && <NoteLink url={x.link_url} label={x.link_label} size="deck" className="ml-[0.7cqw]" />}
           </span>
         </li>

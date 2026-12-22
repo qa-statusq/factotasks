@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedText } from "@/components/ui/rich-text";
 import { prettyDate } from "@/components/release-format";
 import { cn } from "@/lib/cn";
 import type { TaskEditChange } from "@/lib/types";
@@ -28,7 +29,7 @@ function Value({ c, side }: { c: TaskEditChange; side: "from" | "to" }) {
       </span>
     );
   }
-  return <span className="whitespace-pre-wrap break-words">{v}</span>;
+  return <span className="whitespace-pre-wrap break-words"><LinkedText text={v} /></span>;
 }
 
 /**

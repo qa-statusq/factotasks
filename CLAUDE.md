@@ -295,6 +295,7 @@ T-n"; app groups show the next
   - `Roll` = rolling numbers; `DashStat` = dashboard cards that link to their list and show the first 4 tasks on hover (same filters as the count in `dashboard_pack` — keep in step).
   - `Glide` = one sliding highlight (sidebar, section tabs, app tabs): first child of a `glide-track relative` box, active item marked `data-glide-on`.
   - Task preview (`lib/task-peek.ts`, `TaskPeekHost`): mouse resting on a task title; comment / due date / open; never on touch or inside dialogs.
+  - Text people typed is shown with `LinkedText` / `RichText` / `ClampedText` (`ui/rich-text.tsx`, `lib/linkify.ts`: http(s) and www. links, T-numbers), never as a bare string, except inside a link or button. `taskLinks={false}` in the deck and minutes; `shortLinks` ("Google Doc") in the hover card.
   - Inbox: opening it marks everything read after 1.5 s (the user wants it so; no per-row reading); what was unread keeps its dot for that visit, new rows slide in (`FoldLi entering`).
   - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
 - Members adding a task to an already-released version file an approval request; the target waits unstamped

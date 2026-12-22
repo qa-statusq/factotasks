@@ -9,7 +9,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { usePopover } from "@/components/ui/date-input";
 import { Spinner, EmptyState, LoadError } from "@/components/ui/misc";
 import { Avatar } from "@/components/ui/avatar";
-import { RichText } from "@/components/ui/rich-text";
+import { LinkedText, RichText } from "@/components/ui/rich-text";
 import { ReleaseStatusBadge, PlatformBadge, AppTile, PlatformGlyph } from "@/components/ui/task-chips";
 import { TaskList } from "@/components/task-list";
 import { useToast } from "@/components/ui/toast";
@@ -240,7 +240,7 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
                       </span>
                     )}
                   </p>
-                  {r.request_note && <p className="mt-0.5 text-amber-800">“{r.request_note}”</p>}
+                  {r.request_note && <p className="mt-0.5 text-amber-800">“<LinkedText text={r.request_note} />”</p>}
                   <p className="mt-1 text-amber-800">
                     {openTasks.length ? (
                       <>
