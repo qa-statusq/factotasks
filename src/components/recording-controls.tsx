@@ -20,7 +20,7 @@ import { IconCircleDot, IconDownload, IconX, IconMic, IconVideo, IconChevronDown
 // player are only needed when a recording starts or is played back: their code loads then.
 const loadRecordCheck = () => import("@/components/record-check");
 const RecordCheck = dynamic(() => loadRecordCheck().then((m) => m.RecordCheck));
-const PlayerSheet = dynamic(() => import("@/components/recordings").then((m) => m.PlayerSheet));
+const RecordingDialog = dynamic(() => import("@/components/recording-dialog").then((m) => m.RecordingDialog));
 
 /** Fetch the check dialog's code in idle time on the meeting screens, so Record opens it at once. */
 function useRecordCheckPreload(on: boolean) {
@@ -444,7 +444,7 @@ export function RecorderOverlay() {
           )}
         </div>
       </div>
-      {player && state.saved && <PlayerSheet r={state.saved} onClose={() => setPlayer(false)} />}
+      {player && state.saved && <RecordingDialog r={state.saved} onClose={() => setPlayer(false)} />}
     </>
   );
 }

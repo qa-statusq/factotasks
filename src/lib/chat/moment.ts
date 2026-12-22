@@ -10,6 +10,8 @@ export interface SharedMoment {
   at: number;
   /** Where the point ends; null on moments shared before it was kept (the card then uses the next point). */
   to: number | null;
+  /** The whole recording: its address carries no time. */
+  whole?: boolean;
 }
 /** What the card shows, for people who may open the recording. */
 export interface MomentCard {
@@ -31,12 +33,13 @@ export function momentIn(body: string): SharedMoment | null {
   if (!m) return null;
   const at = Number(m[3] ?? 0);
   const to = Number(m[4] ?? 0);
-  return { note: body.slice(0, m.index).trim(), title: m[1]?.trim() || "Recording", recordingId: m[2].toLowerCase(), at, to: to > at ? to : null };
+  const part = { note: body.slice(0, m.index).trim(), title: m[1]?.trim() || "Recording", recordingId: m[2].toLowerCase() };
+  return m[3] === undefined ? { ...part, at: 0, to: null, whole: true } : { ...part, at, to: to > at ? to : null };
 }
 
 export function momentBody(m: SharedMoment, origin: string): string {
   const title = m.title.replace(/\s+/g, " ").trim().slice(0, 300) || "Recording";
-  return `${m.note.trim() ? `${m.note.trim()}\n` : ""}▶ ${title}\n${origin}/recordings?play=${m.recordingId}&t=${Math.max(0, Math.floor(m.at))}${m.to && m.to > m.at ? `&to=${Math.floor(m.to)}` : ""}`;
+  return `${m.note.trim() ? `${m.note.trim()}\n` : ""}▶ ${title}\n${origin}/recordings?play=${m.recordingId}${m.whole ? "" : `&t=${Math.max(0, Math.floor(m.at))}${m.to && m.to > m.at ? `&to=${Math.floor(m.to)}` : ""}`}`;
 }
 
 /** One line for lists, quotes and notifications: the card's title without its long address (also when cut short). */

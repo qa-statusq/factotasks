@@ -757,6 +757,10 @@ create index if not exists recording_clips_files_idx on recording_clips (created
 alter table recording_clips enable row level security;
 revoke all on table recording_clips from anon, authenticated;
 grant all on table recording_clips to service_role;
+-- (072) A link to the WHOLE recording plays the recording's own video: it never holds a file of its own.
+alter table recording_clips add column if not exists whole boolean not null default false;
+alter table recording_clips drop constraint if exists recording_clips_whole_file;
+alter table recording_clips add constraint recording_clips_whole_file check (not whole or drive_file_id is null);
 
 -- (021) The team members who take part in a series: they see its meetings and recordings,
 -- present / print / record / add tasks and move their own tasks; the rest stays with admins.

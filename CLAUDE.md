@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-071 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-072 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -298,17 +298,18 @@ T-n"; app groups show the next
   - Text people typed is shown with `LinkedText` / `RichText` / `ClampedText` (`ui/rich-text.tsx`, `lib/linkify.ts`: http(s) and www. links, T-numbers), never as a bare string, except inside a link or button. `taskLinks={false}` in the deck and minutes; `shortLinks` ("Google Doc") in the hover card.
   - Inbox: opening it marks everything read after 1.5 s (the user wants it so; no per-row reading); what was unread keeps its dot for that visit, new rows slide in (`FoldLi entering`).
   - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
-- Sharing a recording moment (`components/share-moment.tsx`: `shareMoment()`, `ShareMomentHost` in the shell, `ShareMomentButton` in the player, topic list, Decisions, Ask):
-  - ONE dialog: in the player, Share swaps the dialog's content (`SharePart nested` inside the player's `SheetFrame`; Esc / Back / ✕ / arrow bring the recording back; the player waits hidden and silent). From Decisions / Ask
-    the host opens the same content alone. Never swap one `Sheet` for another in place: the first one's history entry stays behind and closing then closes the dialog under it too.
-  - A shared part = that point only: from its time to where the next one starts (`pointEnd` in `lib/clip-rules.ts`, max 5 min), "Change time" to adjust. `components/part-player.tsx` plays just that part (dialog and chat card).
-  - In chat (everyone): plain text "note / ▶ title / <origin>/recordings?play=<id>&t=<sec>&to=<sec>" (`lib/chat/moment.ts`; without `to` = an older one, the card uses the next point), no column; `ChatMoment` draws it as a card that plays in place
-    (`/api/chat/moment-cards` returns only recordings the viewer may open; others see it locked). `flatBody` hides the address in lists, quotes and pushes.
-    `/api/recordings/[id]/viewers` = who may open it (`?chat=` = how many of that group can't).
-  - Public link (admins, 071 `recording_clips`, `lib/clips.ts`): the browser plays the part once and re-records it (`lib/cut-clip.ts`: canvas + MediaRecorder, max 5 min, 24 MB;
-    a server cut would only start at a keyframe and leak what came before), the server turns it into an ordinary MP4 (`lib/plain-mp4.ts`, no re-encoding) in the folder "Public clips".
-    `/share/clip/<token>` + `/video` (public, noindex), only the token's hash stored. Turned off / ended = 404 at once, file deleted (store-check cron `removeEndedClips`);
-    deleting the recording or meeting deletes its clips; the orphan sweep knows them. The storage cleanup of old videos leaves clips alone.
+- Recordings and sharing them (`components/recording-dialog.tsx` `RecordingDialog` = the ONE dialog; its steps `ShareStep` / `PublicStep` / `EmailStep` in `components/share-moment.tsx`):
+  - watch -> share -> public | email. The video element is the same in every step and never moves; only what is under it changes. `share` = opened at sharing ("whole" from the list's Share; a point
+    from Decisions / Ask via `shareMoment()` + `ShareMomentHost`). Each step is its own history entry (`StepChrome`; `use-modal-chrome` handles three deep). Never swap one `Sheet` for another in place.
+  - A point = from its time to where the next one starts (`pointEnd` in `lib/clip-rules.ts`, max 5 min), "Change time" to adjust; `usePart` (`components/part-player.tsx`) keeps the video inside it.
+  - In chat (everyone, up to 10 chats at once, `TargetGrid`): plain text "note / ▶ title / <origin>/recordings?play=<id>&t=<sec>&to=<sec>" (`lib/chat/moment.ts`); no `t` = the whole recording. `ChatMoment` fills
+    the bubble like a sent video; its picture is drawn in the browser once on screen (`lib/recording-shot.ts`). `/api/chat/moment-cards` returns only recordings the viewer may open; others see it locked.
+    `flatBody` hides the address in lists, quotes and pushes. `/api/recordings/[id]/viewers?chat=<ids>` = how many of those groups can't open it.
+  - Public link (admins, 071 `recording_clips`, `lib/clips.ts`): one point = the browser plays it once and re-records it (`lib/cut-clip.ts`: canvas + MediaRecorder, max 5 min, 24 MB;
+    a server cut would only start at a keyframe and leak what came before), the server makes an ordinary MP4 (`lib/plain-mp4.ts`) in the folder "Public clips".
+    The whole recording (072 `whole`) = no copy: `/share/clip/<token>/video` streams the recording's own video; such a row NEVER holds a file id (check constraint), so turning it off can't delete the
+    recording; it ends when the video is removed. `/share/clip/<token>` is public, noindex, only the token's hash stored. Turned off / ended = 404 at once, a clip's file deleted (store-check cron
+    `removeEndedClips`); deleting the recording or meeting deletes its clips; the orphan sweep knows them.
 - Task hover card: title and buttons fixed, one scroll in the middle; long text folds (`Fold`, "Read more"), ‹ n of N › steps through comments.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.

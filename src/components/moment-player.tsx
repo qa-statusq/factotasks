@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PlayerSheet } from "@/components/recordings";
+import { RecordingDialog } from "@/components/recording-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useCachedFetch } from "@/lib/client-cache";
 import type { Recording } from "@/lib/types";
@@ -35,5 +35,5 @@ export function MomentPlayerHost() {
   const r = m && !error && data?.recording?.id === m.id ? data.recording : null;
   if (!m || !r) return null;
   // Keyed by recording + moment: picking another moment starts the player there.
-  return <PlayerSheet key={`${m.id}:${m.at}`} r={r} start={m.at} onClose={() => setM(null)} />;
+  return <RecordingDialog key={`${m.id}:${m.at}`} r={r} start={m.at} onClose={() => setM(null)} />;
 }

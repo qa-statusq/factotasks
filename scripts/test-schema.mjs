@@ -1021,6 +1021,15 @@ console.log("\n— team features (069) —");
   await db.query("delete from store_reviews");
   const priv = await one("select has_table_privilege('anon','share_links','select') s, has_table_privilege('anon','standups','select') t, has_table_privilege('anon','app_vitals','select') v, has_table_privilege('anon','recording_clips','select') c");
   assert(priv.s === false && priv.t === false && priv.v === false && priv.c === false, "069 and 071 tables are closed to the public API");
+  // (072) A link to the whole recording may never hold a file: turning it off deletes the file a row holds.
+  const check = await one("select pg_get_constraintdef(oid) d from pg_constraint where conname = 'recording_clips_whole_file'");
+  assert(/NOT whole/i.test(check?.d ?? "") && /drive_file_id IS NULL/i.test(check.d), "a whole-recording link can't hold a file (072)");
+  const rec = await one("select id from meeting_recordings limit 1") ?? await one("insert into meeting_recordings (meeting_id, name, mime) select id, 'r', 'video/webm' from meetings limit 1 returning id");
+  code = null;
+  try { await db.query("insert into recording_clips (recording_id, title, from_sec, to_sec, mime, token_hash, whole, drive_file_id) values ($1, 't', 0, 9, 'video/webm', 'h1', true, 'f')", [rec.id]); } catch (e) { code = e.code; }
+  assert(code === "23514", "the database refuses a file on a whole-recording link (072)");
+  await db.query("insert into recording_clips (recording_id, title, from_sec, to_sec, mime, token_hash, whole) values ($1, 't', 0, 9, 'video/webm', 'h2', true)", [rec.id]);
+  await db.query("delete from recording_clips where token_hash = 'h2'");
 }
 
 console.log(process.exitCode ? "\nFAILED" : "\nAll schema checks passed.");

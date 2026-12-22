@@ -6,6 +6,8 @@ import { hashToken, TOKEN_RE } from "./share-links";
  * Public clips (071 recording_clips): one part of a recording, cut in the admin's browser and saved as
  * its own small file, opened with /share/clip/<token> without signing in. The file holds ONLY that part,
  * so the link can't reach the rest of the meeting. Ended or turned off = 404 at once; the file goes too.
+ * A link to the WHOLE recording (072 `whole`) plays the recording's own video and never holds a file id,
+ * so nothing here can ever delete the recording.
  */
 export const CLIPS_FOLDER = "Public clips";
 export const MAX_CLIPS_PER_RECORDING = 20;
@@ -14,8 +16,13 @@ export const CLIP_COLS = "id, title, from_sec, to_sec, created_at, expires_at, v
 /** The table isn't there yet (migration 071 not run). */
 export const clipsMissing = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === "42P01" || e.code === "PGRST205" || /recording_clips.*(does not exist|schema cache)/i.test(e.message ?? ""));
 
+/** The `whole` column isn't there yet (migration 072 not run). */
+export const wholeMissing = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === "42703" || e.code === "PGRST204") && /whole/i.test(e.message ?? "");
+
 export interface LiveClip {
   id: string;
+  /** Set for a link to the whole recording: its id (the bytes are the recording's own). */
+  wholeOf: string | null;
   title: string;
   seconds: number;
   mime: string;
@@ -28,13 +35,21 @@ export interface LiveClip {
 /** The clip behind a link, or null: unknown, ended, turned off. */
 export async function liveClip(token: string): Promise<LiveClip | null> {
   if (!TOKEN_RE.test(token)) return null;
-  const { data } = await getSupabase().from("recording_clips").select("id, title, from_sec, to_sec, mime, size_bytes, drive_file_id, expires_at, revoked_at, views, recording:meeting_recordings(created_at, meeting:meetings(held_at))").eq("token_hash", hashToken(token)).maybeSingle();
-  if (!data || data.revoked_at || !data.drive_file_id || (data.expires_at && Date.parse(data.expires_at as string) <= Date.now())) return null;
+  const cols = "id, title, from_sec, to_sec, mime, size_bytes, drive_file_id, expires_at, revoked_at, views, recording:meeting_recordings(id, status, mime, size_bytes, drive_file_id, created_at, meeting:meetings(held_at))";
+  const read = (c: string) => getSupabase().from("recording_clips").select(c).eq("token_hash", hashToken(token)).maybeSingle();
+  let res = await read(`${cols}, whole`);
+  if (wholeMissing(res.error)) res = await read(cols);
+  const data = res.data as unknown as Record<string, unknown> | null;
+  if (!data || data.revoked_at || (data.expires_at && Date.parse(data.expires_at as string) <= Date.now())) return null;
   type M = { held_at: string } | null;
-  type R = { created_at: string; meeting: M | M[] } | null;
+  type R = { id: string; status: string; mime: string; size_bytes: number; drive_file_id: string | null; created_at: string; meeting: M | M[] } | null;
   const rec = (Array.isArray(data.recording) ? data.recording[0] : data.recording) as unknown as R;
+  const whole = data.whole === true;
+  // The whole recording: gone once its video is (the storage cleanup, or deleted).
+  const file = whole ? (rec?.status === "ready" ? rec : null) : (data as { mime: string; size_bytes: number; drive_file_id: string | null });
+  if (!file?.drive_file_id) return null;
   const meeting = Array.isArray(rec?.meeting) ? rec.meeting[0] : rec?.meeting;
-  return { id: data.id as string, title: data.title as string, seconds: Number(data.to_sec) - Number(data.from_sec), mime: data.mime as string, size: Number(data.size_bytes), fileId: data.drive_file_id as string, heldAt: meeting?.held_at ?? rec?.created_at ?? null, views: Number(data.views ?? 0) };
+  return { id: data.id as string, title: data.title as string, wholeOf: whole ? rec!.id : null, seconds: Number(data.to_sec) - Number(data.from_sec), mime: file.mime || "video/webm", size: Number(file.size_bytes), fileId: file.drive_file_id, heldAt: meeting?.held_at ?? rec?.created_at ?? null, views: Number(data.views ?? 0) };
 }
 
 /** Count an opening of the page (link previews made by chat apps are not people). */

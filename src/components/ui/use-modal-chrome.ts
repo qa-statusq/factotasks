@@ -183,8 +183,11 @@ export function useModalChrome(onClose: () => void, panelRef?: React.RefObject<H
       h.pushed = true;
     }
     function onPop() {
-      // Still on our own entry (a dialog ABOVE us was popped): ignore.
-      if ((window.history.state as { __modal?: string } | null)?.__modal === h.id) return;
+      // Still on our own entry, or on that of a dialog above us (three deep: only the top one was popped): ignore.
+      const now = (window.history.state as { __modal?: string } | null)?.__modal;
+      if (now === h.id) return;
+      const above = modalStack.findIndex((m) => m.id === now);
+      if (above >= 0 && above > modalStack.findIndex((m) => m.id === h.id)) return;
       h.pushed = false;
       onCloseRef.current();
     }

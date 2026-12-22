@@ -16,7 +16,8 @@ import { ReleaseStatusBadge, PlatformBadge, PriorityBadge, AppTile, TargetChips,
 import { StatusMenu } from "@/components/status-menu";
 import { DueChip, PILL_WIDTH } from "@/components/task-list";
 import { NoteComposer, NoteList } from "@/components/meeting-notes";
-import { MeetingRecordingsCard, PlayerSheet, TranscriptSheet } from "@/components/recordings";
+import { MeetingRecordingsCard, TranscriptSheet } from "@/components/recordings";
+import { RecordingDialog } from "@/components/recording-dialog";
 import { MeetingFilesCard } from "@/components/task-attachments";
 import { StickyAside } from "@/components/ui/sticky-aside";
 import { RecordButton, canRecordMeeting } from "@/components/recording-controls";
@@ -387,7 +388,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
           }}
         />
       )}
-      {playing && <PlayerSheet r={playing} onClose={() => setPlaying(null)} />}
+      {playing && <RecordingDialog r={playing} onClose={() => setPlaying(null)} />}
       {pointsOf && <TranscriptSheet r={pointsOf} onClose={() => setPointsOf(null)} />}
       {adding && <AddTaskSheet meetingId={m.id} cacheKey={cacheKey} pinned={pack.pinned ?? []} onClose={() => setAdding(false)} />}
     </div>

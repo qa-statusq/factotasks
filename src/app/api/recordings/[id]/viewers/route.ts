@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Who may open this recording, for "Share in chat" (the rule of member_recordings: admins, the series'
- * people, or a one-time meeting's people). With ?chat=<id> also how many of that chat's people can't —
- * only for a chat the asker is in.
+ * people, or a one-time meeting's people). With ?chat=<id>,<id> how many people of those chats can't (`cants`
+ * per chat, `cant` together) — only for chats the asker is in.
  */
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
@@ -35,13 +35,18 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   const can = new Set(active.filter((p) => p.role === "admin" || listed.has(p.id as string)).map((p) => p.id as string));
   const chat = req.nextUrl.searchParams.get("chat");
   if (chat) {
-    if (!isUuid(chat)) return fail("Chat not found", 404);
-    const { data, error } = await sb.from("chat_members").select("user_id").eq("chat_id", chat);
+    const chats = [...new Set(chat.split(","))].slice(0, 10);
+    if (!chats.every(isUuid)) return fail("Chat not found", 404);
+    const { data, error } = await sb.from("chat_members").select("chat_id, user_id").in("chat_id", chats);
     if (error) return serverError(error);
-    const ids = (data ?? []).map((m) => m.user_id as string);
-    if (!ids.includes(u.uid)) return fail("Chat not found", 404);
     const here = new Set(active.map((p) => p.id as string));
-    return NextResponse.json({ cant: ids.filter((x) => here.has(x) && !can.has(x)).length }, { headers: { "Cache-Control": "private, no-store" } });
+    const cants: Record<string, number> = {};
+    for (const c of chats) {
+      const ids = (data ?? []).filter((m) => m.chat_id === c).map((m) => m.user_id as string);
+      if (!ids.includes(u.uid)) return fail("Chat not found", 404);
+      cants[c] = ids.filter((x) => here.has(x) && !can.has(x)).length;
+    }
+    return NextResponse.json({ cants, cant: Object.values(cants).reduce((a, b) => a + b, 0) }, { headers: { "Cache-Control": "private, no-store" } });
   }
   return NextResponse.json({ user_ids: [...can] }, { headers: { "Cache-Control": "private, max-age=30" } });
 }

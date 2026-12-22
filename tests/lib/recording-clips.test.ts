@@ -15,10 +15,18 @@ describe("a recording moment in a chat message", () => {
   });
   it("reads a plainly pasted recording link too, and nothing else", () => {
     expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=30`)).toMatchObject({ title: "Recording", at: 30, to: null, note: "" });
-    expect(momentIn(`${ORIGIN}/recordings?play=${ID}`)).toMatchObject({ at: 0 });
+    expect(momentIn(`${ORIGIN}/recordings?play=${ID}`)).toMatchObject({ at: 0, whole: true });
+    expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=0`)?.whole).toBeUndefined();
     expect(momentIn(`${ORIGIN}/recordings?play=nope`)).toBeNull();
     expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=30 what do you think?`)).toBeNull();
     expect(momentIn("▶ just text")).toBeNull();
+  });
+  it("carries the whole recording without a time", () => {
+    const m = { note: "For those who missed it", title: "Weekly meeting", recordingId: ID, at: 0, to: null, whole: true };
+    const body = momentBody(m, ORIGIN);
+    expect(body.endsWith(`?play=${ID}`)).toBe(true);
+    expect(momentIn(body)).toEqual(m);
+    expect(flatBody(body)).toBe("For those who missed it ▶ Weekly meeting");
   });
   it("shows without its address in lists and notifications, even cut short", () => {
     const body = momentBody({ note: "See this", title: "Data migration", recordingId: ID, at: 5, to: 40 }, ORIGIN);
@@ -32,7 +40,7 @@ describe("a recording moment in a chat message", () => {
 describe("a public clip", () => {
   const ok = { title: " The  decision ", from: 594, to: 660, days: 30 };
   it("accepts a sensible part and cleans the title", () => {
-    expect(cleanClipAsk(ok, 3600)).toEqual({ title: "The decision", from: 594, to: 660, days: 30 });
+    expect(cleanClipAsk(ok, 3600)).toEqual({ title: "The decision", from: 594, to: 660, days: 30, whole: false });
     expect(cleanClipAsk({ ...ok, days: 0 }, null)).toMatchObject({ days: 0 });
   });
   it.each([
@@ -45,11 +53,21 @@ describe("a public clip", () => {
     ["odd length of time", { ...ok, days: 9999 }],
     ["nothing", null],
   ])("refuses %s", (_n, v) => expect(typeof cleanClipAsk(v, 3600)).toBe("string"));
+  it("takes the whole recording at its own length, whatever part is sent along", () => {
+    expect(cleanClipAsk({ ...ok, whole: true }, 4080.6)).toEqual({ title: "The decision", from: 0, to: 4080, days: 30, whole: true });
+    expect(typeof cleanClipAsk({ ...ok, whole: true, title: "" }, 4080)).toBe("string");
+    expect(typeof cleanClipAsk({ ...ok, whole: true, days: 5 }, 4080)).toBe("string");
+    // Only a plain true: anything else is a part.
+    expect(cleanClipAsk({ ...ok, whole: "true" }, 3600)).toMatchObject({ whole: false, to: 660 });
+  });
   it("refuses a part past the end", () => expect(typeof cleanClipAsk(ok, 600)).toBe("string"));
   it("says lengths in words", () => {
     expect(clipLength(1)).toBe("1 second");
     expect(clipLength(66)).toBe("1 min 6 sec");
     expect(clipLength(300)).toBe("5 min");
+    expect(clipLength(2520)).toBe("42 min");
+    expect(clipLength(4080)).toBe("1 hr 8 min");
+    expect(clipLength(3590)).toBe("1 hr");
   });
   it("knows the table that isn't there yet from other failures", () => {
     expect(clipsMissing({ code: "PGRST205" })).toBe(true);

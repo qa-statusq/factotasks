@@ -7,7 +7,8 @@ import { ListSkeleton } from "@/components/ui/skeleton";
 import { Dropdown } from "@/components/ui/dropdown";
 import { DateRangeInput, type DateRange } from "@/components/ui/date-range";
 import { Avatar } from "@/components/ui/avatar";
-import { RecordingList, PlayerSheet, isAudioRecording } from "@/components/recordings";
+import { RecordingList, isAudioRecording } from "@/components/recordings";
+import { RecordingDialog } from "@/components/recording-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
 import { useCachedFetch } from "@/lib/client-cache";
@@ -187,7 +188,7 @@ function RecordingsView() {
           )}
         </>
       )}
-      {openRec && <PlayerSheet key={`${openRec.id}-${playAt}`} r={openRec} start={playAt} onClose={closeOpenAt} />}
+      {openRec && <RecordingDialog key={`${openRec.id}-${playAt}`} r={openRec} start={playAt} onClose={closeOpenAt} />}
     </div>
   );
 }

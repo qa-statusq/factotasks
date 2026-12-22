@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DownloadButton } from "@/components/ui/download-button";
-import { Input, Textarea } from "@/components/ui/field";
-import { Sheet, SheetFoot, SheetFrame, SheetHead } from "@/components/ui/sheet";
+import { Sheet } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/misc";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
@@ -15,23 +14,22 @@ import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
 import { kickTranscripts } from "@/components/transcript-runner";
 import { SectionBoundary } from "@/components/section-boundary";
 import { postJson, deleteJson } from "@/lib/http";
-import { istTime, istDate } from "@/lib/time";
+import { istDate } from "@/lib/time";
 import { When } from "@/components/ui/live-time";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, IconFile, IconRefresh, IconCheck, IconPin } from "@/components/ui/icons";
-import type { Recording, RecordingShare, RecordingTopic, RecordingTranscript } from "@/lib/types";
-import { clockLabel, rankByTopic, topicTerms, type AskResult } from "@/lib/ask";
+import type { Recording, RecordingTranscript } from "@/lib/types";
 import { timeoutSignal, copyText } from "@/lib/compat";
-import { SHARE_FRAME, SharePart, ShareMomentButton, useCanShareMoments, useShareLeave, type Moment } from "@/components/share-moment";
+import { useCanShareMoments } from "@/components/share-moment";
+import { RecordingDialog, SheetFailed } from "@/components/recording-dialog";
 
 /** The recordings of one meeting (sidebar card) or of every meeting (the Recordings screen). */
 export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: { recordings: Recording[]; cacheKey: string; showMeeting?: boolean; emptyText?: string }) {
   const { isAdmin } = useSession();
-  const [playing, setPlaying] = useState<Recording | null>(null);
-  const [sharing, setSharing] = useState<Recording | null>(null);
+  const [playing, setPlaying] = useState<{ r: Recording; share?: boolean } | null>(null);
   const [transcript, setTranscript] = useState<Recording | null>(null);
   const [gone, setGone] = useState<Set<string>>(new Set());
   const shown = recordings.filter((r) => !gone.has(r.id));
@@ -40,11 +38,10 @@ export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: 
     <>
       <ul className="flex flex-col divide-y divide-line/70">
         {shown.map((r) => (
-          <RecordingRow key={r.id} r={r} cacheKey={cacheKey} showMeeting={showMeeting} canManage={isAdmin} onPlay={() => setPlaying(r)} onShare={() => setSharing(r)} onTranscript={() => setTranscript(r)} onGone={(back) => setGone((prev) => { const n = new Set(prev); if (back) n.delete(r.id); else n.add(r.id); return n; })} />
+          <RecordingRow key={r.id} r={r} cacheKey={cacheKey} showMeeting={showMeeting} canManage={isAdmin} onPlay={() => setPlaying({ r })} onShare={() => setPlaying({ r, share: true })} onTranscript={() => setTranscript(r)} onGone={(back) => setGone((prev) => { const n = new Set(prev); if (back) n.delete(r.id); else n.add(r.id); return n; })} />
         ))}
       </ul>
-      {playing && <PlayerSheet r={playing} onClose={() => setPlaying(null)} />}
-      {sharing && <ShareSheet r={sharing} cacheKey={cacheKey} onClose={() => setSharing(null)} />}
+      {playing && <RecordingDialog r={playing.r} share={playing.share ? "whole" : undefined} onClose={() => setPlaying(null)} />}
       {transcript && <TranscriptSheet r={transcript} onClose={() => setTranscript(null)} />}
     </>
   );
@@ -53,6 +50,7 @@ export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: 
 function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, onTranscript, onGone }: { r: Recording; cacheKey: string; showMeeting?: boolean; canManage: boolean; onPlay: () => void; onShare: () => void; onTranscript: () => void; onGone: (back: boolean) => void }) {
   const { toast } = useToast();
   const { confirm, prompt } = useDialog();
+  const canShare = useCanShareMoments();
   const [busy, setBusy] = useState(false);
   const ready = r.status === "ready";
   // (065) The storage cleanup removed the video: the recording stays for its action items and topics.
@@ -154,7 +152,7 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
             </>
           )}
         </div>
-        {ready && (canManage || r.transcript_status === "done") && (
+        {ready && (canManage || r.transcript_status === "done" || (playable && canShare)) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {/* Members see Action items only once they exist; making them (the free AI allowance) is the admins'. */}
             {(canManage || r.transcript_status === "done") && (
@@ -170,13 +168,13 @@ function RecordingRow({ r, cacheKey, showMeeting, canManage, onPlay, onShare, on
             </Button>
             )}
             {canManage && playable && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} className="h-7 px-2 text-[12px] [&_span]:inline" />}
+            {playable && canShare && (
+              <Button variant="secondary" size="sm" onClick={onShare} className="h-7 px-2 text-[12px]">
+                <IconSend size={13} /> Share
+              </Button>
+            )}
             {canManage && (
               <>
-                {playable && (
-                  <Button variant="secondary" size="sm" onClick={onShare} className="h-7 px-2 text-[12px]">
-                    <IconSend size={13} /> Share
-                  </Button>
-                )}
                 {playable && (r.keep !== undefined) && (
                   <button type="button" onClick={() => setKeep(!r.keep)} disabled={busy} className={cn("tap rounded-md p-1 [--tap:28px]", r.keep ? "text-brand-700 hover:bg-brand-50" : "text-ink-subtle hover:bg-canvas hover:text-ink")} aria-label={r.keep ? "Stop keeping" : "Keep"} aria-pressed={!!r.keep} title={r.keep ? "Kept: the storage cleanup never removes this video — click to stop keeping it" : "Keep: the storage cleanup never removes this video"}>
                     <IconPin size={14} />
@@ -225,344 +223,6 @@ export async function prepareRecording(id: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/**
- * Inline player — the file streams through the panel, no Google sign-in. A
- * recording opened for the first time ever is made seekable in the
- * background while it plays; then the player switches over to that version
- * without losing the place (or the play / pause state).
- */
-function MediaPlayer({ r, start = 0, seek, onTime, quiet }: { r: Recording; start?: number; seek?: { t: number; n: number } | null; onTime?: (sec: number) => void; quiet?: boolean }) {
-  const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  // Sharing took its place in the dialog: it waits, silent, where it was.
-  useEffect(() => {
-    if (quiet) ref.current?.pause();
-  }, [quiet]);
-  const hush = (e: React.SyntheticEvent<HTMLMediaElement>) => {
-    if (quiet) e.currentTarget.pause();
-  };
-  // The Share sheet opened over it: two videos never talk at once.
-  useEffect(() => {
-    const quiet = () => ref.current?.pause();
-    window.addEventListener("ft:share-moment", quiet);
-    return () => window.removeEventListener("ft:share-moment", quiet);
-  }, []);
-  const time = (e: React.SyntheticEvent<HTMLMediaElement>) => onTime?.(Math.floor(e.currentTarget.currentTime));
-  const started = useRef(false);
-  // A topic picked in the list: jump there and play.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !seek) return;
-    el.currentTime = seek.t;
-    void el.play().catch(() => undefined);
-  }, [seek]);
-  const [rev, setRev] = useState(0);
-  const [preparing, setPreparing] = useState(false);
-  const resume = useRef<{ t: number; playing: boolean } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const slow = window.setTimeout(() => alive && setPreparing(true), 600);
-    void prepareRecording(r.id).then((built) => {
-      window.clearTimeout(slow);
-      if (!alive) return;
-      setPreparing(false);
-      if (!built) return;
-      const el = ref.current;
-      // Made seekable before the first load finished: the asked-for moment still wins (and it plays).
-      if (!started.current && start > 0) {
-        started.current = true;
-        resume.current = { t: start, playing: true };
-      } else resume.current = el ? { t: el.currentTime, playing: !el.paused } : null;
-      setRev((x) => x + 1);
-    });
-    return () => {
-      alive = false;
-      window.clearTimeout(slow);
-    };
-  }, [r.id, start]);
-  const src = `/api/recordings/${r.id}/stream${rev ? `?v=${rev}` : ""}`;
-  const onLoaded = () => {
-    const el = ref.current;
-    const back = resume.current;
-    resume.current = null;
-    // Opened at a moment (a search result): start there, once.
-    if (el && !back && start > 0 && !started.current) {
-      started.current = true;
-      el.currentTime = start;
-      return;
-    }
-    if (!el || !back) return;
-    el.currentTime = back.t;
-    if (back.playing) void el.play().catch(() => undefined);
-  };
-  return (
-    <div className="flex flex-col gap-2">
-      {isAudioRecording(r) ? (
-        <div className="flex flex-col items-center gap-4 rounded-lg bg-canvas px-4 py-8">
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ink text-on-ink">
-            <IconMic size={24} />
-          </span>
-          <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onPlay={hush} onLoadedMetadata={onLoaded} onTimeUpdate={time} className="w-full" />
-        </div>
-      ) : (
-        <video ref={ref} key={src} src={src} controls autoPlay={!rev} playsInline preload="metadata" onPlay={hush} onLoadedMetadata={onLoaded} onTimeUpdate={time} className="aspect-video w-full rounded-lg bg-black" />
-      )}
-      {preparing && (
-        <p className="flex items-center gap-2 text-[12px] text-ink-subtle" role="status">
-          <Spinner className="h-3.5 w-3.5" /> Preparing quick jumping for this recording (first time only)…
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** A sheet that failed to draw: say so and close it (the page and the list stay usable). */
-function SheetFailed({ text, onClose }: { text: string; onClose: () => void }) {
-  const { toast } = useToast();
-  const done = useRef(false);
-  useEffect(() => {
-    if (done.current) return;
-    done.current = true;
-    toast(text, "error");
-    onClose();
-  }, [text, toast, onClose]);
-  return null;
-}
-
-/** The player, fenced: a recording that breaks it closes with a message instead of blanking the page. */
-export function PlayerSheet({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
-  return (
-    <SectionBoundary name="recording-player" fallback={<SheetFailed text="Couldn't play this recording" onClose={onClose} />}>
-      <PlayerSheetView r={r} onClose={onClose} start={start} />
-    </SectionBoundary>
-  );
-}
-
-function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => void; start?: number }) {
-  const { isAdmin } = useSession();
-  const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
-  const [at, setAt] = useState(Math.floor(start ?? 0));
-  // Sharing happens in this same dialog: its content changes, and closing it brings the recording back.
-  const [share, setShare] = useState<Moment | null>(null);
-  const sharing = useShareLeave(() => setShare(null));
-  // (065) The storage cleanup removed the video: the topics stay (their times can't be played).
-  const gone = r.status === "ready" && !r.drive_file_id;
-  const title = r.meeting ? r.meeting.title : recordingLabel(r);
-  return (
-    <SheetFrame title={title} onClose={share ? sharing.leave : onClose} className={SHARE_FRAME}>
-      {share && <SharePart key={`${share.at}:${share.title}`} m={share} r={r} nested {...sharing} />}
-      <div className={cn("min-h-0 flex-1 flex-col", share ? "hidden" : "flex")}>
-        <SheetHead title={title} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} />
-        {!gone && (
-          <div className="shrink-0 bg-canvas px-4 py-3 sm:px-5">
-            <div className={cn("mx-auto", !isAudioRecording(r) && "w-[min(100%,62svh)] sm:w-[min(100%,78svh)]")}>
-              <MediaPlayer r={r} start={start} seek={seek} onTime={setAt} quiet={!!share} />
-            </div>
-          </div>
-        )}
-        <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-          {gone ? (
-            <div className="rounded-xl border border-line bg-canvas px-4 py-6 text-center">
-              <p className="text-[13.5px] font-medium text-ink">The video was removed to save space</p>
-              <p className="mt-1 text-[12.5px] text-ink-muted">
-                {r.video_removed_at ? `Removed ${istDate(r.video_removed_at)} by the storage cleanup. ` : ""}Its action items, decisions and what was discussed when are kept.
-              </p>
-            </div>
-          ) : (
-            r.status === "ready" && <ShareBar r={r} at={at} onShare={setShare} />
-          )}
-          <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} onShare={setShare} />
-        </div>
-        <SheetFoot>
-          <div className="flex items-center justify-end gap-2">
-            {isAdmin && !gone && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} />}
-            <Button size="sm" onClick={onClose}>Close</Button>
-          </div>
-        </SheetFoot>
-      </div>
-    </SheetFrame>
-  );
-}
-
-/** Where the player is now, and sharing from there. */
-function ShareBar({ r, at, onShare }: { r: Recording; at: number; onShare: (m: Moment) => void }) {
-  const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(r.transcript_status === "done" ? `/api/recordings/${r.id}/transcript` : null);
-  const can = useCanShareMoments();
-  if (!can) return null;
-  const topic = (data?.transcript?.topics ?? []).filter((t) => t.at <= at + 3).sort((a, b) => b.at - a.at)[0]?.topic ?? null;
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <p className="min-w-0 flex-1 basis-48 break-words text-[13px] leading-snug text-ink-muted">
-        You are at <b className="font-semibold tabular-nums text-ink">{clockLabel(at)}</b>
-        {topic ? `, ${topic}` : ""}
-      </p>
-      <Button size="sm" variant="secondary" onClick={() => onShare({ recordingId: r.id, at, title: topic ?? (r.meeting?.title || recordingLabel(r)) })}>
-        <IconSend size={13} /> Share from {clockLabel(at)}
-      </Button>
-    </div>
-  );
-}
-
-/**
- * What was discussed when, under the player: typing filters the list on the spot (no AI, forgiving
- * spelling); Enter with no match asks the AI once — any language — about this recording only.
- */
-function RecordingTopics({ r, onPick, onShare }: { r: Recording; onPick: (sec: number) => void; onShare: (m: Moment) => void }) {
-  const ready = r.transcript_status === "done";
-  const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(ready ? `/api/recordings/${r.id}/transcript` : null);
-  const indexed = data?.transcript?.topics ?? null;
-  const topics = indexed ?? [];
-  const [q, setQ] = useState("");
-  const [asked, setAsked] = useState<{ q: string; loading: boolean; answer?: string; hits?: RecordingTopic[] } | null>(null);
-  const [at, setAt] = useState<number | null>(null);
-  const needle = q.trim();
-  const local = needle.length >= 2 ? rankByTopic(topics.map((x) => ({ x, title: x.topic, description: `${x.said} ${x.who ?? ""}` })), topicTerms(needle, [])).map((y) => y.x) : topics;
-  const aiHits = asked && asked.q === needle ? asked : null;
-  const shown = aiHits?.hits ?? local;
-
-  async function askAi() {
-    if (needle.length < 3 || aiHits) return;
-    setAsked({ q: needle, loading: true });
-    const res = await postJson<AskResult & { error?: string }>("/api/ask", { q: needle, recording_id: r.id }, "POST", 45_000);
-    if (!res.ok || !res.data) return setAsked({ q: needle, loading: false, answer: res.data?.error || "Couldn't answer that just now — try again.", hits: [] });
-    setAsked({ q: needle, loading: false, answer: res.data.answer, hits: (res.data.moments ?? []).map((m) => ({ at: m.at, topic: m.topic, said: m.said, who: m.who })) });
-  }
-
-  if (!ready || !data) return null;
-  if (!indexed) return <p className="mt-3 text-[12px] text-ink-subtle">The list of what was discussed when is being prepared for this recording — check back later.</p>;
-  if (!topics.length) return <p className="mt-3 text-[12px] text-ink-subtle">No topics could be picked out of this recording.</p>;
-  return (
-    <section className="mt-4 flex flex-col gap-2" aria-label="What was discussed when">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-ink">What was discussed when <span className="font-normal text-ink-subtle">· {topics.length}</span></h3>
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void askAi();
-        }}
-      >
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a topic or ask a question" aria-label="Find a topic in this recording" />
-      </form>
-      {aiHits?.loading ? (
-        <p className="flex items-center gap-2 text-[12px] text-ink-muted" role="status">
-          <Spinner className="h-3.5 w-3.5" /> Looking through this recording…
-        </p>
-      ) : aiHits?.answer ? (
-        <p className="rounded-lg bg-canvas px-3 py-2 text-[12.5px] text-ink">{aiHits.answer}</p>
-      ) : needle.length >= 2 && !local.length ? (
-        <p className="text-[12px] text-ink-muted">No topic with those words — press Enter to ask the AI.</p>
-      ) : null}
-      <ul className="flex flex-col rounded-xl border border-line/70">
-        {shown.map((t) => (
-          <li key={`${t.at}-${t.topic}`} className={cn("flex items-start border-b border-line/60 last:border-b-0", at === t.at && "bg-ink/[0.05]")}>
-            <button
-              type="button"
-              onClick={() => {
-                setAt(t.at);
-                onPick(Math.max(0, t.at - 3));
-              }}
-              className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-left transition-colors hover:bg-ink/[0.04]"
-            >
-              <span className="mt-px w-[52px] shrink-0 rounded-md bg-ink/[0.06] py-0.5 text-center text-[12px] font-semibold tabular-nums text-ink">{clockLabel(t.at)}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium text-ink">{t.topic}{t.who ? <span className="font-normal text-ink-subtle"> · {t.who}</span> : null}</span>
-                <span className="block text-[12px] leading-snug text-ink-muted">{t.said}</span>
-              </span>
-            </button>
-            {!!r.drive_file_id && <ShareMomentButton m={{ recordingId: r.id, at: t.at, title: t.topic }} onShare={onShare} className="my-2 mr-2.5" />}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Share with e-mail addresses: Google sends each one an invitation to the Drive file. */
-function ShareSheet({ r, cacheKey, onClose }: { r: Recording; cacheKey: string; onClose: () => void }) {
-  const { toast } = useToast();
-  const key = `/api/recordings/${r.id}`;
-  const { data, refresh } = useCachedFetch<{ recording: Recording & { shares: RecordingShare[] } }>(key);
-  const shares = data?.recording.shares ?? [];
-  const [removing, setRemoving] = useState<Set<string>>(new Set());
-  const [emails, setEmails] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function send() {
-    if (!emails.trim() || busy) return;
-    setBusy(true);
-    const { ok, data: d } = await postJson<{ added?: string[]; failed?: { email: string; error: string }[]; error?: string }>(`/api/recordings/${r.id}/shares`, { emails, message: message.trim() || null });
-    setBusy(false);
-    if (!ok) return toast(d?.error || "Couldn't share", "error");
-    refresh();
-    mutate(cacheKey);
-    setEmails("");
-    if (d?.failed?.length) toast(`Shared with ${d.added?.length ?? 0}; failed: ${d.failed.map((f) => f.email).join(", ")}`, "error");
-    else toast(d?.added?.length ? `Shared with ${d.added.join(", ")}` : "Already shared with everyone listed");
-  }
-  async function revoke(s: RecordingShare) {
-    // The row goes at once; the access is removed in the background and the row only comes back if that fails.
-    setRemoving((prev) => new Set(prev).add(s.id));
-    if (data) mutate(key, { recording: { ...data.recording, shares: data.recording.shares.filter((x) => x.id !== s.id) } });
-    toast(`Access removed for ${s.email}`);
-    const { ok, data: d } = await deleteJson(`/api/recordings/${r.id}/shares?share=${s.id}`);
-    setRemoving((prev) => {
-      const n = new Set(prev);
-      n.delete(s.id);
-      return n;
-    });
-    if (!ok) {
-      refresh();
-      toast(d?.error || `Couldn't remove access for ${s.email}`, "error");
-    }
-  }
-
-  return (
-    <Sheet title="Share recording" description={`${r.meeting ? `${r.meeting.title} · ` : ""}${recordingLabel(r)} — each address gets an e-mail with a link to watch it.`} onClose={onClose}
-      footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onClose}>Close</Button>
-          <Button size="sm" onClick={send} disabled={busy || !emails.trim()}>
-            {busy ? <Spinner /> : <IconSend size={14} />} Share
-          </Button>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
-          E-mail addresses
-          <Input value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="name@company.com, another@company.com" inputMode="email" autoFocus className="h-9 text-[13px]" />
-          <span className="text-[11.5px] font-normal text-ink-subtle">Up to 10 at a time, separated by commas.</span>
-        </label>
-        <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
-          Message <span className="font-normal text-ink-subtle">(optional, goes in the e-mail)</span>
-          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} maxLength={1000} placeholder="Recording of this week's mobile apps meeting." className="text-[13px]" />
-        </label>
-        <div>
-          <p className="mb-1 text-[12px] font-medium text-ink-muted">Has access</p>
-          {shares.length ? (
-            <ul className="divide-y divide-line/70 rounded-lg border border-line">
-              {shares.filter((s) => !removing.has(s.id)).map((s) => (
-                <li key={s.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate">{s.email}</span>
-                  <span className="text-[11.5px] text-ink-subtle" title={istTime(s.created_at)}>
-                    {istDate(s.created_at)}
-                  </span>
-                  <button type="button" onClick={() => revoke(s)} className="tap rounded-md p-1 text-ink-subtle hover:bg-red-50 hover:text-red-600" aria-label={`Remove access for ${s.email}`} title="Remove access">
-                    <IconX size={14} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[12.5px] text-ink-subtle">Nobody outside the panel yet. Team members watch it here without any sharing.</p>
-          )}
-        </div>
-      </div>
-    </Sheet>
-  );
 }
 
 /** Sidebar card on the meeting page: this meeting's recordings. */

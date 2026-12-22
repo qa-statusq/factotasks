@@ -206,6 +206,26 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
 
   const body = deleted ? (
     <p className="text-[13.5px] italic text-ink-subtle">Message deleted</p>
+  ) : moment ? (
+    // A shared recording fills the bubble like a sent video; the note goes under it.
+    <>
+      {m.reply_to && (
+        <div className="px-3.5 pt-2">
+          <QuoteBlock q={m.reply_to} a={a} mine={mine} onClick={a.onJumpTo ? () => a.onJumpTo?.(m.reply_to!.seq) : undefined} />
+        </div>
+      )}
+      <ChatMoment m={moment} />
+      {moment.note && (
+        <div className="mx-3.5 w-[272px] max-w-[calc(100%-1.75rem)] border-t border-ink/10 pb-2.5 pt-2">
+          <RichText text={moment.note} highlight={marks} className="text-[14.5px] leading-[1.5]" />
+        </div>
+      )}
+      {m.attachments.length > 0 && (
+        <div className="px-3.5 pb-2">
+          <Files chatId={a.chatId} m={m} onOpen={a.onOpenFile} mine={mine} />
+        </div>
+      )}
+    </>
   ) : (
     <>
       {m.reply_to && <QuoteBlock q={m.reply_to} a={a} mine={mine} onClick={a.onJumpTo ? () => a.onJumpTo?.(m.reply_to!.seq) : undefined} />}
@@ -213,13 +233,8 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
         (emoji ? (
           <p className="text-[34px] leading-tight">{m.body}</p>
         ) : (
-          (moment ? moment.note : m.body) && <RichText text={moment ? moment.note : m.body} highlight={marks} className="text-[14.5px] leading-[1.5]" />
+          <RichText text={m.body} highlight={marks} className="text-[14.5px] leading-[1.5]" />
         ))}
-      {moment && (
-        <div className={cn(moment.note && "mt-1.5")}>
-          <ChatMoment m={moment} />
-        </div>
-      )}
       {m.attachments.length > 0 && <Files chatId={a.chatId} m={m} onOpen={a.onOpenFile} mine={mine} />}
     </>
   );
@@ -331,7 +346,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
           <div className="group/msg relative flex max-w-[85%] flex-col items-end sm:max-w-[70%]">
             {toolbar}
             {extras}
-            {emoji ? body : <div className={cn("max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[18px_18px_6px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : MINE_BUBBLE)}>{body}</div>}
+            {emoji ? body : <div className={cn("max-w-full", moment ? "overflow-hidden" : "px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[18px_18px_6px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : MINE_BUBBLE)}>{body}</div>}
             {(tail ?? !grouped) ? (
               <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-ink-subtle">
                 {meta}
@@ -360,7 +375,7 @@ function MessageRowView({ m, grouped, tail, receipt, flash, seen, inThread, a }:
               </p>
             )}
             {extras}
-            {emoji ? body : <div className={cn("inline-block max-w-full px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[6px_18px_18px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : THEIR_BUBBLE)}>{body}</div>}
+            {emoji ? body : <div className={cn("inline-block max-w-full", moment ? "overflow-hidden" : "px-3.5 py-2", grouped ? "rounded-[18px]" : "rounded-[6px_18px_18px_18px]", deleted ? "border border-dashed border-line bg-chat-in" : THEIR_BUBBLE)}>{body}</div>}
             {grouped && m.edited_at && !deleted && <span className="mt-0.5 text-[11px] text-ink-subtle" title={`Edited ${istTime(m.edited_at)}`}>edited</span>}
             {after}
           </div>
