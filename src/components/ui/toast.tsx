@@ -5,6 +5,10 @@ import { cn } from "@/lib/cn";
 import { IconCheck, IconAlert, IconX, IconBell } from "@/components/ui/icons";
 
 type ToastType = "success" | "error" | "info";
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 interface Toast {
   id: number;
   message: string;
@@ -12,11 +16,13 @@ interface Toast {
   detail?: string;
   /** How long it stays, in ms (drives the progress rail). */
   ttl: number;
+  /** One thing to do about it, e.g. Undo. */
+  action?: ToastAction;
   /** Exit phase: the card plays its leave animation, then unmounts. */
   leaving?: boolean;
 }
 
-const ToastCtx = createContext<{ toast: (m: string, t?: ToastType, detail?: string) => void }>({
+const ToastCtx = createContext<{ toast: (m: string, t?: ToastType, detail?: string, action?: ToastAction) => void }>({
   toast: () => {},
 });
 
@@ -48,17 +54,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (message: string, type: ToastType = "success", detail?: string) => {
-      const sig = `${type}|${message}`;
+    (message: string, type: ToastType = "success", detail?: string, action?: ToastAction) => {
+      // One with an action is about one particular thing: never folded into another.
+      const sig = `${type}|${message}${action ? `|${counter.current}` : ""}`;
       if (shown.current.has(sig)) return;
       const id = ++counter.current;
       shown.current.set(sig, id);
       // Longer messages, and errors, deserve a longer look.
-      const ttl = Math.min(8000, Math.max(type === "error" ? 4500 : 3000, (message.length + (detail?.length ?? 0)) * 45));
+      const ttl = Math.min(8000, Math.max(action ? 6000 : type === "error" ? 4500 : 3000, (message.length + (detail?.length ?? 0)) * 45));
       // Keep at most 4 visible — a burst of errors must not stack unbounded.
       setToasts((t) => {
         for (const old of t.slice(0, -3)) for (const [s, v] of shown.current) if (v === old.id) shown.current.delete(s);
-        return [...t.slice(-3), { id, message, type, detail, ttl }];
+        return [...t.slice(-3), { id, message, type, detail, ttl, action }];
       });
       const leave = window.setTimeout(() => dismiss(id), ttl);
       timers.current.set(id, [leave]);
@@ -89,6 +96,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 <div className="break-words text-[13.5px] font-semibold leading-snug">{t.message}</div>
                 {t.detail && <div className="mt-0.5 break-words text-[12.5px] leading-relaxed text-white/65">{t.detail}</div>}
               </div>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismiss(t.id);
+                    t.action?.onClick();
+                  }}
+                  className="tap shrink-0 rounded-md bg-white/12 px-3 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-white/20"
+                >
+                  {t.action.label}
+                </button>
+              )}
               <button type="button" onClick={() => dismiss(t.id)} className="tap shrink-0 rounded-md p-1.5 text-white/45 transition-colors hover:bg-white/10 hover:text-white" aria-label="Dismiss">
                 <IconX size={14} />
               </button>

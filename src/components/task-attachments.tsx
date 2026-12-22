@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { istDate } from "@/lib/time";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/misc";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
@@ -17,6 +16,7 @@ import { LIMITS } from "@/lib/domain";
 import { When } from "@/components/ui/live-time";
 import { cn } from "@/lib/cn";
 import { IconPaperclip, IconUpload, IconFile, IconTrash, IconVideo, IconMic, IconX } from "@/components/ui/icons";
+import { Tick } from "@/components/ui/motion";
 import { DownloadButton } from "@/components/ui/download-button";
 import type { MeetingFile, TaskAttachment, TaskDetail } from "@/lib/types";
 import { kindOf, fileLabel } from "@/components/attachment-kind";
@@ -305,6 +305,28 @@ function useAttachmentUpload<T extends TaskAttachment>({ base, max, count, cache
   return { uploading, upload, busy, dismiss, cancel };
 }
 
+/** Files are held over the card: it says so, over whatever it shows. */
+function DropHint() {
+  return (
+    <div className="drop-hint pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl bg-surface/90 text-[14px] font-semibold text-ink">
+      <IconUpload size={18} /> Drop to add
+    </div>
+  );
+}
+
+const RING = 2 * Math.PI * 9;
+/** How much of one file is up: the ring closes, then turns into a tick. */
+function UploadRing({ u }: { u: UploadRow }) {
+  if (u.phase === "done") return <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-emerald-600 text-surface"><Tick size={13} draw /></span>;
+  const part = u.phase === "saving" ? 1 : u.phase === "waiting" ? 0 : u.progress;
+  return (
+    <svg width={22} height={22} viewBox="0 0 22 22" fill="none" strokeWidth={2.5} aria-hidden className={cn("shrink-0 -rotate-90", u.phase === "saving" && "animate-pulse")}>
+      <circle cx="11" cy="11" r="9" className="stroke-line" />
+      <circle cx="11" cy="11" r="9" strokeLinecap="round" className="stroke-emerald-600 transition-[stroke-dashoffset] duration-200" strokeDasharray={RING} strokeDashoffset={RING * (1 - part)} opacity={part > 0 ? 1 : 0} />
+    </svg>
+  );
+}
+
 /** The progress rows under a files card while a batch goes up. A failure says why on its own line (it wraps inside the card) and can be dismissed. */
 function UploadRows({ uploading, onDismiss, onCancel }: { uploading: UploadRow[]; onDismiss: (id: number) => void; onCancel: (id?: number) => void }) {
   if (!uploading.length) return null;
@@ -318,14 +340,14 @@ function UploadRows({ uploading, onDismiss, onCancel }: { uploading: UploadRow[]
           </button>
         </li>
       )}
-      {uploading.map((u) => (
-        <li key={u.id} className="py-1.5 text-xs">
+      {uploading.map((u, i) => (
+        <li key={u.id} className="file-land py-1.5 text-xs" style={{ animationDelay: `${Math.min(i, 8) * 70}ms` }}>
           <div className={cn("flex items-center gap-2", u.phase === "error" ? "text-red-600" : "text-ink-muted")}>
             {u.thumb ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={u.thumb} alt="" className="h-8 w-8 shrink-0 rounded-md object-cover ring-1 ring-line" />
             ) : null}
-            {u.phase === "done" ? <span className="text-emerald-600">✓</span> : u.phase === "error" ? <IconX size={12} /> : <Spinner className="h-3 w-3" />}
+            {u.phase === "error" ? <IconX size={12} /> : <UploadRing u={u} />}
             <span className="min-w-0 flex-1 truncate" title={u.name}>{u.name}</span>
             {u.phase === "error" ? (
               <button type="button" onClick={() => onDismiss(u.id)} className="tap -mr-1 shrink-0 rounded p-0.5 text-red-600/70 hover:text-red-700" aria-label={`Dismiss ${u.name}`} title="Dismiss">
@@ -341,11 +363,6 @@ function UploadRows({ uploading, onDismiss, onCancel }: { uploading: UploadRow[]
             )}
           </div>
           {u.phase === "error" && u.error && <p className={cn("mt-0.5 break-words text-[11.5px] leading-snug text-red-600", u.thumb ? "pl-[52px]" : "pl-5")}>{u.error}</p>}
-          {(u.phase === "sending" || u.phase === "saving") && (
-            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line/70">
-              <div className={cn("h-full rounded-full bg-brand-600 transition-[width] duration-200", u.phase === "saving" && "animate-pulse")} style={{ width: `${Math.max(3, Math.round(u.progress * 100))}%` }} />
-            </div>
-          )}
         </li>
       ))}
     </ul>
@@ -439,18 +456,22 @@ export function AttachmentsCard({ base, items, max, cacheKey, onLanded, limitTex
 
   return (
     <Card
-      className={cn("transition-colors", dragging && "border-brand-300 bg-brand-50/40")}
+      className={cn("drop-zone", dragging && "drop-over border-brand-400")}
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={(e) => {
+        // Moving across what is inside the card is not leaving it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
         if (e.dataTransfer.files?.length && !disabledText) void upload(e.dataTransfer.files);
       }}
     >
+      {dragging && !disabledText && <DropHint />}
       <CardHeader className="flex items-center justify-between gap-3">
         <CardTitle className="inline-flex items-center gap-2">
           <IconPaperclip size={16} className="text-ink-subtle" /> {title}
@@ -667,18 +688,22 @@ export function MeetingFilesCard({ meetingId }: { meetingId: string }) {
 
   return (
     <Card
-      className={cn("transition-colors", dragging && "border-brand-300 bg-brand-50/40")}
+      className={cn("drop-zone", dragging && "drop-over border-brand-400")}
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={(e) => {
+        // Moving across what is inside the card is not leaving it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
         if (e.dataTransfer.files?.length && !disabled) void add(e.dataTransfer.files);
       }}
     >
+      {dragging && !disabled && <DropHint />}
       <CardHeader className="flex items-center justify-between gap-3">
         <CardTitle className="inline-flex items-center gap-2">
           <IconPaperclip size={16} className="text-ink-subtle" /> Attachments

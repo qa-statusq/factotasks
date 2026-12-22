@@ -11,7 +11,7 @@ import { AppTile, PlatformBadge, StatusBadge } from "@/components/ui/task-chips"
 import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
-import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
+import { useCachedFetch, mutate, mutatePrefix, mutateWhere } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { useLatest } from "@/lib/use-latest";
 import { When } from "@/components/ui/live-time";
@@ -19,22 +19,43 @@ import { taskRef } from "@/lib/domain";
 import { cn } from "@/lib/cn";
 import { prettyDate } from "@/components/release-format";
 import { IconUserCheck, IconRocket, IconCheck } from "@/components/ui/icons";
+import { DecideButtons, useVerdicts } from "@/components/decide-buttons";
+import { FoldLi, Roll } from "@/components/ui/motion";
+import { JugnuNap } from "@/components/jugnu";
+import { markMoved, useLeaving } from "@/lib/use-leaving";
 import { ReleaseRequestCard } from "@/components/release-request-card";
 import { ChangeTable } from "@/components/edit-changes";
 import Link from "next/link";
 import { RELEASE_STATUS_META } from "@/lib/domain";
 import type { Release, ReleaseRequest, TaskCard, TaskEditRequest } from "@/lib/types";
 
+const TASKS_URL = "/api/tasks?scope=approvals&sort=updated";
+const RELEASES_URL = "/api/releases?scope=requests";
+const REQUESTS_URL = "/api/release-requests";
+const EDITS_URL = "/api/task-edits";
+const byId = (x: { id: string }) => x.id;
+const editKey = (e: TaskEditRequest) => `edit:${e.task.id}`;
+
 export default function ApprovalsPage() {
   const router = useRouter();
   const { me, isAdmin, loading: sessionLoading, error: sessionError, refresh: sessionRefresh } = useSession();
-  const { data, loading, error, refresh } = useCachedFetch<{ tasks: TaskCard[] }>(isAdmin ? "/api/tasks?scope=approvals&sort=updated" : null);
-  const { data: rd, loading: rLoading, error: rError, refresh: rRefresh } = useCachedFetch<{ releases: Release[] }>(isAdmin ? "/api/releases?scope=requests" : null);
-  const { data: qd, loading: qLoading, error: qError, refresh: qRefresh } = useCachedFetch<{ requests: ReleaseRequest[] }>(isAdmin ? "/api/release-requests" : null);
-  const { data: ed, loading: eLoading, error: eError, refresh: eRefresh } = useCachedFetch<{ edits: TaskEditRequest[] }>(isAdmin ? "/api/task-edits" : null);
+  const { data, loading, error, refresh } = useCachedFetch<{ tasks: TaskCard[] }>(isAdmin ? TASKS_URL : null);
+  const { data: rd, loading: rLoading, error: rError, refresh: rRefresh } = useCachedFetch<{ releases: Release[] }>(isAdmin ? RELEASES_URL : null);
+  const { data: qd, loading: qLoading, error: qError, refresh: qRefresh } = useCachedFetch<{ requests: ReleaseRequest[] }>(isAdmin ? REQUESTS_URL : null);
+  const { data: ed, loading: eLoading, error: eError, refresh: eRefresh } = useCachedFetch<{ edits: TaskEditRequest[] }>(isAdmin ? EDITS_URL : null);
   const { toast } = useToast();
   const { prompt, confirm } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
+  const tasks = data?.tasks ?? [];
+  const edits = ed?.edits ?? [];
+  const releases = rd?.releases ?? [];
+  const requests = qd?.requests ?? [];
+  // A decided row says so, then folds away (the cards go a touch before the rows' own cleanup).
+  const taskRows = useLeaving(tasks, byId, 10);
+  const editRows = useLeaving(edits, editKey, 10);
+  const releaseRows = useLeaving(releases, byId, 10);
+  const requestRows = useLeaving(requests, byId, 10);
+  const [verdicts, setVerdict] = useVerdicts([taskRows, editRows, releaseRows, requestRows].flatMap((l) => l.map((r) => r.id)));
 
   // Members are sent home from an effect, never from render (React warns about
   // updating the Router while this component renders).
@@ -48,33 +69,37 @@ export default function ApprovalsPage() {
       <div className="mt-1.5 flex flex-col gap-2 pl-[22px]">
         <RequestSummary task={t} />
         <div className="flex items-center gap-2 sm:hidden">
-          <Button size="sm" variant="secondary" onClick={() => decideLatest.current(t, "reject")} disabled={busy === t.id}>
-            Send back
-          </Button>
-          <Button size="sm" onClick={() => decideLatest.current(t, "approve")} disabled={busy === t.id}>
-            {busy === t.id ? <Spinner /> : "Approve"}
-          </Button>
+          <DecideButtons busy={busy === t.id} verdict={verdicts[t.id]} onDecide={(a) => decideLatest.current(t, a)} />
         </div>
       </div>
     ),
-    [busy, decideLatest]
+    [busy, decideLatest, verdicts]
   );
   const renderTrailing = useCallback(
     (t: TaskCard) => (
       <span className="hidden items-center gap-2 sm:flex">
-        <Button size="sm" variant="secondary" onClick={() => decideLatest.current(t, "reject")} disabled={busy === t.id}>
-          Send back
-        </Button>
-        <Button size="sm" onClick={() => decideLatest.current(t, "approve")} disabled={busy === t.id}>
-          {busy === t.id ? <Spinner /> : "Approve"}
-        </Button>
+        <DecideButtons busy={busy === t.id} verdict={verdicts[t.id]} onDecide={(a) => decideLatest.current(t, a)} />
       </span>
     ),
-    [busy, decideLatest]
+    [busy, decideLatest, verdicts]
   );
 
   if (sessionError) return <LoadError title="Couldn't check who you are" onRetry={sessionRefresh} />;
   if (!sessionLoading && !isAdmin) return null;
+
+  /** Decided: the row shows the answer and leaves the queue here at once; the server's lists follow. */
+  function settle(url: string, field: string, id: string, idOf: (x: never) => string, action: "approve" | "reject") {
+    setVerdict(id, action === "approve" ? "ok" : "back");
+    markMoved(id);
+    mutateWhere(url, (d, key) => {
+      const list = key === url ? (d as Record<string, unknown> | undefined)?.[field] : undefined;
+      return Array.isArray(list) ? { ...(d as object), [field]: list.filter((x) => idOf(x as never) !== id) } : undefined;
+    });
+  }
+  const settleTask = (t: TaskCard, a: "approve" | "reject") => settle(TASKS_URL, "tasks", t.id, byId, a);
+  const settleEdit = (e: TaskEditRequest, a: "approve" | "reject") => settle(EDITS_URL, "edits", editKey(e), editKey, a);
+  const settleRelease = (r: Release, a: "approve" | "reject") => settle(RELEASES_URL, "releases", r.id, byId, a);
+  const settleRequest = (q: ReleaseRequest, a: "approve" | "reject") => settle(REQUESTS_URL, "requests", q.id, byId, a);
 
   function done() {
     mutatePrefix("/api/tasks");
@@ -96,6 +121,7 @@ export default function ApprovalsPage() {
     const { ok, data: res } = await postJson(`/api/tasks/${t.id}/review`, { action, note });
     setBusy(null);
     if (ok) {
+      settleTask(t, action);
       toast(action === "approve" ? `${taskRef(t.number)} approved` : `${taskRef(t.number)} sent back`);
       done();
     } else toast(res?.error || "Couldn't update the task", "error");
@@ -113,6 +139,7 @@ export default function ApprovalsPage() {
     const { ok, data: res } = await postJson<{ error?: string; closed?: number }>(`/api/releases/${r.id}/review`, { action, note });
     setBusy(null);
     if (ok) {
+      settleRelease(r, action);
       if (action === "approve") toast(`v${r.version_name} released`, "success", res?.closed ? `${res.closed} task${res.closed === 1 ? "" : "s"} marked done.` : undefined);
       else toast("Release request sent back");
       done();
@@ -132,6 +159,7 @@ export default function ApprovalsPage() {
     const { ok, data: res } = await postJson<{ error?: string; closed?: number }>(`/api/release-requests/${r.id}`, { action, note });
     setBusy(null);
     if (ok) {
+      settleRequest(r, action);
       if (action === "approve") toast(r.kind === "create" ? `v${r.version_name} added` : `v${r.version_name} tasks updated`, "success", res?.closed ? `${res.closed} task${res.closed === 1 ? "" : "s"} marked done.` : undefined);
       else toast("Request sent back");
       done();
@@ -146,20 +174,17 @@ export default function ApprovalsPage() {
       note = await prompt({ title: `Send the edit of ${taskRef(e.task.number)} back`, message: "Tell them what to fix (optional).", placeholder: "e.g. Keep the due date as it is", confirmLabel: "Send back" });
       if (note === null) return;
     }
-    setBusy(`edit:${e.task.id}`);
+    setBusy(editKey(e));
     const { ok, data: res } = await postJson<{ error?: string }>(`/api/task-edits/${e.task.id}`, { action, note });
     setBusy(null);
     if (ok) {
+      settleEdit(e, action);
       toast(action === "approve" ? `${taskRef(e.task.number)} updated` : "Edit sent back");
       done();
     } else toast(res?.error || "Couldn't decide the edit", "error");
   }
 
-  const tasks = data?.tasks ?? [];
-  const edits = ed?.edits ?? [];
-  const releases = rd?.releases ?? [];
-  const requests = qd?.requests ?? [];
-  const nothing = tasks.length === 0 && releases.length === 0 && requests.length === 0 && edits.length === 0;
+  const nothing = taskRows.length + releaseRows.length + requestRows.length + editRows.length === 0;
   const total = tasks.length + releases.length + requests.length + edits.length;
 
   /** Every request at once, in order: tasks, then releases (each release also ships its linked tasks). */
@@ -178,23 +203,31 @@ export default function ApprovalsPage() {
     const failed: string[] = [];
     for (const e of edits) {
       const res = await postJson(`/api/task-edits/${e.task.id}`, { action: "approve", note: null });
-      if (res.ok) ok++;
-      else failed.push(`${taskRef(e.task.number)} edit`);
+      if (res.ok) {
+        ok++;
+        settleEdit(e, "approve");
+      } else failed.push(`${taskRef(e.task.number)} edit`);
     }
     for (const q of requests) {
       const res = await postJson(`/api/release-requests/${q.id}`, { action: "approve", note: null });
-      if (res.ok) ok++;
-      else failed.push(`${q.app?.name ?? "App"} v${q.version_name}`);
+      if (res.ok) {
+        ok++;
+        settleRequest(q, "approve");
+      } else failed.push(`${q.app?.name ?? "App"} v${q.version_name}`);
     }
     for (const t of tasks) {
       const r = await postJson(`/api/tasks/${t.id}/review`, { action: "approve", note: null });
-      if (r.ok) ok++;
-      else failed.push(taskRef(t.number));
+      if (r.ok) {
+        ok++;
+        settleTask(t, "approve");
+      } else failed.push(taskRef(t.number));
     }
     for (const r of releases) {
       const res = await postJson(`/api/releases/${r.id}/review`, { action: "approve", note: null });
-      if (res.ok) ok++;
-      else failed.push(`${r.app?.name ?? "App"} v${r.version_name}`);
+      if (res.ok) {
+        ok++;
+        settleRelease(r, "approve");
+      } else failed.push(`${r.app?.name ?? "App"} v${r.version_name}`);
     }
     setBusy(null);
     done();
@@ -208,9 +241,11 @@ export default function ApprovalsPage() {
         title="Approvals"
         description="Status changes, task edits, new versions and release changes your teammates have requested. Approving applies them; sending back clears the request with your note."
         actions={
-          total > 1 ? (
+          total > 1 || busy === "all" ? (
             <Button onClick={approveAll} disabled={!!busy}>
-              {busy === "all" ? <Spinner /> : <IconCheck size={15} />} Approve all · {total}
+              {busy === "all" ? <Spinner /> : <IconCheck size={15} />} <span>
+                {busy === "all" ? "Approving" : "Approve all"} · <Roll value={total} />
+              </span>
             </Button>
           ) : undefined
         }
@@ -220,20 +255,20 @@ export default function ApprovalsPage() {
       ) : (error && !data) || (rError && !rd) || (qError && !qd) || (eError && !ed) ? (
         <LoadError title="Couldn't load the queue" onRetry={() => { refresh(); rRefresh(); qRefresh(); eRefresh(); }} />
       ) : nothing ? (
-        <EmptyState icon={<IconUserCheck size={20} />} title="Nothing waiting for you" description="When a teammate marks a task done or a version released, it shows up here for a quick review." />
+        <EmptyState art={<JugnuNap />} title="Nothing waiting for you" description="When a teammate marks a task done or a version released, it shows up here for a quick review." />
       ) : (
         <>
-          {edits.length > 0 && (
+          {editRows.length > 0 && (
             <Card className="overflow-hidden">
               <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
-                <IconUserCheck size={15} className="text-ink-subtle" /> Task edits <span className="font-normal text-ink-subtle">{edits.length}</span>
+                <IconUserCheck size={15} className="text-ink-subtle" /> Task edits <Roll value={edits.length} className="font-normal text-ink-subtle" />
               </header>
               <ul className="divide-y divide-line/70">
-                {edits.map((e) => {
+                {editRows.map(({ item: e, id: rowId, leaving }) => {
                   const who = e.requested_by ? [e.requested_by.first_name, e.requested_by.last_name].filter(Boolean).join(" ") || e.requested_by.email : "a teammate";
-                  const isBusy = busy === `edit:${e.task.id}`;
+                  const isBusy = busy === rowId;
                   return (
-                    <li key={e.task.id} className="flex flex-col gap-2 px-4 py-3">
+                    <FoldLi key={rowId} leaving={leaving} className={cn("flex flex-col gap-2 px-4 py-3 transition-colors duration-300", verdicts[rowId] && `row-${verdicts[rowId]}`)}>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
                           <Link href={`/tasks/${e.task.id}`} className="break-words text-sm font-semibold text-ink hover:underline">
@@ -247,43 +282,38 @@ export default function ApprovalsPage() {
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                          <Button size="sm" variant="secondary" onClick={() => decideEdit(e, "reject")} disabled={isBusy}>
-                            Send back
-                          </Button>
-                          <Button size="sm" onClick={() => decideEdit(e, "approve")} disabled={isBusy}>
-                            {isBusy ? <Spinner /> : "Approve edit"}
-                          </Button>
+                          <DecideButtons busy={isBusy} verdict={verdicts[rowId]} approve="Approve edit" onDecide={(a) => decideEdit(e, a)} />
                         </div>
                       </div>
                       <ChangeTable changes={e.changes} />
-                    </li>
+                    </FoldLi>
                   );
                 })}
               </ul>
             </Card>
           )}
-          {requests.length > 0 && (
+          {requestRows.length > 0 && (
             <Card className="overflow-hidden">
               <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
-                <IconRocket size={15} className="text-ink-subtle" /> New versions & task changes <span className="font-normal text-ink-subtle">{requests.length}</span>
+                <IconRocket size={15} className="text-ink-subtle" /> New versions & task changes <Roll value={requests.length} className="font-normal text-ink-subtle" />
               </header>
               <ul className="divide-y divide-line/70">
-                {requests.map((q) => (
-                  <ReleaseRequestCard key={q.id} r={q} busy={busy === q.id} onDecide={decideRequest} />
+                {requestRows.map(({ item: q, leaving }) => (
+                  <ReleaseRequestCard key={q.id} r={q} leaving={leaving} verdict={verdicts[q.id]} busy={busy === q.id} onDecide={decideRequest} />
                 ))}
               </ul>
             </Card>
           )}
-          {releases.length > 0 && (
+          {releaseRows.length > 0 && (
             <Card className="overflow-hidden">
               <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
-                <IconRocket size={15} className="text-ink-subtle" /> Releases <span className="font-normal text-ink-subtle">{releases.length}</span>
+                <IconRocket size={15} className="text-ink-subtle" /> Releases <Roll value={releases.length} className="font-normal text-ink-subtle" />
               </header>
               <ul className="divide-y divide-line/70">
-                {releases.map((r) => {
+                {releaseRows.map(({ item: r, leaving }) => {
                   const open = (r.tasks ?? []).filter((t) => !t.released_at);
                   return (
-                    <li key={r.id} className="px-4 py-3">
+                    <FoldLi key={r.id} leaving={leaving} className={cn("px-4 py-3 transition-colors duration-300", verdicts[r.id] && `row-${verdicts[r.id]}`)}>
                       <div className="flex flex-wrap items-start gap-3">
                         {r.app && <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} className="h-9 w-9 text-sm" />}
                         <div className="min-w-0 flex-1">
@@ -335,31 +365,27 @@ export default function ApprovalsPage() {
                         </div>
                         {/* Phones: the buttons drop under the text instead of squeezing it to a sliver. */}
                         <div className={cn("flex shrink-0 basis-full items-center gap-2 sm:basis-auto sm:pl-0", r.app && "pl-12")}>
-                          <Button size="sm" variant="secondary" onClick={() => decideRelease(r, "reject")} disabled={busy === r.id}>
-                            Send back
-                          </Button>
-                          <Button size="sm" onClick={() => decideRelease(r, "approve")} disabled={busy === r.id}>
-                            {busy === r.id ? <Spinner /> : "Approve & release"}
-                          </Button>
+                          <DecideButtons busy={busy === r.id} verdict={verdicts[r.id]} approve="Approve & release" onDecide={(a) => decideRelease(r, a)} />
                         </div>
                       </div>
-                    </li>
+                    </FoldLi>
                   );
                 })}
               </ul>
             </Card>
           )}
-          {tasks.length > 0 && (
+          {taskRows.length > 0 && (
             <Card className="overflow-hidden">
-              {releases.length > 0 && (
+              {releaseRows.length > 0 && (
                 <header className="flex items-center gap-2 border-b border-line/80 px-4 py-2 text-[13px] font-semibold text-ink">
-                  <IconUserCheck size={15} className="text-ink-subtle" /> Tasks <span className="font-normal text-ink-subtle">{tasks.length}</span>
+                  <IconUserCheck size={15} className="text-ink-subtle" /> Tasks <Roll value={tasks.length} className="font-normal text-ink-subtle" />
                 </header>
               )}
               <TaskList
                 tasks={tasks}
                 renderBelow={renderBelow}
                 renderTrailing={renderTrailing}
+                tintOf={(t) => verdicts[t.id]}
               />
             </Card>
           )}

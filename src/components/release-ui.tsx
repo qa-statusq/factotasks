@@ -28,6 +28,8 @@ import { ReleaseFormSheet } from "@/components/release-form";
 import { ReleaseStoreNotes } from "@/components/release-store-notes";
 import { ReleaseMailStatus } from "@/components/release-mail-status";
 import { prettyDate } from "@/components/release-format";
+import { ReleaseLive } from "@/components/release-live";
+import { Tick } from "@/components/ui/motion";
 import { applyRelease, invalidateReleases, reportSave } from "@/components/release-actions";
 
 // Split into sibling files (same components; screens that need one piece load only that piece).
@@ -98,6 +100,8 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
   const composer = useTaskComposer();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // Released from this sheet just now: the line runs to Live and lists what shipped.
+  const [wentLive, setWentLive] = useState<Release | null>(null);
   const key = `/api/releases/${release.id}`;
   const { data: live } = useCachedFetch<{ release: Release }>(key);
   const r = live?.release ?? release;
@@ -138,6 +142,7 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
     setBusy(null);
     if (ok) {
       reportSave(toast, data, r.version_name, "Release updated");
+      if (data?.release?.status === "released") setWentLive(data.release);
       if (data?.release) applyRelease(data.release);
       else invalidateReleases(r.app_id);
     } else toast(data?.error || "Couldn't update the release", "error");
@@ -160,6 +165,7 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
     if (ok) {
       if (action === "approve") toast(`v${r.version_name} released`, "success", data?.closed ? `${data.closed} task${data.closed === 1 ? "" : "s"} marked done.` : undefined);
       else toast(action === "reject" ? "Request sent back" : "Request withdrawn");
+      if (action === "approve" && data?.release?.status === "released") setWentLive(data.release);
       if (data?.release) applyRelease(data.release);
       else invalidateReleases(r.app_id);
     } else toast(data?.error || "Couldn't update", "error");
@@ -199,8 +205,9 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
         }
       >
         <div className="flex flex-col gap-5">
+          {wentLive && r.status === "released" && <ReleaseLive release={wentLive} />}
           <div className="flex flex-wrap items-center gap-2">
-            {canManage ? <ReleaseStatusMenu release={r} size="md" /> : <ReleaseStatusBadge status={r.status} />}
+            {canManage ? <ReleaseStatusMenu release={r} size="md" onReleased={setWentLive} /> : <ReleaseStatusBadge status={r.status} />}
             <span className="text-xs text-ink-subtle">
               {r.status === "released" && r.released_at ? (
                 <>
@@ -323,13 +330,14 @@ export function ReleaseViewSheet({ release, apps, onClose }: { release: Release;
  * confirmation naming the tasks it closes, or an approval request for a
  * member under the policy.
  */
-function ReleaseStatusMenu({ release: r, size = "sm", className }: { release: Release; size?: "sm" | "md"; className?: string }) {
+function ReleaseStatusMenu({ release: r, size = "sm", className, onReleased }: { release: Release; size?: "sm" | "md"; className?: string; onReleased?: (r: Release) => void }) {
   const { toast } = useToast();
   const { confirm } = useDialog();
   const { me, isAdmin } = useSession();
   const needsApproval = useNeedsApproval();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const close = useMemo(() => () => setOpen(false), []);
@@ -364,6 +372,10 @@ function ReleaseStatusMenu({ release: r, size = "sm", className }: { release: Re
     if (ok) {
       if (next === "released") reportSave(toast, data, r.version_name, "Release updated");
       else toast(`v${r.version_name} → ${RELEASE_STATUS_META[next].label}`);
+      if (next === "released" && data?.release?.status === "released") {
+        setDrawn(true);
+        onReleased?.(data.release);
+      }
       if (data?.release) applyRelease(data.release);
       else invalidateReleases(r.app_id);
     } else toast(data?.error || "Couldn't update the release", "error");
@@ -385,7 +397,7 @@ function ReleaseStatusMenu({ release: r, size = "sm", className }: { release: Re
         aria-expanded={open}
         title={r.requested_status ? "Awaiting approval" : "Change status"}
       >
-        {busy ? <Spinner /> : null}
+        {busy ? <Spinner /> : r.status === "released" ? <Tick size={size === "md" ? 13 : 11} draw={drawn} /> : null}
         {meta.label}
         {canChange && !r.requested_status && <IconChevronDown size={12} className={cn("opacity-60 transition-transform", open && "rotate-180")} />}
       </button>

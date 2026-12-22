@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useMemo } from "react";
+import { memo } from "react";
 import { cn } from "@/lib/cn";
 import { istToday } from "@/lib/ist";
 import { fmtYmd } from "@/lib/time";
@@ -14,6 +14,9 @@ import { useSession } from "@/components/providers/session-provider";
 import { IconMessage, IconPaperclip, IconTasks, IconArrowRight } from "@/components/ui/icons";
 import { Avatar } from "@/components/ui/avatar";
 import { When } from "@/components/ui/live-time";
+import { FoldLi, Roll } from "@/components/ui/motion";
+import { useLeaving } from "@/lib/use-leaving";
+import { closePeek, peekEnter, peekLeave } from "@/lib/task-peek";
 import type { TaskCard } from "@/lib/types";
 
 /** "Due today" / "3d late" / "Fri 24 Oct" with a tone that escalates. */
@@ -58,15 +61,20 @@ export const PILL_WIDTH = "sm:min-w-[8.5rem]";
  * context, then two fixed columns — people, and the status pill that changes
  * status in place — so every row's controls sit on the same vertical line.
  */
-export const TaskRow = memo(function TaskRow({ task, showApp = true, showDescription = false, trailing, below, renderTrailing, renderBelow, canChange = true }: { task: TaskCard; showApp?: boolean; showDescription?: boolean; trailing?: React.ReactNode; below?: React.ReactNode; /** Called inside the row, so a stable function keeps the memo working (an element made by the parent never would). */ renderTrailing?: (t: TaskCard) => React.ReactNode; renderBelow?: (t: TaskCard) => React.ReactNode; canChange?: boolean }) {
+export const TaskRow = memo(function TaskRow({ task, showApp = true, showDescription = false, trailing, below, renderTrailing, renderBelow, canChange = true, leaving = false, tint }: { task: TaskCard; /** Folding away: it was just finished or decided. */ leaving?: boolean; /** Decided a moment ago: green for approved, amber for sent back. */ tint?: "ok" | "back"; showApp?: boolean; showDescription?: boolean; trailing?: React.ReactNode; below?: React.ReactNode; /** Called inside the row, so a stable function keeps the memo working (an element made by the parent never would). */ renderTrailing?: (t: TaskCard) => React.ReactNode; renderBelow?: (t: TaskCard) => React.ReactNode; canChange?: boolean }) {
   return (
-    <li className="cv-card press group px-3 py-2.5 transition-colors hover:bg-canvas/60 sm:px-4">
+    <FoldLi leaving={leaving} className={cn("cv-card press group px-3 py-2.5 transition-colors duration-300 hover:bg-canvas/60 sm:px-4", tint === "ok" && "row-ok", tint === "back" && "row-back")}>
       {/* Phones: title and context take the full width; status and people sit on a line beneath. */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
         <Link href={`/tasks/${task.id}`} className="min-w-0 sm:flex-1">
           <div className="flex items-start gap-2">
             <PriorityBadge priority={task.priority} compact className="mt-[3px] shrink-0" />
-            <span className={cn("min-w-0 break-words text-[14px] font-medium leading-snug text-ink", task.status === "done" && "text-ink-muted", task.status === "cancelled" && "text-ink-subtle line-through")}>
+            <span
+              onPointerEnter={(e) => peekEnter(task, canChange, e)}
+              onPointerLeave={peekLeave}
+              onClick={closePeek}
+              className={cn("min-w-0 break-words text-[14px] font-medium leading-snug text-ink transition-colors duration-300", task.status === "done" && "text-ink-muted", task.status === "cancelled" && "text-ink-subtle line-through")}
+            >
               {task.title}
             </span>
           </div>
@@ -107,7 +115,7 @@ export const TaskRow = memo(function TaskRow({ task, showApp = true, showDescrip
         </div>
       </div>
       {below ?? renderBelow?.(task)}
-    </li>
+    </FoldLi>
   );
 });
 
@@ -140,6 +148,8 @@ function groupByApp(tasks: TaskCard[], appOrder: string[] = []): Group[] {
   return groups;
 }
 
+const taskId = (t: TaskCard) => t.id;
+
 export function TaskList({
   tasks,
   empty,
@@ -150,6 +160,7 @@ export function TaskList({
   appOrder,
   renderTrailing,
   renderBelow,
+  tintOf,
   className,
 }: {
   tasks: TaskCard[];
@@ -163,13 +174,17 @@ export function TaskList({
   appOrder?: string[];
   renderTrailing?: (t: TaskCard) => React.ReactNode;
   renderBelow?: (t: TaskCard) => React.ReactNode;
+  tintOf?: (t: TaskCard) => "ok" | "back" | undefined;
   className?: string;
 }) {
   const { me, isAdmin } = useSession();
   // The API lets an admin, the creator or an assignee change a status; the pill says so up front.
   const mayChange = (t: TaskCard) => isAdmin || t.created_by?.id === me?.id || t.assignees.some((a) => a.id === me?.id);
-  const groups = useMemo(() => (groupBy === "app" ? groupByApp(tasks, appOrder) : null), [tasks, groupBy, appOrder]);
-  if (!tasks.length) {
+  // A task this person just finished or decided folds away once the list no longer holds it.
+  const rows = useLeaving(tasks, taskId);
+  const leaving = new Set(rows.filter((r) => r.leaving).map((r) => r.id));
+  const groups = groupBy === "app" ? groupByApp(leaving.size ? rows.map((r) => r.item) : tasks, appOrder) : null;
+  if (!rows.length) {
     return <EmptyState icon={<IconTasks size={20} />} title={empty || "No tasks here"} description={emptyDescription} />;
   }
   if (groups) {
@@ -180,11 +195,11 @@ export function TaskList({
             <header className="flex items-center gap-2 border-b border-line/80 bg-canvas/60 px-3 py-2 sm:px-4">
               {g.key === "general" ? <GeneralTile className="h-6 w-6 rounded-md text-[10px]" /> : <AppTile name={g.name} color={g.color} iconUrl={g.iconUrl} className="h-6 w-6 rounded-md text-[10px]" />}
               <span className="min-w-0 truncate text-[13px] font-semibold text-ink" title={g.name}>{g.name}</span>
-              <span className="shrink-0 text-xs text-ink-subtle">{g.tasks.length}</span>
+              <Roll value={g.tasks.filter((t) => !leaving.has(t.id)).length} className="shrink-0 text-xs text-ink-subtle" />
             </header>
             <ul className="divide-y divide-line/70">
               {g.tasks.map((t) => (
-                <TaskRow key={t.id} task={t} showApp={false} showDescription={showDescription} canChange={mayChange(t)} renderTrailing={renderTrailing} renderBelow={renderBelow} />
+                <TaskRow key={t.id} task={t} leaving={leaving.has(t.id)} tint={tintOf?.(t)} showApp={false} showDescription={showDescription} canChange={mayChange(t)} renderTrailing={renderTrailing} renderBelow={renderBelow} />
               ))}
             </ul>
           </section>
@@ -194,8 +209,8 @@ export function TaskList({
   }
   return (
     <ul className={cn("divide-y divide-line/70", className)}>
-      {tasks.map((t) => (
-        <TaskRow key={t.id} task={t} showApp={showApp} showDescription={showDescription} canChange={mayChange(t)} renderTrailing={renderTrailing} renderBelow={renderBelow} />
+      {rows.map(({ item: t, leaving: goes }) => (
+        <TaskRow key={t.id} task={t} leaving={goes} tint={tintOf?.(t)} showApp={showApp} showDescription={showDescription} canChange={mayChange(t)} renderTrailing={renderTrailing} renderBelow={renderBelow} />
       ))}
     </ul>
   );

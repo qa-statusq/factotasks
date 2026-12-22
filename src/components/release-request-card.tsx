@@ -1,7 +1,7 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/misc";
+import { DecideButtons, type Verdict } from "@/components/decide-buttons";
+import { FoldLi } from "@/components/ui/motion";
 import { AppTile, PlatformBadge, StatusBadge } from "@/components/ui/task-chips";
 import { When } from "@/components/ui/live-time";
 import { prettyDate } from "@/components/release-format";
@@ -63,7 +63,7 @@ function Detail({ label, value, wide }: { label: string; value: React.ReactNode;
  * A member's new version, or change to a version's task list, in full: every field they gave and each
  * task (with its description and status), so an admin can decide without opening anything.
  */
-export function ReleaseRequestCard({ r, busy, onDecide }: { r: ReleaseRequest; busy: boolean; onDecide: (r: ReleaseRequest, action: "approve" | "reject") => void }) {
+export function ReleaseRequestCard({ r, busy, verdict, leaving, onDecide }: { r: ReleaseRequest; busy: boolean; verdict?: Verdict; leaving?: boolean; onDecide: (r: ReleaseRequest, action: "approve" | "reject") => void }) {
   const isNew = r.kind === "create";
   const f = r.fields;
   const rel = r.release;
@@ -71,7 +71,7 @@ export function ReleaseRequestCard({ r, busy, onDecide }: { r: ReleaseRequest; b
   const code = isNew ? f.build_number : rel?.build_number;
   const shipsNow = !isNew && rel?.status === "released" && r.added.length > 0;
   return (
-    <li className="px-4 py-3">
+    <FoldLi leaving={leaving} className={cn("px-4 py-3 transition-colors duration-300", verdict && `row-${verdict}`)}>
       <div className="flex flex-wrap items-start gap-3">
         {r.app && <AppTile name={r.app.name} color={r.app.color} iconUrl={r.app.icon_url} className="h-9 w-9 text-sm" />}
         <div className="min-w-0 flex-1">
@@ -114,14 +114,9 @@ export function ReleaseRequestCard({ r, busy, onDecide }: { r: ReleaseRequest; b
           </div>
         </div>
         <div className={cn("flex shrink-0 basis-full items-center gap-2 sm:basis-auto sm:pl-0", r.app && "pl-12")}>
-          <Button size="sm" variant="secondary" onClick={() => onDecide(r, "reject")} disabled={busy}>
-            Send back
-          </Button>
-          <Button size="sm" onClick={() => onDecide(r, "approve")} disabled={busy}>
-            {busy ? <Spinner /> : isNew ? (f.status === "released" ? "Approve & release" : "Approve & create") : "Approve changes"}
-          </Button>
+          <DecideButtons busy={busy} verdict={verdict} approve={isNew ? (f.status === "released" ? "Approve & release" : "Approve & create") : "Approve changes"} onDecide={(a) => onDecide(r, a)} />
         </div>
       </div>
-    </li>
+    </FoldLi>
   );
 }

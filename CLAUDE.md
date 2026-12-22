@@ -288,6 +288,15 @@ T-n"; app groups show the next
 - Action item owners (`lib/transcript/owners.ts`): voices can't be recognised, so an owner is kept only when the quoted words (`owner_said`) name the
   person; the sentence never names who. Items without that quote (made before 2026-12-22) show no owner ("Find again" makes them fresh). Speaker names
   on the time index were the same guess: only "Sir" / "Madam" is shown (`heardSpeaker`). Never put a real name in a prompt example.
+- Interaction motion (`components/ui/motion.tsx`, `lib/use-leaving.ts`, CSS at the end of globals.css; one easing `--ease-soft`, no bounce, all still under reduced motion):
+  - A write calls `markMoved(id)`; `useLeaving` keeps that row as a ghost until `FoldLi` has folded it (only rows this person moved; a filter change folds nothing). Approvals /
+    dashboard approvals: `useVerdicts` + `DecideButtons` show Approved / Sent back first; never use `dropEverywhere` there.
+  - Finished via the status pill: tick + toast with Undo (6 s; `toast(msg, type, detail, action)`): withdraws a member's request, or sets the old status again (a normal status change, so people are notified again).
+  - `Roll` = rolling numbers; `DashStat` = dashboard cards that link to their list and show the first 4 tasks on hover (same filters as the count in `dashboard_pack` — keep in step).
+  - `Glide` = one sliding highlight (sidebar, section tabs, app tabs): first child of a `glide-track relative` box, active item marked `data-glide-on`.
+  - Task preview (`lib/task-peek.ts`, `TaskPeekHost`): mouse resting on a task title; comment / due date / open; never on touch or inside dialogs.
+  - Inbox: opening it no longer marks rows read; a row is read when opened, answered or by Mark read (`/api/notifications/read` `{id}`), or Mark all read.
+  - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

@@ -164,24 +164,49 @@ export function RecordingBadge({ seconds, className }: { seconds: number; classN
  * Two live dots in the dock — microphone and computer sound — that brighten with the level.
  * Polls the recorder's taps on its own 250 ms timer, so only this tiny component re-renders.
  */
-function LevelDots({ levels }: { levels: () => RecLevels }) {
-  const [lv, setLv] = useState<RecLevels>({ mic: null, system: null });
+const BARS = 26;
+/** Below this there is only room noise (use-recorder's own silence watch uses the same idea). */
+const HEARD = 0.004;
+const QUIET_AFTER_MS = 10_000;
+
+/** The sound going into the recording, as a moving wave: green while something is heard, amber after 10 quiet seconds. */
+function LevelWave({ levels }: { levels: () => RecLevels }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [src, setSrc] = useState({ mic: false, system: false });
   useEffect(() => {
-    const t = window.setInterval(() => setLv(levels()), 250);
+    const past: number[] = new Array(BARS).fill(0);
+    let heard = performance.now();
+    // Straight to the bars: nothing re-renders while a meeting is being recorded.
+    const t = window.setInterval(() => {
+      const lv = levels();
+      const mic = lv.mic !== null;
+      const system = lv.system !== null;
+      setSrc((s) => (s.mic === mic && s.system === system ? s : { mic, system }));
+      const now = Math.max(lv.mic ?? 0, lv.system ?? 0);
+      if (now > HEARD) heard = performance.now();
+      past.push(now);
+      past.shift();
+      const el = ref.current;
+      if (!el) return;
+      el.classList.toggle("wave-quiet", performance.now() - heard > QUIET_AFTER_MS);
+      past.forEach((v, i) => {
+        (el.children[i] as HTMLElement).style.transform = `scaleY(${Math.min(1, 0.12 + Math.sqrt(v) * 2.6).toFixed(2)})`;
+      });
+    }, 110);
     return () => window.clearInterval(t);
   }, [levels]);
-  const dot = (v: number | null, label: string, Icon: typeof IconMic) =>
-    v === null ? null : (
-      <span className="inline-flex items-center gap-1 text-ink-subtle" title={label}>
-        <Icon size={12} />
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 transition-opacity duration-200" style={{ opacity: Math.min(1, 0.2 + Math.sqrt(v) * 6) }} aria-hidden />
-      </span>
-    );
-  if (lv.mic === null && lv.system === null) return null;
+  const what = [src.mic && "microphone", src.system && "computer sound"].filter(Boolean).join(" and ");
   return (
-    <span className="hidden shrink-0 items-center gap-2 sm:inline-flex" aria-hidden>
-      {dot(lv.mic, "Microphone", IconMic)}
-      {dot(lv.system, "Computer sound", IconMonitor)}
+    <span className="inline-flex shrink-0 items-center gap-2 text-ink-subtle" title={what ? `Recording the ${what}` : undefined} aria-hidden>
+      <span className="hidden items-center gap-1 sm:inline-flex">
+        {src.mic && <IconMic size={12} />}
+        {src.system && <IconMonitor size={12} />}
+      </span>
+      <span ref={ref} className={cn("wave", !what && "invisible")}>
+        {Array.from({ length: BARS }, (_, i) => (
+          <i key={i} />
+        ))}
+      </span>
     </span>
   );
 }
@@ -324,7 +349,7 @@ export function RecorderOverlay() {
           <span className="hidden min-w-0 max-w-[34rem] truncate text-ink-muted sm:block" title={state.title}>
             Recording {state.mode === "audio" ? "audio" : "the screen"} · {state.title}
           </span>
-          <LevelDots levels={levels} />
+          <LevelWave levels={levels} />
           <span className="hidden w-[4.5rem] shrink-0 text-right tabular-nums text-ink-subtle md:inline">{fmtBytes(state.recordedBytes)}</span>
           <button type="button" onClick={stop} className="tap ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] font-medium text-ink hover:bg-rose-50 hover:text-rose-700">
             <span className="block h-2 w-2 rounded-[2px] bg-rose-500" aria-hidden /> Stop

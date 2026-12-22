@@ -8,8 +8,10 @@ import { cn } from "@/lib/cn";
 import { anchorRect } from "@/lib/viewport";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/providers/session-provider";
-import { changeTaskStatus, statusToast } from "@/lib/task-actions";
-import { STATUS_META, TASK_STATUSES, type TaskStatus } from "@/lib/domain";
+import { changeTaskStatus, reviewTask, statusToast } from "@/lib/task-actions";
+import { closePeek } from "@/lib/task-peek";
+import { Tick } from "@/components/ui/motion";
+import { STATUS_META, TASK_STATUSES, taskRef, type TaskStatus } from "@/lib/domain";
 import { IconChevronDown } from "@/components/ui/icons";
 import type { TaskCard } from "@/lib/types";
 
@@ -26,6 +28,8 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number; up: boolean; vh: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Done was picked here just now: the tick writes itself in (rows that were done already just show it).
+  const [drawn, setDrawn] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const m = STATUS_META[task.status];
@@ -68,13 +72,26 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
     setBusy(true);
     try {
       const willRequest = !isAdmin && willRequestStatus(mode, to);
+      setDrawn(to === "done" && !willRequest);
       const res = await changeTaskStatus(task, to, { optimisticRequest: willRequest });
-      toast(statusToast(res, to), res.ok ? "success" : "error");
+      if (!res.ok || !res.task) return toast(statusToast(res, to), "error");
+      // Undo puts back exactly what was there. Not offered where it couldn't: a request that was replaced,
+      // or a task that was already finished (its finish time would change).
+      const now = res.task;
+      const undoable = !pending && task.status !== "done" && task.status !== "partial";
+      toast(statusToast(res, to), "success", `${taskRef(task.number)} ${task.title}`, undoable ? { label: "Undo", onClick: () => void undo(task, now, res.mode === "requested") } : undefined);
     } catch {
       toast("Couldn't change the status — try again", "error");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** A sent request is withdrawn; an applied change goes back to the status before it. */
+  async function undo(was: TaskCard, now: TaskCard, requested: boolean) {
+    const res = requested ? await reviewTask(now, "withdraw") : await changeTaskStatus(now, was.status, {});
+    if (res.ok) toast(requested ? "Request withdrawn" : `Back to ${STATUS_META[was.status].label}`, "info", `${taskRef(was.number)} ${was.title}`);
+    else toast(res.error || "Couldn't undo that", "error");
   }
 
   const pill = (
@@ -85,6 +102,7 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
+        closePeek();
         setOpen((o) => !o);
       }}
       aria-haspopup="listbox"
@@ -100,7 +118,7 @@ export function StatusMenu({ task, size = "sm", className, canChange = true }: {
       )}
     >
       <span className="inline-flex min-w-0 items-center gap-1.5">
-        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", m.dot)} />
+        {task.status === "done" ? <Tick size={size === "sm" ? 11 : 13} draw={drawn} /> : <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", m.dot)} />}
         <span className="truncate">{m.label}</span>
         {pending && (
           <span className="ml-0.5 rounded-full bg-amber-100/80 px-1.5 py-px text-[11px] font-medium text-amber-800" title={`${STATUS_META[pending].label} requested — waiting for an admin`}>

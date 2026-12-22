@@ -3,6 +3,7 @@
 import { mutate, mutateWhere, revalidatePrefix } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import { STATUS_META, type TaskStatus } from "@/lib/domain";
+import { markMoved } from "@/lib/use-leaving";
 import type { TaskCard } from "@/lib/types";
 
 /** Walk any cached payload and swap a task card wherever it appears
@@ -68,6 +69,7 @@ export async function changeTaskStatus(task: TaskCard, to: TaskStatus, opts: { n
   applyTaskCard(optimistic);
   const { ok, data } = await postJson<{ task?: TaskCard; mode?: string; error?: string }>(`/api/tasks/${task.id}/status`, { status: to, note: opts.note ?? null });
   if (ok && data?.task) {
+    markMoved(task.id); // a list it no longer belongs to folds it away
     applyTaskCard(data.task);
     refreshTaskViews();
     return { ok: true, mode: data.mode, task: data.task };
@@ -92,6 +94,7 @@ export async function reviewTask(task: TaskCard, action: "approve" | "reject" | 
   applyTaskCard(optimistic);
   const { ok, data } = await postJson<{ task?: TaskCard; mode?: string; error?: string }>(`/api/tasks/${task.id}/review`, { action, note: note ?? null });
   if (ok && data?.task) {
+    markMoved(task.id); // a list it no longer belongs to folds it away
     applyTaskCard(data.task);
     refreshTaskViews();
     return { ok: true, mode: data.mode, task: data.task };

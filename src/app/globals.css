@@ -742,3 +742,68 @@ select:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   .jugnu, .jugnu *, .jugnu-dock, .jugnu-dock * { animation: none !important; transition: none !important; }
 }
+
+/* Small motion that shows what changed (components/ui/motion.tsx, task-peek, release-live, the wave). */
+:root { --ease-soft: cubic-bezier(.22, 1, .36, 1); }
+.tick-draw path { stroke-dasharray: 24; animation: tick-draw 0.38s 0.05s ease-out both; }
+@keyframes tick-draw { from { stroke-dashoffset: 24; } }
+.row-ok { background-color: var(--color-emerald-50) !important; }
+.row-back { background-color: var(--color-amber-50) !important; }
+
+.roll { position: relative; display: inline-flex; align-items: baseline; }
+.roll-box { display: inline-grid; overflow: hidden; padding-block: 0.1em; margin-block: -0.1em; }
+.roll-box > span { grid-area: 1 / 1; }
+.roll-was { --to: -110%; animation: roll-was 0.42s var(--ease-soft) both; }
+.roll-now { --from: 110%; animation: roll-now 0.42s var(--ease-soft) both; }
+.roll-down .roll-was { --to: 110%; }
+.roll-down .roll-now { --from: -110%; }
+@keyframes roll-was { to { transform: translateY(var(--to)); opacity: 0; } }
+@keyframes roll-now { from { transform: translateY(var(--from)); opacity: 0; } }
+.roll-delta {
+  position: absolute; left: calc(100% + 8px); bottom: 0; padding: 3px 8px; border-radius: 9px; background: var(--color-canvas); color: var(--color-ink-muted);
+  font-size: 12px; font-weight: 600; line-height: 1.2; letter-spacing: 0; animation: roll-delta 3s both;
+}
+@keyframes roll-delta { 0% { opacity: 0; transform: translateY(5px); } 10%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+.glide-slide { transition: transform 0.32s var(--ease-soft), width 0.32s var(--ease-soft), height 0.32s var(--ease-soft); }
+.glide-track:has(> .glide-ready) [data-glide-on] { background-color: transparent; border-color: transparent; }
+.glide-track:has(> .glide-ready) [data-glide-own] { display: none; }
+
+.av-stack > :not(:last-child) { transition: margin 0.26s var(--ease-soft); }
+@media (hover: hover) { .av-stack:hover > :not(:last-child) { margin-inline-end: 1px; } }
+
+.peek-in { animation: peek-in 0.26s var(--ease-soft); }
+@keyframes peek-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+
+.row-new { animation: row-new 2.6s; }
+@keyframes row-new { from { background-color: var(--color-violet-50); } }
+
+.drop-zone { position: relative; transition: transform 0.26s var(--ease-soft), box-shadow 0.26s, border-color 0.15s; }
+.drop-over { transform: scale(1.012); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12); }
+.drop-hint { animation: peek-in 0.2s var(--ease-soft); }
+.drop-hint svg { animation: drop-lift 0.9s ease-in-out infinite alternate; }
+@keyframes drop-lift { to { transform: translateY(-5px); } }
+.file-land { animation: file-land 0.4s var(--ease-soft) both; }
+@keyframes file-land { from { opacity: 0; transform: translateY(-14px) scale(0.98); } }
+
+.wave { display: flex; height: 20px; align-items: center; gap: 2px; }
+.wave i { width: 3px; height: 100%; border-radius: 3px; background: var(--color-emerald-500); transform: scaleY(0.12); transition: transform 0.12s linear, background-color 0.4s; }
+.wave-quiet i { background: var(--color-amber-500); }
+
+.live-line { transform-origin: 0 0; animation: live-line 0.8s var(--ease-soft) both; }
+@keyframes live-line { from { transform: scaleX(0.5); } }
+.live-dot { position: relative; animation: live-dot 0.3s 0.55s both; }
+@keyframes live-dot { from { background-color: var(--color-surface); color: transparent; } }
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; opacity: 0; animation: live-burst 0.9s 0.6s ease-out; }
+@keyframes live-burst { 0% { opacity: 0.6; box-shadow: 0 0 0 0 var(--color-emerald-500); } 100% { opacity: 0; box-shadow: 0 0 0 24px var(--color-emerald-500); } }
+.live-chip { animation: file-land 0.4s calc(0.8s + var(--n) * 60ms) var(--ease-soft) both; }
+
+.jugnu-nap-z { animation: jugnu-z 2.8s ease-in-out infinite; }
+@keyframes jugnu-z { 0% { opacity: 0; transform: translate(0, 3px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(4px, -6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tick-draw path, .roll-was, .roll-now, .roll-delta, .peek-in, .row-new, .drop-hint, .drop-hint svg, .file-land, .live-line, .live-dot, .live-dot::after, .live-chip, .jugnu-nap-z { animation: none; }
+  .roll-was, .roll-delta { display: none; }
+  .glide-slide, .av-stack > :not(:last-child), .drop-zone { transition: none; }
+  .drop-over { transform: none; }
+}

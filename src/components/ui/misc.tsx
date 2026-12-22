@@ -2,6 +2,7 @@ import Link from "next/link";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { IconAlert } from "./icons";
+import { Roll } from "./motion";
 
 /** Tinted rounded icon chip (used by StatCard). */
 function IconTile({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -89,7 +90,7 @@ export function StatCard({
           </span>
         )}
       </div>
-      <div className="mt-2 text-[24px] font-bold leading-none tracking-[-0.02em] text-ink tabular-nums sm:text-[26px]">{value}</div>
+      <div className="mt-2 text-[24px] font-bold leading-none tracking-[-0.02em] text-ink tabular-nums sm:text-[26px]">{typeof value === "number" ? <Roll value={value} delta /> : value}</div>
       {hint && <div className="mt-1.5 line-clamp-2 text-[11.5px] leading-snug text-ink-subtle sm:truncate">{hint}</div>}
     </div>
   );
@@ -99,15 +100,19 @@ export function EmptyState({
   title,
   description,
   icon,
+  art,
   action,
 }: {
   title: string;
   description?: string;
   icon?: React.ReactNode;
+  /** A drawing in place of the icon tile. */
+  art?: React.ReactNode;
   action?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      {art && <div className="mb-3">{art}</div>}
       {icon && (
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-canvas text-ink-muted ring-1 ring-inset ring-line">
           {icon}

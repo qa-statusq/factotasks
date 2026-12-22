@@ -25,6 +25,7 @@ import { useCachedFetch, mutate, mutatePrefix } from "@/lib/client-cache";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { postJson, deleteJson } from "@/lib/http";
 import { cn } from "@/lib/cn";
+import { Glide } from "@/components/ui/motion";
 import { istDayKey } from "@/lib/ist";
 import { APP_ROLE_META, DEPARTMENT_META, appRoleForDepartment, type AppRole } from "@/lib/domain";
 import { IconPlus, IconEdit, IconTasks, IconRocket, IconUsers, IconSettings, IconExternal, IconTrash, IconArchive, IconX, IconActivity } from "@/components/ui/icons";
@@ -137,7 +138,8 @@ function AppScreen() {
         <StatCard label="Done this week" value={app.done_week} />
       </div>
 
-      <div className="flex gap-1 overflow-x-auto border-b border-line no-scrollbar">
+      <div className="glide-track relative flex gap-1 overflow-x-auto border-b border-line no-scrollbar">
+        <Glide on={tab} line className="h-0.5 bg-brand-600" />
         {TABS.filter((t) => !t.admin || isAdmin).map((t) => (
           <button
             key={t.id}
@@ -149,6 +151,7 @@ function AppScreen() {
               tab === t.id ? "border-brand-600 text-brand-700" : "border-transparent text-ink-muted hover:text-ink"
             )}
             aria-current={tab === t.id ? "page" : undefined}
+            data-glide-on={tab === t.id ? "" : undefined}
           >
             <span className="hidden sm:inline-flex">{t.icon}</span>
             {t.label}

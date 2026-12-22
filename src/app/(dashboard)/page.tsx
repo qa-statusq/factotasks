@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
-import { LoadError, EmptyState, Spinner, StatCard } from "@/components/ui/misc";
+import { LoadError, EmptyState } from "@/components/ui/misc";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { TaskList, RequestSummary } from "@/components/task-list";
 import { PlatformBadge, ReleaseStatusBadge, AppTile } from "@/components/ui/task-chips";
@@ -15,6 +15,11 @@ import { useToast } from "@/components/ui/toast";
 import { useDialog } from "@/components/ui/dialog";
 import { useSession } from "@/components/providers/session-provider";
 import { useTaskComposer } from "@/components/task-composer";
+import { DashStat } from "@/components/dash-stat";
+import { DecideButtons, useVerdicts } from "@/components/decide-buttons";
+import { FoldLi, Roll } from "@/components/ui/motion";
+import { useLeaving } from "@/lib/use-leaving";
+import { cn } from "@/lib/cn";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
 import { reviewTask } from "@/lib/task-actions";
@@ -66,17 +71,17 @@ export default function DashboardPage() {
       ) : data ? (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="My open" value={data.counts.my_open} icon={<IconTasks size={15} />} hint={`${data.counts.my_done_week} done by you this week`} />
-            <StatCard label="In progress" value={data.counts.team_in_progress} icon={<IconPlay size={15} />} hint={`team · ${data.counts.team_open} open in total`} />
-            <StatCard label="Due this week" value={data.counts.my_due_week} icon={<IconCalendar size={15} />} hint={data.counts.my_overdue ? `${data.counts.my_overdue} of yours overdue` : "nothing overdue for you"} />
+            <DashStat href="/tasks?scope=mine" query="scope=mine&sort=priority" label="My open" value={data.counts.my_open} icon={<IconTasks size={15} />} hint={`${data.counts.my_done_week} done by you this week`} />
+            <DashStat href="/tasks?status=in_progress" query="status=in_progress" label="In progress" value={data.counts.team_in_progress} icon={<IconPlay size={15} />} hint={`team · ${data.counts.team_open} open in total`} />
+            <DashStat href="/tasks?scope=mine&due=week" query="scope=mine&due=week&sort=due" label="Due this week" value={data.counts.my_due_week} icon={<IconCalendar size={15} />} hint={data.counts.my_overdue ? `${data.counts.my_overdue} of yours overdue` : "nothing overdue for you"} />
             {isAdmin ? (
-              <StatCard label="Needs approval" value={data.counts.approvals} icon={<IconUserCheck size={15} />} hint={`team overdue · ${data.counts.team_overdue}`} />
+              <DashStat href="/approvals" query="scope=approvals" label="Needs approval" value={data.counts.approvals} icon={<IconUserCheck size={15} />} hint={`team overdue · ${data.counts.team_overdue}`} />
             ) : (
-              <StatCard label="Overdue" value={data.counts.my_overdue} icon={<IconAlert size={15} />} hint={data.counts.my_awaiting ? `${data.counts.my_awaiting} awaiting approval` : "nothing awaiting approval"} />
+              <DashStat href="/tasks?scope=mine&due=overdue" query="scope=mine&due=overdue&sort=due" label="Overdue" value={data.counts.my_overdue} icon={<IconAlert size={15} />} hint={data.counts.my_awaiting ? `${data.counts.my_awaiting} awaiting approval` : "nothing awaiting approval"} />
             )}
           </div>
 
-          {isAdmin && data.approvals.length > 0 && <Approvals tasks={data.approvals} total={data.counts.approvals} />}
+          {isAdmin && <Approvals tasks={data.approvals} total={data.counts.approvals} />}
 
           <section className="overflow-hidden rounded-xl border border-line bg-surface">
             <header className="flex items-center gap-2 border-b border-line/80 px-3 py-2">
@@ -181,6 +186,10 @@ function Approvals({ tasks, total }: { tasks: TaskCard[]; total: number }) {
   const { toast } = useToast();
   const { prompt } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
+  const rows = useLeaving(tasks.slice(0, 5), (t) => t.id);
+  const [verdicts, setVerdict] = useVerdicts(rows.map((r) => r.id));
+  // The request as it was asked: the quick repaint after a decision clears it from the task at once.
+  const [asked, setAsked] = useState<TaskCard | null>(null);
 
   async function decide(t: TaskCard, action: "approve" | "reject") {
     if (busy) return;
@@ -190,24 +199,29 @@ function Approvals({ tasks, total }: { tasks: TaskCard[]; total: number }) {
       if (note === null) return;
     }
     setBusy(t.id);
+    setAsked(t);
     const res = await reviewTask(t, action, note);
     setBusy(null);
+    if (res.ok) setVerdict(t.id, action === "approve" ? "ok" : "back");
     toast(res.ok ? (action === "approve" ? `${taskRef(t.number)} approved` : `${taskRef(t.number)} sent back`) : res.error || "Failed", res.ok ? "success" : "error");
   }
 
+  if (!rows.length) return null;
   return (
     <section className="overflow-hidden rounded-xl border border-amber-200 bg-surface">
       <header className="flex items-center justify-between border-b border-amber-100 bg-amber-50/60 px-4 py-2">
         <span className="text-[13px] font-semibold text-amber-900">
-          Needs your approval <span className="font-normal text-amber-700">{total}</span>
+          Needs your approval <Roll value={total} className="font-normal text-amber-700" />
         </span>
         <Link href="/approvals" className="text-xs font-medium text-brand-700 hover:text-brand-800">
           All
         </Link>
       </header>
       <ul className="divide-y divide-line/70">
-        {tasks.slice(0, 5).map((t) => (
-          <li key={t.id} className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+        {rows.map(({ item, id, leaving }) => {
+          const t = asked?.id === id && (busy === id || verdicts[id] || leaving) ? asked : item;
+          return (
+          <FoldLi key={id} leaving={leaving} className={cn("flex flex-col gap-2 px-4 py-2.5 transition-colors duration-300 sm:flex-row sm:items-center sm:gap-3", verdicts[id] && `row-${verdicts[id]}`)}>
             <Link href={`/tasks/${t.id}`} className="min-w-0 flex-1">
               <div className="break-words text-sm font-medium text-ink">
                 <span className="mr-1.5 text-xs whitespace-nowrap text-ink-subtle">{taskRef(t.number)}</span>
@@ -216,15 +230,11 @@ function Approvals({ tasks, total }: { tasks: TaskCard[]; total: number }) {
               <RequestSummary task={t} className="mt-1" />
             </Link>
             <div className="flex shrink-0 gap-2">
-              <Button size="sm" variant="secondary" onClick={() => decide(t, "reject")} disabled={busy === t.id}>
-                Send back
-              </Button>
-              <Button size="sm" onClick={() => decide(t, "approve")} disabled={busy === t.id}>
-                {busy === t.id ? <Spinner /> : "Approve"}
-              </Button>
+              <DecideButtons busy={busy === id} verdict={verdicts[id]} onDecide={(a) => decide(t, a)} />
             </div>
-          </li>
-        ))}
+          </FoldLi>
+          );
+        })}
       </ul>
     </section>
   );

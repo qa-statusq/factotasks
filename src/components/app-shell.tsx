@@ -39,6 +39,8 @@ import { QuickChatDock } from "@/components/chat/quick-chat";
 import { ChatSearchHost } from "@/components/chat/quick-switcher";
 import { AskPanelHost } from "@/components/ask-panel";
 import { MomentPlayerHost } from "@/components/moment-player";
+import { TaskPeekHost } from "@/components/task-peek";
+import { Glide } from "@/components/ui/motion";
 import { SectionTabs, inGroup } from "@/components/section-tabs";
 import { ScrollManager } from "@/components/app-shell-scroll";
 import { NetworkStrip } from "@/components/app-shell-network";
@@ -479,6 +481,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
     return (
       <Link
         href={href}
+        data-glide-on={isActive ? "" : undefined}
         onPointerEnter={warm}
         onPointerDown={warm}
         onClick={() => {
@@ -490,7 +493,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           isActive ? "bg-brand-100/70 font-semibold text-ink" : "text-ink-muted hover:bg-ink/[0.04] hover:text-ink active:bg-ink/[0.07]"
         )}
       >
-        {isActive && <span className="absolute -left-3 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-ink" />}
+        {isActive && <span data-glide-own className="absolute -left-3 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-ink" />}
         <span className={cn("transition-colors", isActive ? "text-ink" : "text-ink-subtle group-hover:text-ink-muted")}>{icon}</span>
         <span className="flex-1 truncate">{label}</span>
         {trailing}
@@ -539,6 +542,10 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       </div>
 
       <nav className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-0.5">
+        <div className="glide-track relative">
+        <Glide on={pending ?? pathname} className="rounded-lg bg-brand-100/70">
+          <span className="absolute -left-3 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-ink" />
+        </Glide>
         {groupLabel(meetingsOnly ? "Meetings" : "Work")}
         <div className="flex flex-col gap-1 [@media(min-height:54rem)]:gap-1.5">
           {!meetingsOnly && item("/", "Dashboard", <IconDashboard size={18} />, pathname === "/", undefined, ["/api/dashboard"])}
@@ -555,6 +562,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
           {!meetingsOnly && item("/team", "Team", <IconUsers size={18} />, inGroup(pathname, "team"), undefined, ["/api/team"])}
           {navAdmin && item("/approvals", "Approvals", <IconUserCheck size={18} />, pathname === "/approvals", countBadge(approvals), ["/api/tasks?scope=approvals"])}
           {navAdmin && item("/settings", "Settings", <IconSettings size={18} />, inGroup(pathname, "settings"), undefined, ["/api/settings"])}
+        </div>
         </div>
       </nav>
 
@@ -588,6 +596,7 @@ function Shell({ children, navHint }: { children: React.ReactNode; navHint?: Nav
       <ChatSearchHost />
       <AskPanelHost />
       <MomentPlayerHost />
+      <TaskPeekHost />
       {chatOn && <QuickChatDock />}
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-line/70 bg-surface lg:block">{Nav}</aside>
 

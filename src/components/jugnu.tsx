@@ -93,3 +93,25 @@ export function JugnuAvatar({ size = 28, mood = "idle", follow = true, className
     </svg>
   );
 }
+
+/** Jugnu asleep: nothing left to do here (empty approval queue). */
+export function JugnuNap({ size = 64 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="overflow-visible">
+      <defs>
+        <linearGradient id="jg-nap" x1="4" y1="3" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#4285f4" />
+          <stop offset=".55" stopColor="#9b72cb" />
+          <stop offset="1" stopColor="#d96570" />
+        </linearGradient>
+      </defs>
+      <path d="M12.5 3.6c-.6-1.4-1.6-2.2-2.8-2.4M19.5 3.6c.6-1.4 1.6-2.2 2.8-2.4" stroke="#9b72cb" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+      <circle cx="16" cy="15.5" r="13" fill="url(#jg-nap)" />
+      <path d="M9.6 14.6c1.2 1.5 3.2 1.5 4.4 0M18 14.6c1.2 1.5 3.2 1.5 4.4 0M14 20c1.2 1.1 2.8 1.1 4 0" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+      <circle className="jugnu-light" cx="26.5" cy="26" r="2.3" fill="#ffd75e" stroke="#fff" strokeWidth=".8" />
+      <text className="jugnu-nap-z" x="28" y="7" fontSize="7" fontWeight="700" fill="#9b72cb">
+        z
+      </text>
+    </svg>
+  );
+}

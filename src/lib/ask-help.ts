@@ -35,7 +35,7 @@ export const HELP: { q: string; a: string }[] = [
   { q: "Make a task from a chat message", a: "Point at the message (hold it on a phone) and choose Make a task. The form opens filled in, files are copied to the task and a comment links back." },
   { q: "Mute a chat", a: "Open the chat's details and choose All, Mentions or Off, or mute it for a while." },
   { q: "Search", a: "Ctrl+K searches people, chats, messages and files from any page. Ctrl+J opens Jugnu." },
-  { q: "Notifications", a: "Allow notifications when the panel asks, or under Profile. Profile, Notify me about chooses which kinds reach your devices. The Inbox always has everything." },
+  { q: "Notifications", a: "Allow notifications when the panel asks, or under Profile. Profile, Notify me about chooses which kinds reach your devices. The Inbox always has everything; a row stays unread until you open it or press Mark read." },
   { q: "Install on a phone", a: "Open the panel in the phone's browser and choose Add to Home screen or Install app." },
   { q: "Standup", a: "Team, Standup: when an admin turns it on (Settings, Tasks), people are asked at 10:00 on working days what they do today, what is done and if something blocks them. Each app's group gets the summary at 11:30." },
   { q: "Workload", a: "Team, Workload (admins) shows this week's hours per person from their open tasks, who is overloaded and who has room, with Move to for reassigning." },

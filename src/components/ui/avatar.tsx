@@ -69,7 +69,7 @@ export function AvatarStack({
   const shown = users.slice(0, max);
   const rest = users.length - shown.length;
   return (
-    <span className={cn("inline-flex items-center -space-x-1.5", className)} title={users.map((u) => u.name || u.email || "").join(", ")}>
+    <span className={cn("av-stack inline-flex items-center -space-x-1.5", className)} title={users.map((u) => u.name || u.email || "").join(", ")}>
       {shown.map((u, i) => (
         <Avatar key={(u.email || u.name || "") + i} user={u} size={size} />
       ))}
