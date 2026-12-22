@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DownloadButton } from "@/components/ui/download-button";
 import { Input, Textarea } from "@/components/ui/field";
-import { Sheet } from "@/components/ui/sheet";
+import { Sheet, SheetFoot, SheetFrame, SheetHead } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/misc";
 import { Avatar } from "@/components/ui/avatar";
 import { useToast } from "@/components/ui/toast";
@@ -25,7 +25,7 @@ import { IconPlay, IconSend, IconTrash, IconEdit, IconX, IconMic, IconVideo, Ico
 import type { Recording, RecordingShare, RecordingTopic, RecordingTranscript } from "@/lib/types";
 import { clockLabel, rankByTopic, topicTerms, type AskResult } from "@/lib/ask";
 import { timeoutSignal, copyText } from "@/lib/compat";
-import { shareMoment, ShareMomentButton, useCanShareMoments } from "@/components/share-moment";
+import { SHARE_FRAME, SharePart, ShareMomentButton, useCanShareMoments, useShareLeave, type Moment } from "@/components/share-moment";
 
 /** The recordings of one meeting (sidebar card) or of every meeting (the Recordings screen). */
 export function RecordingList({ recordings, cacheKey, showMeeting, emptyText }: { recordings: Recording[]; cacheKey: string; showMeeting?: boolean; emptyText?: string }) {
@@ -233,8 +233,15 @@ export async function prepareRecording(id: string): Promise<boolean> {
  * background while it plays; then the player switches over to that version
  * without losing the place (or the play / pause state).
  */
-export function MediaPlayer({ r, start = 0, seek, onTime }: { r: Recording; start?: number; seek?: { t: number; n: number } | null; onTime?: (sec: number) => void }) {
+function MediaPlayer({ r, start = 0, seek, onTime, quiet }: { r: Recording; start?: number; seek?: { t: number; n: number } | null; onTime?: (sec: number) => void; quiet?: boolean }) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  // Sharing took its place in the dialog: it waits, silent, where it was.
+  useEffect(() => {
+    if (quiet) ref.current?.pause();
+  }, [quiet]);
+  const hush = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+    if (quiet) e.currentTarget.pause();
+  };
   // The Share sheet opened over it: two videos never talk at once.
   useEffect(() => {
     const quiet = () => ref.current?.pause();
@@ -296,10 +303,10 @@ export function MediaPlayer({ r, start = 0, seek, onTime }: { r: Recording; star
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ink text-on-ink">
             <IconMic size={24} />
           </span>
-          <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onLoadedMetadata={onLoaded} onTimeUpdate={time} className="w-full" />
+          <audio ref={ref} key={src} src={src} controls autoPlay={!rev} preload="metadata" onPlay={hush} onLoadedMetadata={onLoaded} onTimeUpdate={time} className="w-full" />
         </div>
       ) : (
-        <video ref={ref} key={src} src={src} controls autoPlay={!rev} playsInline preload="metadata" onLoadedMetadata={onLoaded} onTimeUpdate={time} className="aspect-video w-full rounded-lg bg-black" />
+        <video ref={ref} key={src} src={src} controls autoPlay={!rev} playsInline preload="metadata" onPlay={hush} onLoadedMetadata={onLoaded} onTimeUpdate={time} className="aspect-video w-full rounded-lg bg-black" />
       )}
       {preparing && (
         <p className="flex items-center gap-2 text-[12px] text-ink-subtle" role="status">
@@ -336,48 +343,61 @@ function PlayerSheetView({ r, onClose, start }: { r: Recording; onClose: () => v
   const { isAdmin } = useSession();
   const [seek, setSeek] = useState<{ t: number; n: number } | null>(null);
   const [at, setAt] = useState(Math.floor(start ?? 0));
+  // Sharing happens in this same dialog: its content changes, and closing it brings the recording back.
+  const [share, setShare] = useState<Moment | null>(null);
+  const sharing = useShareLeave(() => setShare(null));
   // (065) The storage cleanup removed the video: the topics stay (their times can't be played).
   const gone = r.status === "ready" && !r.drive_file_id;
+  const title = r.meeting ? r.meeting.title : recordingLabel(r);
   return (
-    <Sheet title={r.meeting ? r.meeting.title : recordingLabel(r)} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} wide
-      footer={
-        <div className="flex items-center justify-end gap-2">
-          {isAdmin && !gone && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} />}
-          <Button size="sm" onClick={onClose}>Close</Button>
+    <SheetFrame title={title} onClose={share ? sharing.leave : onClose} className={SHARE_FRAME}>
+      {share && <SharePart key={`${share.at}:${share.title}`} m={share} r={r} nested {...sharing} />}
+      <div className={cn("min-h-0 flex-1 flex-col", share ? "hidden" : "flex")}>
+        <SheetHead title={title} description={`${recordingLabel(r)} · ${fmtDuration(r.duration_sec)} · ${fmtBytes(r.size_bytes)}`} onClose={onClose} />
+        {!gone && (
+          <div className="shrink-0 bg-canvas px-4 py-3 sm:px-5">
+            <div className={cn("mx-auto", !isAudioRecording(r) && "w-[min(100%,62svh)] sm:w-[min(100%,78svh)]")}>
+              <MediaPlayer r={r} start={start} seek={seek} onTime={setAt} quiet={!!share} />
+            </div>
+          </div>
+        )}
+        <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+          {gone ? (
+            <div className="rounded-xl border border-line bg-canvas px-4 py-6 text-center">
+              <p className="text-[13.5px] font-medium text-ink">The video was removed to save space</p>
+              <p className="mt-1 text-[12.5px] text-ink-muted">
+                {r.video_removed_at ? `Removed ${istDate(r.video_removed_at)} by the storage cleanup. ` : ""}Its action items, decisions and what was discussed when are kept.
+              </p>
+            </div>
+          ) : (
+            r.status === "ready" && <ShareBar r={r} at={at} onShare={setShare} />
+          )}
+          <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} onShare={setShare} />
         </div>
-      }
-    >
-      {gone ? (
-        <div className="rounded-xl border border-line bg-canvas px-4 py-6 text-center">
-          <p className="text-[13.5px] font-medium text-ink">The video was removed to save space</p>
-          <p className="mt-1 text-[12.5px] text-ink-muted">
-            {r.video_removed_at ? `Removed ${istDate(r.video_removed_at)} by the storage cleanup. ` : ""}Its action items, decisions and what was discussed when are kept.
-          </p>
-        </div>
-      ) : (
-        <>
-          <MediaPlayer r={r} start={start} seek={seek} onTime={setAt} />
-          {r.status === "ready" && <ShareBar r={r} at={at} />}
-        </>
-      )}
-      <RecordingTopics r={r} onPick={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} />
-    </Sheet>
+        <SheetFoot>
+          <div className="flex items-center justify-end gap-2">
+            {isAdmin && !gone && <DownloadButton url={`/api/recordings/${r.id}/stream`} name={recordingFileName(r)} size={r.size_bytes} />}
+            <Button size="sm" onClick={onClose}>Close</Button>
+          </div>
+        </SheetFoot>
+      </div>
+    </SheetFrame>
   );
 }
 
 /** Where the player is now, and sharing from there. */
-function ShareBar({ r, at }: { r: Recording; at: number }) {
+function ShareBar({ r, at, onShare }: { r: Recording; at: number; onShare: (m: Moment) => void }) {
   const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(r.transcript_status === "done" ? `/api/recordings/${r.id}/transcript` : null);
   const can = useCanShareMoments();
   if (!can) return null;
   const topic = (data?.transcript?.topics ?? []).filter((t) => t.at <= at + 3).sort((a, b) => b.at - a.at)[0]?.topic ?? null;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-canvas px-3 py-2.5">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <p className="min-w-0 flex-1 basis-48 break-words text-[13px] leading-snug text-ink-muted">
         You are at <b className="font-semibold tabular-nums text-ink">{clockLabel(at)}</b>
         {topic ? `, ${topic}` : ""}
       </p>
-      <Button size="sm" variant="secondary" onClick={() => shareMoment({ recordingId: r.id, at, title: topic ?? (r.meeting?.title || recordingLabel(r)) })}>
+      <Button size="sm" variant="secondary" onClick={() => onShare({ recordingId: r.id, at, title: topic ?? (r.meeting?.title || recordingLabel(r)) })}>
         <IconSend size={13} /> Share from {clockLabel(at)}
       </Button>
     </div>
@@ -388,7 +408,7 @@ function ShareBar({ r, at }: { r: Recording; at: number }) {
  * What was discussed when, under the player: typing filters the list on the spot (no AI, forgiving
  * spelling); Enter with no match asks the AI once — any language — about this recording only.
  */
-function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) => void }) {
+function RecordingTopics({ r, onPick, onShare }: { r: Recording; onPick: (sec: number) => void; onShare: (m: Moment) => void }) {
   const ready = r.transcript_status === "done";
   const { data } = useCachedFetch<{ transcript: RecordingTranscript | null }>(ready ? `/api/recordings/${r.id}/transcript` : null);
   const indexed = data?.transcript?.topics ?? null;
@@ -423,7 +443,7 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
           void askAi();
         }}
       >
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a topic, or ask in any language and press Enter…" aria-label="Find a topic in this recording" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a topic or ask a question" aria-label="Find a topic in this recording" />
       </form>
       {aiHits?.loading ? (
         <p className="flex items-center gap-2 text-[12px] text-ink-muted" role="status">
@@ -434,7 +454,7 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
       ) : needle.length >= 2 && !local.length ? (
         <p className="text-[12px] text-ink-muted">No topic with those words — press Enter to ask the AI.</p>
       ) : null}
-      <ul className="scroll-quiet flex max-h-[38vh] flex-col overflow-y-auto rounded-lg border border-line/70">
+      <ul className="flex flex-col rounded-xl border border-line/70">
         {shown.map((t) => (
           <li key={`${t.at}-${t.topic}`} className={cn("flex items-start border-b border-line/60 last:border-b-0", at === t.at && "bg-ink/[0.05]")}>
             <button
@@ -451,7 +471,7 @@ function RecordingTopics({ r, onPick }: { r: Recording; onPick: (sec: number) =>
                 <span className="block text-[12px] leading-snug text-ink-muted">{t.said}</span>
               </span>
             </button>
-            {!!r.drive_file_id && <ShareMomentButton m={{ recordingId: r.id, at: t.at, title: t.topic }} className="my-2 mr-2.5" />}
+            {!!r.drive_file_id && <ShareMomentButton m={{ recordingId: r.id, at: t.at, title: t.topic }} onShare={onShare} className="my-2 mr-2.5" />}
           </li>
         ))}
       </ul>

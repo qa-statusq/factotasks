@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanClipAsk, clipLength } from "@/lib/clip-rules";
+import { cleanClipAsk, clipLength, pointEnd } from "@/lib/clip-rules";
 import { clipsMissing } from "@/lib/clips";
 import { flatBody, momentBody, momentIn } from "@/lib/chat/moment";
 
@@ -9,19 +9,19 @@ const ORIGIN = "https://panel.example.com";
 describe("a recording moment in a chat message", () => {
   it("comes back out as it went in, with and without a note", () => {
     for (const note of ["", "Please watch this part\nbefore Monday"]) {
-      const body = momentBody({ note, title: "Data migration script", recordingId: ID, at: 594 }, ORIGIN);
-      expect(momentIn(body)).toEqual({ note, title: "Data migration script", recordingId: ID, at: 594 });
+      const body = momentBody({ note, title: "Data migration script", recordingId: ID, at: 594, to: 626 }, ORIGIN);
+      expect(momentIn(body)).toEqual({ note, title: "Data migration script", recordingId: ID, at: 594, to: 626 });
     }
   });
   it("reads a plainly pasted recording link too, and nothing else", () => {
-    expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=30`)).toMatchObject({ title: "Recording", at: 30, note: "" });
+    expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=30`)).toMatchObject({ title: "Recording", at: 30, to: null, note: "" });
     expect(momentIn(`${ORIGIN}/recordings?play=${ID}`)).toMatchObject({ at: 0 });
     expect(momentIn(`${ORIGIN}/recordings?play=nope`)).toBeNull();
     expect(momentIn(`${ORIGIN}/recordings?play=${ID}&t=30 what do you think?`)).toBeNull();
     expect(momentIn("▶ just text")).toBeNull();
   });
   it("shows without its address in lists and notifications, even cut short", () => {
-    const body = momentBody({ note: "See this", title: "Data migration", recordingId: ID, at: 5 }, ORIGIN);
+    const body = momentBody({ note: "See this", title: "Data migration", recordingId: ID, at: 5, to: 40 }, ORIGIN);
     expect(flatBody(body)).toBe("See this ▶ Data migration");
     expect(flatBody(body.slice(0, body.length - 20))).toBe("See this ▶ Data migration");
     expect(flatBody(`${ORIGIN}/recordings?play=${ID}`)).toBe("▶ Recording");
@@ -54,5 +54,21 @@ describe("a public clip", () => {
   it("knows the table that isn't there yet from other failures", () => {
     expect(clipsMissing({ code: "PGRST205" })).toBe(true);
     expect(clipsMissing({ code: "57014", message: "timeout on recording_clips" })).toBe(false);
+  });
+});
+
+describe("where a shared point ends", () => {
+  const points = [42, 594, 626, 1206];
+  it("is where the next point starts", () => {
+    expect(pointEnd(points, 594, 2280)).toBe(626);
+    expect(pointEnd([626, 42, 594], 42, 2280)).toBe(342); // five minutes at most
+    expect(pointEnd(points, 624, 2280)).toBe(924); // the next one starts right now: on to the one after
+  });
+  it("never passes the end of the recording", () => {
+    expect(pointEnd(points, 1206, 1250)).toBe(1250);
+    expect(pointEnd([], 100, 2280)).toBe(160);
+    expect(pointEnd([], 100, 120)).toBe(120);
+    expect(pointEnd([], 100, null)).toBe(160);
+    expect(pointEnd(points, 594, 594)).toBeGreaterThan(594);
   });
 });

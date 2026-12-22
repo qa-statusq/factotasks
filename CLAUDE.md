@@ -299,7 +299,10 @@ T-n"; app groups show the next
   - Inbox: opening it marks everything read after 1.5 s (the user wants it so; no per-row reading); what was unread keeps its dot for that visit, new rows slide in (`FoldLi entering`).
   - `ReleaseLive` shows once in the release sheet when a version is released from it; `LevelWave` in the recording bar (amber after 10 quiet seconds).
 - Sharing a recording moment (`components/share-moment.tsx`: `shareMoment()`, `ShareMomentHost` in the shell, `ShareMomentButton` in the player, topic list, Decisions, Ask):
-  - In chat (everyone): plain text "note / ▶ title / <origin>/recordings?play=<id>&t=<sec>" (`lib/chat/moment.ts`), no column; `ChatMoment` draws it as a card that plays in place
+  - ONE dialog: in the player, Share swaps the dialog's content (`SharePart nested` inside the player's `SheetFrame`; Esc / Back / ✕ / arrow bring the recording back; the player waits hidden and silent). From Decisions / Ask
+    the host opens the same content alone. Never swap one `Sheet` for another in place: the first one's history entry stays behind and closing then closes the dialog under it too.
+  - A shared part = that point only: from its time to where the next one starts (`pointEnd` in `lib/clip-rules.ts`, max 5 min), "Change time" to adjust. `components/part-player.tsx` plays just that part (dialog and chat card).
+  - In chat (everyone): plain text "note / ▶ title / <origin>/recordings?play=<id>&t=<sec>&to=<sec>" (`lib/chat/moment.ts`; without `to` = an older one, the card uses the next point), no column; `ChatMoment` draws it as a card that plays in place
     (`/api/chat/moment-cards` returns only recordings the viewer may open; others see it locked). `flatBody` hides the address in lists, quotes and pushes.
     `/api/recordings/[id]/viewers` = who may open it (`?chat=` = how many of that group can't).
   - Public link (admins, 071 `recording_clips`, `lib/clips.ts`): the browser plays the part once and re-records it (`lib/cut-clip.ts`: canvas + MediaRecorder, max 5 min, 24 MB;

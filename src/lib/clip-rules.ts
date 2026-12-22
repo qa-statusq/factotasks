@@ -34,3 +34,12 @@ export function clipLength(sec: number): string {
   if (s < 60) return `${s} second${s === 1 ? "" : "s"}`;
   return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} sec` : ""}`;
 }
+
+/** Where a point ends: where the next one starts (a minute when none is known), never over the longest clip or the recording. */
+export function pointEnd(points: readonly number[], at: number, total: number | null): number {
+  let next = Infinity;
+  for (const p of points) if (Number.isFinite(p) && p > at + 4 && p < next) next = p;
+  const last = total && total > at ? total : at + 60;
+  const end = Math.floor(Math.min(next === Infinity ? (points.length ? last : at + 60) : next, last, at + CLIP_MAX_SEC));
+  return Math.max(end, at + CLIP_MIN_SEC);
+}

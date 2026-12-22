@@ -118,7 +118,7 @@ export async function sendToTarget(t: Target, body: string): Promise<string | nu
 }
 
 /** Search and pick a chat or a person. Only people who can open the thing are offered; `app_ids` null = every app group I'm in. */
-export function TargetPicker({ access, failed, pick, onPick, what, autoFocus }: { access: { user_ids: string[]; app_ids: string[] | null } | null; failed: boolean; pick: Target | null; onPick: (t: Target) => void; what: "task" | "recording"; autoFocus?: boolean }) {
+export function TargetPicker({ access, failed, pick, onPick, what, autoFocus, flat }: { access: { user_ids: string[]; app_ids: string[] | null } | null; failed: boolean; pick: Target | null; onPick: (t: Target) => void; what: "task" | "recording"; autoFocus?: boolean; /** No scroll of its own: the dialog scrolls. */ flat?: boolean }) {
   const { me } = useSession();
   const list = useChatStore((s) => s.list);
   const { data } = useCachedFetch<{ users: UserBrief[] }>("/api/users");
@@ -171,9 +171,9 @@ export function TargetPicker({ access, failed, pick, onPick, what, autoFocus }: 
     <>
       <label className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-line px-3 text-ink-subtle transition-[border-color,box-shadow] duration-150 focus-within:border-ink/25 focus-within:ring-[3px] focus-within:ring-ink/10">
         <IconSearch size={15} />
-        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats or people" aria-label="Search chats or people" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-subtle" />
+        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats or people" aria-label="Search chats or people" className="min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none sm:text-[14px] placeholder:text-ink-subtle" />
       </label>
-      <ul className="scroll-quiet -mx-2 mt-2 max-h-[300px] min-h-[120px] flex-1 overflow-y-auto pb-2" role="listbox" aria-label="Chats">
+      <ul className={cn("-mx-2 mt-2", !flat && "scroll-quiet max-h-[300px] min-h-[120px] flex-1 overflow-y-auto pb-2")} role="listbox" aria-label="Chats">
         {failed ? (
           <li className="py-8 text-center text-[13px] text-ink-muted">Couldn&apos;t check who can see this {what} — close and try again.</li>
         ) : !list || !access ? (
@@ -187,7 +187,7 @@ export function TargetPicker({ access, failed, pick, onPick, what, autoFocus }: 
             <li key={t.key} role="option" aria-selected={pick?.key === t.key}>
               <button type="button" onClick={() => onPick(t)} className={cn("flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors", pick?.key === t.key ? "bg-chat-mine" : "hover:bg-canvas")}>
                 {t.avatar}
-                <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{t.label}</span>
+                <span className="min-w-0 flex-1 break-words text-[14px] font-medium text-ink">{t.label}</span>
                 <span className="shrink-0 text-[12px] text-ink-subtle">{t.hint}</span>
                 {pick?.key === t.key && <IconCheck size={16} className="shrink-0 text-ink" />}
               </button>
