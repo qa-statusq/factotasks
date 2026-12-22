@@ -488,7 +488,11 @@ export interface TranscriptActionItem {
   /** The one app the point is about, when it clearly is (always one of the meeting's apps); else null. */
   app?: string | null;
   owner: string | null;
+  /** The words that gave the task to its owner ("Name bhai, tame joi lejo"): without them no owner is shown. */
+  owner_said?: string | null;
   due: string | null;
+  /** The task it became or was already (its T-number), set when it is added or linked. */
+  task_number?: number | null;
 }
 
 /** (041) A recording's transcript as the panel shows it. */

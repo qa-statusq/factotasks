@@ -11,6 +11,8 @@ import { mutate, mutatePrefix } from "@/lib/client-cache";
 import { postJson } from "@/lib/http";
 import type { Platform, Priority, TaskType } from "@/lib/domain";
 import type { TaskCard } from "@/lib/types";
+import type { SameTask } from "@/lib/task-dup";
+import { takeTask } from "@/components/same-task";
 
 interface ComposerDefaults {
   /** Pre-select an app; with `platform` one target, with "both"/none every platform the app has. */
@@ -38,7 +40,10 @@ interface ComposerDefaults {
   due_date?: string | null;
   /** Prefill Zoho task IDs (e.g. written in a chat message). */
   zoho_ids?: string[];
-  /** Called with the created task (e.g. a list that wants to react). */
+  /** Made from a recording's action item: which one (it notes the task it became). */
+  action_ref?: string;
+  action_meeting_id?: string;
+  /** Called with the created task — or the existing one used instead of a duplicate. */
   onCreated?: (task: TaskCard) => void;
 }
 
@@ -93,7 +98,7 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
   const { me } = useSession();
 
   async function create(values: TaskFormValues, open: boolean, another = false): Promise<string | null> {
-    const { ok, data } = await postJson<{ task?: TaskCard; error?: string }>("/api/tasks", { ...values, release_id: defaults.release_id ?? null });
+    const { ok, data } = await postJson<{ task?: TaskCard; error?: string }>("/api/tasks", { ...values, release_id: defaults.release_id ?? null, ...(defaults.action_ref ? { action_ref: defaults.action_ref, action_meeting_id: defaults.action_meeting_id } : {}) });
     if (!ok || !data?.task) return data?.error || "Couldn't create the task.";
     // Every list that could contain it, plus the dashboard counts.
     mutatePrefix("/api/tasks");
@@ -107,6 +112,16 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
     if (open) closeForNavigation();
     onClose();
     if (open) router.push(`/tasks/${data.task.id}`);
+    return null;
+  }
+
+  // It was a task already: nothing is created, the new wording goes on that one.
+  async function takeExisting(same: SameTask, values: { title: string; description: string }, addIds: string[]): Promise<string | null> {
+    const r = await takeTask(same.id, { ...values, add_ids: addIds, meeting_id: defaults.origin_meeting_id ?? defaults.action_meeting_id ?? null, action_ref: defaults.action_ref });
+    if (!r.task) return r.error ?? "Couldn't use that task";
+    defaults.onCreated?.(r.task);
+    toast(`Using T-${same.number} — no new task was made`);
+    onClose();
     return null;
   }
 
@@ -133,6 +148,8 @@ function Composer({ defaults, onClose }: { defaults: ComposerDefaults; onClose: 
       onSubmit={(v, o) => create(v, false, o?.another)}
       secondaryLabel="Create & open"
       onSecondary={(v) => create(v, true)}
+      // Added to one version: the existing task would not go into it, so the hint only points to it.
+      onUseExisting={defaults.release_id ? undefined : takeExisting}
     />
   );
 }

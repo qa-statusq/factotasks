@@ -1,3 +1,4 @@
+import { markItemTask } from "@/lib/transcript/mark-item";
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
@@ -229,6 +230,8 @@ async function handlePOST(req: NextRequest) {
   }
   // Created from a release sheet: put the matching target in that version.
   if (isUuid(b.release_id)) await linkTargetToRelease(row.id, String(b.release_id));
+  // Made from a recording's action item: the item notes its task, so it is never offered again.
+  if (b.action_ref && isUuid(b.action_meeting_id) && (await canUseOriginMeeting(u, String(b.action_meeting_id)))) await markItemTask(String(b.action_meeting_id).toLowerCase(), b.action_ref, row.number);
   const card = await loadCard(row.id);
 
   const actor = displayName(u.firstName, u.lastName) || u.email;

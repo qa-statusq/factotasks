@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-069 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-070 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -255,6 +255,12 @@ T-n"; app groups show the next
     all still under reduced motion). AI busy / slow / out of allowance -> `localPlan` (keyword plan), never an error; the AI call is hedged
     (2nd model after 2.5 s), plans cached 10 min, context 1 min. Ctrl+K is search only: its "Ask" row (a typed question)
     and `openAsk()` hand over to the panel; without chat Ctrl+K opens the panel.
+  - Answers (`lib/ask-answer.ts`): the plan has a target (tasks, meetings, messages, discussions, releases, apps, people, help, talk, search) and a
+    mode (list | explain). Plain lists / counts keep the computed line; everything else gets a second hedged AI call that writes the answer ONLY
+    from facts read with the asker's visibility (tasks + comments, meetings + final MOM, action items, moments, versions, store reviews / vitals,
+    people — workload numbers admins only, `lib/ask-help.ts` = how the panel works, keep it in step with the Help page). Nothing in the first place
+    -> every other place is searched before saying so. Chat messages are found and shown but never sent to the AI. An answer naming a T-number it
+    wasn't shown is dropped; AI busy -> plain answer. The last 3 turns go along for follow-ups (voice: `X-Ask-History` header).
   - Sidebar is 9 items (Work: Dashboard, Tasks, Apps, Releases, Meetings, Chat, Inbox; Team: Team, Approvals, Settings); the rest are
     tabs on the list page (`components/section-tabs.tsx`): Meetings | Recordings | Decisions, People | Standup | Workload | Analytics, Settings | Activity.
   - Standup (`lib/standup.ts`, `/standup`, `/api/standup`; `app_settings.standup_on`, OFF until Settings → Tasks): weekdays the store-check
@@ -274,6 +280,14 @@ T-n"; app groups show the next
     version clearly worse than the previous one (>30% and >=0.1 pt) is announced once in the app group + admins (`release.vitals`).
   - Client links (`lib/share-links.ts`, Settings tab card, `/share/<token>` public via the proxy, noindex): admin-made, revocable, only the
     token's hash stored (link shown once); live versions, dates, store notes, next version's progress — nothing internal.
+- Same task twice (070 `meeting_tasks.given`, `lib/task-dup.ts` + `task-dup-run.ts`, `/api/tasks/similar`, `components/same-task.tsx`): new tasks (form on
+  title blur and on Create, action items, voice / notes drafts, chat "Make a task") are compared by meaning with the open tasks and those done <= 30 days
+  that the person may see (5 items per AI call; the AI must copy the matched title or the match is dropped; AI busy -> near-identical titles only). It only
+  suggests: "Use T-n" (`/api/tasks/[id]/reuse`: new wording as a comment, optional people, counts as given in the meeting) or "Create anyway"; never blocks,
+  never merges. `givenTaskIds` = origin_meeting_id + given; a plain pin stays an agenda item. An action item notes its task in `task_number` (`markItemTask`).
+- Action item owners (`lib/transcript/owners.ts`): voices can't be recognised, so an owner is kept only when the quoted words (`owner_said`) name the
+  person; the sentence never names who. Items without that quote (made before 2026-12-22) show no owner ("Find again" makes them fresh). Speaker names
+  on the time index were the same guess: only "Sir" / "Madam" is shown (`heardSpeaker`). Never put a real name in a prompt example.
 - Members adding a task to an already-released version file an approval request; the target waits unstamped
   (`released_at` null) until approve (ships) or reject/withdraw (unlinked) — `settlePendingShip` in `lib/releases.ts`.
 - Every API handler is wrapped in `withErrors` (lib/api.ts): unexpected throws become JSON 500s logged to `app_errors`.

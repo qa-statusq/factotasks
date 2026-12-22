@@ -18,7 +18,7 @@ export const maxDuration = 60;
  * "Make a task" from a chat message: copy that message's files onto the task (stored copies — the chat's
  * own files are trimmed after 3 months, the task's stay). Only someone in the chat who can see the task.
  * `message_id`: the message the task was made from gets the task's number (its "Create task?" chip then
- * goes for everyone, on every device) — only by the person who made the task.
+ * goes for everyone, on every device) — by the person who made the task or used it instead of a duplicate.
  */
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
@@ -45,7 +45,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!own || !visible) return fail("Task not found", 404);
   if (!access) return fail("Chat not found", 404);
   if (files.error) return serverError(files.error);
-  const linked = messageId && own.created_by === u.uid ? await linkMessage(chatId, messageId, own.number) : false;
+  const linked = messageId ? await linkMessage(chatId, messageId, own.number) : false;
   const room = LIMITS.attachmentsPerTask - (counted.count ?? 0);
   const usable = (files.data ?? []).filter((f) => f.drive_file_id && !(Array.isArray(f.message) ? f.message[0] : f.message)?.deleted_at).slice(0, Math.max(0, room));
   if (!usable.length) return NextResponse.json({ copied: 0, linked });

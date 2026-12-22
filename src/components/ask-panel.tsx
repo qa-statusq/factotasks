@@ -8,13 +8,13 @@ import { openMoment } from "@/components/moment-player";
 import { postJson } from "@/lib/http";
 import { useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/ui/toast";
-import { StatusBadge } from "@/components/ui/task-chips";
+import { PlatformGlyph, StatusBadge } from "@/components/ui/task-chips";
 import { IconCheck, IconMic, IconPlay, IconSend, IconX, IconCalendar, IconChat } from "@/components/ui/icons";
 import { JUGNU, JugnuAvatar } from "@/components/jugnu";
 import { canRecordVoice, useVoiceRecorder, voiceTime } from "@/components/chat/voice-note";
 import { clockLabel, type AskResult } from "@/lib/ask";
-import { taskRef } from "@/lib/domain";
-import { fmtDateTime } from "@/lib/time";
+import { RELEASE_STATUS_META, taskRef } from "@/lib/domain";
+import { fmtDateTime, istDate } from "@/lib/time";
 
 /**
  * "Ask": a slim tab on the right edge of every page (compact; slides out on hover) opens a side panel
@@ -81,20 +81,25 @@ function markSeen(open: boolean) {
 let seq = 0;
 const failText = (status: number, msg?: string) => (status === 0 ? "Couldn't reach the server — check your connection." : msg || "Couldn't answer that just now — try again.");
 
+/** The last answered turns: they let "and on iOS?" be understood. */
+const recentTurns = (n: number, max: number) => load().filter((t) => t.result?.answer).slice(-n).map((t) => ({ q: t.q.slice(0, 300), a: t.result!.answer.slice(0, max) }));
+
 async function askQuestion(question: string) {
   const text = question.trim();
   if (text.length < 3) return;
   const id = ++seq + Date.now();
+  const history = recentTurns(3, 600);
   setThread((ts) => [...ts, { id, q: text, loading: true }]);
-  const r = await postJson<AskResult & { error?: string }>("/api/ask", { q: text }, "POST", 45_000);
+  const r = await postJson<AskResult & { error?: string }>("/api/ask", { q: text, history }, "POST", 45_000);
   setThread((ts) => ts.map((t) => (t.id !== id ? t : r.ok && r.data?.answer ? { id, q: text, result: r.data } : { id, q: text, error: failText(r.status, r.data?.error) })), true);
 }
 
 async function askByVoice(file: File) {
   const id = ++seq + Date.now();
+  const history = recentTurns(2, 160).map((t) => ({ q: t.q.slice(0, 120), a: t.a }));
   setThread((ts) => [...ts, { id, q: "…", loading: true }]);
   try {
-    const res = await fetch("/api/ask/voice", { method: "POST", headers: { "Content-Type": file.type || "audio/webm" }, body: file });
+    const res = await fetch("/api/ask/voice", { method: "POST", headers: { "Content-Type": file.type || "audio/webm", "X-Ask-History": encodeURIComponent(JSON.stringify(history)) }, body: file });
     const data = (await res.json().catch(() => ({}))) as AskResult & { heard?: string; error?: string };
     setThread((ts) => ts.map((t) => (t.id !== id ? t : res.ok && data.answer ? { id, q: data.heard || "(voice)", result: data } : { id, q: data.heard || "(voice)", error: failText(res.status, data.error) })), true);
   } catch {
@@ -104,11 +109,11 @@ async function askByVoice(file: File) {
 
 /** Suggestions fit the page you're on. */
 function suggestionsFor(path: string): { title: string; items: string[] } {
-  if (path.startsWith("/releases") || path.startsWith("/apps")) return { title: "Releases", items: ["What's left for the next release?", "When did the last version go live on Android?", "Which fixes shipped this month?", "Which tasks are on hold?"] };
-  if (path.startsWith("/meetings") || path.startsWith("/recordings") || path.startsWith("/decisions")) return { title: "Meetings", items: ["What was decided in the last meeting?", "Who took action items last week?", "When did we discuss the 5 star rating?", "Which meeting tasks are still open?"] };
+  if (path.startsWith("/releases") || path.startsWith("/apps")) return { title: "Releases", items: ["What's left for the next release?", "When did the last version go live on Android?", "What do users complain about in reviews?", "Which fixes shipped this month?"] };
+  if (path.startsWith("/meetings") || path.startsWith("/recordings") || path.startsWith("/decisions")) return { title: "Meetings", items: ["What was decided in the last meeting?", "Summarise the last meeting", "When did we discuss the 5 star rating?", "How do I make the MOM?"] };
   if (path.startsWith("/team") || path.startsWith("/analytics")) return { title: "Team", items: ["Who is blocked right now?", "What did the team finish this week?", "Which tasks are overdue?", "Which tasks are on hold?"] };
   if (path.startsWith("/chat")) return { title: "Chat", items: ["What did people ask me in chat today?", "Messages about the login crash", "Tasks due tomorrow for me", "What did I finish this week?"] };
-  return { title: "For you", items: ["What's due today for me?", "What did I finish this week?", "Which tasks are on hold?", "What was decided in the last meeting?"] };
+  return { title: "For you", items: ["What's due today for me?", "What was decided in the last meeting?", "What is planned for the next release?", "What can you help me with?"] };
 }
 const pageName = (p: string) =>
   p === "/" ? "Dashboard" : (p.split("/")[1] ?? "").replace(/^\w/, (c) => c.toUpperCase()).replace("Notifications", "Inbox") || "Dashboard";
@@ -458,7 +463,7 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                   {r.tasks.slice(0, 8).map((tk) => (
                     <Link key={tk.id} href={`/tasks/${tk.id}`} onClick={follow} className={row}>
                       <span className="shrink-0 text-[12px] font-semibold tabular-nums text-ink-subtle">{taskRef(tk.number)}</span>
-                      <span className="min-w-0 flex-1 truncate">{tk.title}</span>
+                      <span className="min-w-0 flex-1 break-words leading-snug">{tk.title}</span>
                       <StatusBadge status={tk.status} className="shrink-0" />
                     </Link>
                   ))}
@@ -471,8 +476,8 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                     <button type="button" key={`${m.recording_id}-${m.at}`} onClick={() => openMoment(m.recording_id, m.at)} className={cn(row, "w-full text-left")} title="Play here — closing the player brings you back">
                       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-canvas text-ink-muted ring-1 ring-line"><IconPlay size={11} /></span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{m.topic}</span>
-                        <span className="block truncate text-[12px] text-ink-muted">
+                        <span className="block break-words font-medium leading-snug">{m.topic}</span>
+                        <span className="block break-words text-[12px] text-ink-muted">
                           {m.meeting_title ?? m.recording_name} · at {clockLabel(m.at)}
                         </span>
                       </span>
@@ -486,11 +491,24 @@ function TurnView({ t, onAsk, onClose }: { t: Turn; onAsk: (q: string) => void; 
                     <Link key={m.id} href={`/meetings/${m.id}`} onClick={follow} className={row}>
                       <IconCalendar size={15} className="shrink-0 text-ink-muted" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{m.title}</span>
-                        <span className="block truncate text-[12px] text-ink-muted">
+                        <span className="block break-words font-medium leading-snug">{m.title}</span>
+                        <span className="block break-words text-[12px] text-ink-muted">
                           {fmtDateTime(m.held_at)}
                           {m.points.length ? ` · ${m.points.length} point${m.points.length > 1 ? "s" : ""}` : ""}
                         </span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+              {!!r.releases?.length && (
+                <div className="ask-rise overflow-hidden rounded-2xl border border-line divide-y divide-line [animation-delay:120ms]">
+                  {r.releases.slice(0, 6).map((v) => (
+                    <Link key={v.id} href={`/apps/${v.app_id}?tab=releases`} onClick={follow} className={row}>
+                      <PlatformGlyph platform={v.platform} size={15} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words font-medium leading-snug">{v.app} {v.version}</span>
+                        <span className="block text-[12px] text-ink-muted">{RELEASE_STATUS_META[v.status]?.label ?? v.status}{v.released_at ? ` on ${istDate(v.released_at)}` : v.planned_date ? `${v.status === "planned" ? "" : ", planned"} for ${istDate(`${v.planned_date}T06:00:00Z`)}` : ""}</span>
                       </span>
                     </Link>
                   ))}
@@ -522,10 +540,14 @@ function thinkingSteps(q: string): string[] {
   const t = q.toLowerCase();
   const pick = (...xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
   const where = /record|video|discuss|said|kahyu|kidhu|bola|moment/.test(t) ? pick("Listening back through recordings", "Scanning what was discussed", "Finding the moment in the recordings")
+    : /^(hi|hello|hey|thanks|thank you)\b/.test(t) ? pick("Saying hello", "Thinking of a reply")
+    : /^how (do|can|to)\b|where is|kevi rite|kaise/.test(t) ? pick("Looking in the help pages", "Finding the steps")
+    : /rating|review|crash|complain/.test(t) ? pick("Reading the store reviews", "Checking the app's ratings")
     : /meeting|mom|decid|decision/.test(t) ? pick("Looking through your meetings", "Opening the meeting notes", "Checking what was decided")
     : /chat|message|msg|group/.test(t) ? pick("Searching your chats", "Reading through messages", "Looking in your groups")
     : /release|version|live|store|play store|app store/.test(t) ? pick("Checking the releases", "Looking at versions and dates", "Reading the release log")
-    : pick("Searching your tasks", "Going through the task list", "Looking across your apps");
+    : /task|due|overdue|hold|pending|finish/.test(t) ? pick("Searching your tasks", "Going through the task list")
+    : pick("Looking in tasks, meetings and recordings", "Searching everywhere you can open");
   const detail = /how many|count|kitna|ketla/.test(t) ? pick("Counting them up", "Adding up the numbers")
     : /who|kon|kaun/.test(t) ? pick("Checking who did what", "Matching people to tasks")
     : /when|kyare|kab|date/.test(t) ? pick("Lining up the dates", "Checking when it happened")
@@ -592,7 +614,7 @@ function RevealText({ id, text, className }: { id: number; text: string; classNa
   return (
     <p className={className}>
       {parts.map((p, i) => {
-        if (/^\s+$/.test(p)) return p;
+        if (/^\s+$/.test(p)) return p; // spaces and line breaks as they are
         const d = Math.min(w++, 60) * 28;
         return <span key={i} className="ask-word" style={{ animationDelay: `${d}ms` }}>{p}</span>;
       })}

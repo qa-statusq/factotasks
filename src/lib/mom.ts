@@ -6,6 +6,7 @@ import { safeText } from "./safe-text";
 import type { TaskCard } from "./types";
 import { meetingActionState } from "./transcript/actions";
 import { likelyTask } from "./action-match";
+import { givenTaskIds } from "./given-tasks";
 import { spokenDue } from "./task-drafts";
 import { splitMeetingPack, type SplittablePack } from "./meeting-split";
 
@@ -400,13 +401,13 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   // meeting covers, the ones carried from earlier meetings included — switched off, none of them get in.
   const [pack, given] = await Promise.all([
     sb.rpc("meeting_pack", { p_meeting: meetingId, p_user: null }),
-    sb.from("tasks").select("id").eq("origin_meeting_id", meetingId).limit(500),
+    givenTaskIds(meetingId),
   ]);
   if (pack.error || given.error) return release({ error: "Couldn't read the meeting's tasks", status: 500 } as Fail);
   // includeOpen = the meeting's OWN other open tasks (attached to its series / pinned); includeOthers = the
   // open tasks of its apps that belong to another meeting or none (lib/meeting-split).
   const p = (await splitMeetingPack((pack.data ?? { meeting: { id: meetingId } }) as SplittablePack)) as SplittablePack & { window?: { from: string } };
-  const ids = onlyActions ? [] : [...new Set<string>([...((given.data ?? []) as { id: string }[]).map((t) => t.id), ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : []), ...(includeOthers ? (p.others?.pending ?? []).map((t) => t.id) : [])])];
+  const ids = onlyActions ? [] : [...new Set<string>([...given.ids, ...(includeOpen ? (p.pending ?? []).map((t) => t.id) : []), ...(includeOthers ? (p.others?.pending ?? []).map((t) => t.id) : [])])];
   // Their state NOW (the mail goes out after the meeting).
   const cards: TaskCard[] = [];
   for (let i = 0; i < ids.length; i += 200) {
@@ -416,7 +417,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   }
   // The meeting's own tasks only (not the other open ones include_open adds): what "Looks added" on the
   // meeting page matches against, so the MOM's extra action items are exactly the ones the page shows as left.
-  const givenIds = new Set(((given.data ?? []) as { id: string }[]).map((t) => t.id));
+  const givenIds = new Set(given.ids);
   const givenCards = cards.filter((t) => givenIds.has(t.id));
   // "Completed": done since the previous meeting (any time, for a first meeting).
   const doneSince = p.window?.from ?? "1970-01-01T00:00:00Z";
@@ -448,7 +449,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       if (it.kind === "decision" || !it.text?.trim()) continue;
       // "extra": only what nobody added as a task (the same check the meeting page shows as "Looks added").
       // Also skipped: an item that matches a task already printed in this MOM (a carried open task), so nothing shows twice.
-      if (actions === "extra" && (likelyTask(it, givenCards) || likelyTask(it, printed))) continue;
+      if (actions === "extra" && (it.task_number || likelyTask(it, givenCards) || likelyTask(it, printed))) continue;
       const title = (it.title?.trim() || it.text.trim()).slice(0, 300);
       const id = `ai-${createHash("sha1").update(it.text.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
       if (seen.has(id)) continue;

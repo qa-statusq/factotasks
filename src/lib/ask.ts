@@ -5,7 +5,7 @@
  * known statuses), and the one-line answer built from the rows. Safe to import in the browser.
  * The server half (AI call, queries, visibility) is lib/ask-run.ts.
  */
-import { PLATFORM_META, STATUS_META, TASK_STATUSES, TASK_TYPES, TYPE_META, type TaskStatus, type TaskType } from "@/lib/domain";
+import { PLATFORM_META, STATUS_META, TASK_STATUSES, TASK_TYPES, TYPE_META, type ReleaseStatus, type TaskStatus, type TaskType } from "@/lib/domain";
 import { isYmd, shiftYmd } from "@/lib/ist";
 import type { TaskCard } from "@/lib/types";
 
@@ -23,7 +23,14 @@ export function looksLikeQuestion(q: string): boolean {
 
 /* ---------------- Shapes ---------------- */
 
-export type AskTarget = "tasks" | "meetings" | "messages" | "discussions";
+export type AskTarget = "tasks" | "meetings" | "messages" | "discussions" | "releases" | "apps" | "people" | "help" | "talk" | "search";
+export const ASK_TARGETS: AskTarget[] = ["tasks", "meetings", "messages", "discussions", "releases", "apps", "people", "help", "talk", "search"];
+
+/** An earlier question of the same conversation and what was answered (for "and on iOS?"). */
+export interface AskTurn {
+  q: string;
+  a: string;
+}
 
 export interface AskContext {
   /** Today in India, YYYY-MM-DD. */
@@ -45,6 +52,8 @@ export interface AskContext {
 
 export interface AskPlan {
   target: AskTarget;
+  /** "list": the matching rows and their count are the answer; "explain": it takes an answer in words. */
+  mode: "list" | "explain";
   personIds: string[];
   /** For the answer line ("you" for the asker). */
   personNames: string[];
@@ -114,6 +123,18 @@ export interface AskMessage {
   also_in_chat?: boolean | null;
 }
 
+/** An app's version, as an answer shows it. */
+export interface AskRelease {
+  id: string;
+  app_id: string;
+  app: string;
+  platform: "android" | "ios";
+  version: string;
+  status: ReleaseStatus;
+  planned_date: string | null;
+  released_at: string | null;
+}
+
 export interface AskResult {
   target: AskTarget;
   answer: string;
@@ -121,6 +142,7 @@ export interface AskResult {
   meetings?: AskMeeting[];
   messages?: AskMessage[];
   moments?: AskMoment[];
+  releases?: AskRelease[];
 }
 
 /* ---------------- What the AI answers ---------------- */
@@ -128,7 +150,8 @@ export interface AskResult {
 export const ASK_SCHEMA = {
   type: "object",
   properties: {
-    target: { type: "string", enum: ["tasks", "meetings", "messages", "discussions"] },
+    target: { type: "string", enum: ASK_TARGETS },
+    mode: { type: "string", enum: ["list", "explain"] },
     people: { type: "array", items: { type: "string" } },
     apps: { type: "array", items: { type: "string" } },
     series: { type: "array", items: { type: "string" } },
@@ -149,7 +172,7 @@ export const ASK_SCHEMA = {
     sort: { type: "string", enum: ["recent", "due", "oldest"] },
     limit: { type: "integer" },
   },
-  required: ["target", "people", "apps", "series", "statuses", "open_only", "overdue", "done_from", "done_to", "due_from", "due_to", "date_from", "date_to", "type", "platform", "text", "keywords", "about", "sort", "limit"],
+  required: ["target", "mode", "people", "apps", "series", "statuses", "open_only", "overdue", "done_from", "done_to", "due_from", "due_to", "date_from", "date_to", "type", "platform", "text", "keywords", "about", "sort", "limit"],
 };
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -164,7 +187,7 @@ export function weekStart(ymd: string): string {
 export function askSystemPrompt(ctx: AskContext): string {
   const list = (xs: { name: string }[], max: number) => xs.slice(0, max).map((x) => x.name).join("; ") || "(none)";
   return [
-    "You turn a question about a mobile app team's task tracker into a search. You never answer the question yourself; you only fill in the search fields.",
+    "You turn a question about a mobile app team's task tracker into a search. You never answer the question yourself; you only fill in the search fields. Another step reads what the search finds and writes the answer.",
     "The question may be in English, Gujarati or Hindi, in Gujarati / Devanagari script or typed in English letters, with spelling mistakes ('sir ee 5 star rating mate su kidhu hatu' = what did sir say about the 5 star rating; 'member portal valo issue kyare solve thayo' = when was the member portal issue solved; su / shu = what, kyare = when, kone = who, kidhu = said, mate = about / for, thayu = happened / done). Understand the meaning, and always write text and keywords in correctly spelt ENGLISH (the data is in English).",
     ...(ctx.vocab?.length ? ["The team's own words (use these spellings when the question means them): " + ctx.vocab.join(", ")] : []),
     `Today is ${weekday(ctx.today)} ${ctx.today} (India time). Weeks start on Monday (this week started ${weekStart(ctx.today)}).`,
@@ -176,9 +199,12 @@ export function askSystemPrompt(ctx: AskContext): string {
     `Task types: ${TASK_TYPES.join(", ")}`,
     "",
     "Rules:",
-    "- target: tasks (work items, who did what, what is due or pending), discussions (what was SAID or discussed in a recorded meeting about a topic, at what time it came up, what someone said about something), meetings (a list of meetings, or what was decided / noted in a meeting), messages (what someone wrote in chat).",
+    "- target: tasks (work items, who did what, what is due or pending), discussions (what was SAID or discussed in a recorded meeting about a topic, at what time it came up, what someone said about something), meetings (a list of meetings, or what was decided / noted in a meeting), messages (what someone wrote in chat), releases (app versions: what is live, when a version went out, what is in it, what is planned next), apps (an app itself: who works on it, how it is doing, its store rating, reviews, complaints, crashes), people (who someone is, who works on what app, how busy someone is), help (how to do something in this panel, where a button or screen is, what a word or rule in it means, who is allowed to do what), talk (greetings, thanks, what you can do, help with wording or a general work question that needs none of the team's data), search (anything else, and anything that could be in more than one of these places).",
+    "- Do NOT choose tasks just because nothing else fits: tasks is only for work items. When in doubt choose search, with the topic in text and keywords. A question about why something happened, about a client, a tool, a price, a plan or a problem is search.",
+    "- mode: list when the person only wants the matching items or how many there are (\"my overdue tasks\", \"how many bugs did we fix this week\"); explain when they ask why, how, when, who, what about, the status or a summary of something, or anything that takes a sentence to answer.",
+    "- Earlier questions may be given. When the new question continues them (\"and on iOS?\", \"who is doing it?\", \"ena vishe vadhare kaho\"), carry over the topic, app, person or dates it leaves out. When it is a new subject, ignore them.",
     "- For discussions: text and keywords = the topic; series / date_from / date_to only when the question names the meeting or when it was held. A speaker like sir / madam / a name goes into keywords, not people.",
-    ...(ctx.meetingsOnly ? ["- This person can only search meetings and their own chat messages, so never choose tasks."] : []),
+    ...(ctx.meetingsOnly ? ["- This person can only search meetings, recordings and their own chat messages, so never choose tasks, releases, apps or people."] : []),
     "- people / apps / series: copy names EXACTLY from the lists above. A name that is not in the list: copy it as written (it will be reported as unknown). Use \"me\" when the person means themselves (I, me, my, mine). Empty list when not mentioned.",
     "- For tasks, people are the people the task is assigned to. For messages, the people who wrote them.",
     "- statuses: only when the question names a state. \"blocked\" or \"stuck\" = on_hold. \"finished\" / \"completed\" = done. \"pending\" / \"open\" = set open_only true instead.",
@@ -247,8 +273,9 @@ export function topicOnly(text: string): string {
 
 export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  let target: AskTarget = o.target === "meetings" || o.target === "messages" || o.target === "discussions" ? o.target : "tasks";
+  let target: AskTarget = ASK_TARGETS.includes(o.target as AskTarget) ? (o.target as AskTarget) : "tasks";
   if (ctx.meetingsOnly && target === "tasks") target = "meetings";
+  if (ctx.meetingsOnly && (target === "releases" || target === "apps" || target === "people")) target = "search";
   // From a recording's own player every question is about what was said in it.
   if (ctx.recordingId) target = "discussions";
   // Discussions: a speaker is a word to look for (the time index notes who spoke when it was clear), never a filter.
@@ -298,6 +325,7 @@ export function cleanPlan(raw: unknown, ctx: AskContext): AskPlan {
   const lim = typeof o.limit === "number" && Number.isFinite(o.limit) ? Math.round(o.limit) : 20;
   return {
     target,
+    mode: o.mode === "explain" ? "explain" : "list",
     personIds,
     personNames,
     appIds,
@@ -536,9 +564,14 @@ const LOCAL_STOP = new Set(
 export function localPlan(question: string, ctx: AskContext): AskPlan {
   const q = question.toLowerCase();
   const has = (re: RegExp) => re.test(q);
-  const target = has(/\b(chat|message|messages|msg|said in chat)\b/) ? "messages"
+  const target = !ctx.recordingId && has(/\bhow (do|can|should) (i|we|you|one)\b|^how to\b|\bwhere (is|can|do)\b.*\b(button|screen|page|setting|settings|option|find)\b|\bkevi rite\b|\bkaise\b/) ? "help"
+    : has(/\b(chat|message|messages|msg|said in chat)\b/) ? "messages"
     : has(/\b(discuss\w*|talk\w*|said|says|mention\w*|recording|kidhu|kahyu|bola|charcha|baat)\b/) ? "discussions"
-    : has(/\b(meeting|meetings|decid\w*|decision\w*|mom|minutes)\b/) ? "meetings" : "tasks";
+    : has(/\b(meeting|meetings|decid\w*|decision\w*|mom|minutes)\b/) ? "meetings"
+    : has(/^(hi|hii+|hello|hey|namaste|kem cho|thanks|thank you|ok|okay|good (morning|evening|afternoon)|who are you|what can you do)\b/) ? "talk"
+    : has(/\b(version|versions|release|releases|released|live|play ?store|app ?store)\b/) ? "releases"
+    : has(/\b(rating|ratings|review|reviews|crash rate|anr|complain\w*)\b/) && !has(/in review/) ? "apps"
+    : has(/\b(tasks?|due|overdue|pending|open|done|finish\w*|complet\w*|hold|blocked|progress|bugs?)\b/) ? "tasks" : "search";
   const used = new Set<string>();
   const people: string[] = [];
   if (has(/\b(me|my|mine|i|maru|mara|mera|mere|mujhe)\b/)) people.push("me");
@@ -561,7 +594,7 @@ export function localPlan(question: string, ctx: AskContext): AskPlan {
   const today = ctx.today;
   const dow = new Date(`${today}T00:00:00Z`).getUTCDay() || 7;
   const weekStart = shiftYmd(today, 1 - dow);
-  const o: Record<string, unknown> = { target, people, apps, statuses };
+  const o: Record<string, unknown> = { target, people, apps, statuses, mode: has(/\b(why|how|when|who|explain|summar\w*|status|about|kem|kyare|kone)\b/) && !has(/how many/) ? "explain" : "list" };
   if (doneAsk) {
     o.statuses = ["done"];
     const n = Number(/\b(?:last|past|these|this|previous)?\s*(\d{1,2}|two|three|four)\s+weeks?\b/.exec(q)?.[1]?.replace("two", "2").replace("three", "3").replace("four", "4"));

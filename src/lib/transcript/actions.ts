@@ -1,5 +1,6 @@
 import { getSupabase } from "@/lib/supabase";
 import type { TranscriptActionItem } from "@/lib/types";
+import { readItem } from "./owners";
 
 export type MeetingActionItem = TranscriptActionItem & { recording_id: string; /** Its place in that recording's list (a stable reference). */ index: number };
 
@@ -20,6 +21,13 @@ export async function meetingActionState(meetingId: string): Promise<{ final: bo
       .filter((t) => t.status === "done")
       .map((t) => [t.recording_id, (Array.isArray(t.action_items) ? t.action_items : []) as TranscriptActionItem[]]),
   );
-  const items = ids.flatMap((id) => (done.get(id) ?? []).map((a, index) => ({ ...a, owner: a.owner ?? null, due: a.due ?? null, recording_id: id, index })));
+  const items = ids.flatMap((id) => (done.get(id) ?? []).map((a, index) => ({ ...readItem(a), owner: readItem(a).owner, due: a.due ?? null, recording_id: id, index })));
+  // A task it was linked to that has since been deleted: the item is open again.
+  const numbers = [...new Set(items.map((a) => a.task_number).filter((n): n is number => typeof n === "number"))];
+  if (numbers.length) {
+    const { data: live, error: e2 } = await sb.from("tasks").select("number").in("number", numbers);
+    const have = new Set((live ?? []).map((t) => t.number as number));
+    if (!e2) for (const a of items) if (a.task_number && !have.has(a.task_number)) a.task_number = null;
+  }
   return { final: ids.every((id) => done.has(id)), items };
 }

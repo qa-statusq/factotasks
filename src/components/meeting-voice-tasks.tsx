@@ -21,6 +21,8 @@ import { IconMic, IconPlus, IconX, IconCheck, IconAlert, IconFile, IconAndroid, 
 import type { AppOverview, TaskCard, UserBrief } from "@/lib/types";
 import type { ActionDraft, TaskDraft } from "@/lib/task-drafts";
 import { ZohoChip } from "@/components/ui/task-chips";
+import { DUP_MAX_ITEMS, type SameTask } from "@/lib/task-dup";
+import { SameTaskCard, checkSame, takeTask } from "@/components/same-task";
 
 /**
  * Tasks of a meeting by voice (Gujarati / English, mixed) or from pasted rough notes: the AI words
@@ -51,7 +53,9 @@ interface Row {
   /** Zoho task IDs said / written for it (removable before it is made). */
   zoho_ids?: string[];
   /** Set once created (the row is then locked). */
-  created?: { id: string; number: number };
+  created?: { id: string; number: number; existing?: boolean };
+  /** The task it already is (null = checked, none; missing = not checked yet). Waits for a choice. */
+  same?: SameTask | null;
   /** Came back from this device's saved list (checked against the meeting's tasks before it is offered again). */
   restored?: boolean;
   /** Made from a recording's action item: which one (so it is never offered twice). */
@@ -156,7 +160,7 @@ export function VoiceTasksSheet({
     try {
       const saved = JSON.parse(localStorage.getItem(storeKey(meeting.id, source)) || "null") as Row[] | null;
       return Array.isArray(saved)
-        ? saved.filter((r) => !r.created).map((r) => ({ ...r, restored: true, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
+        ? saved.filter((r) => !r.created).map((r) => ({ ...r, restored: true, same: undefined, scope: r.scope ?? (r.app_id ? "app" : "general"), platforms: r.platforms ?? ["android", "ios"], type: r.type ?? "feature" }))
         : [];
     } catch {
       return [];
@@ -303,13 +307,50 @@ export function VoiceTasksSheet({
     }
     setRows((rs) => rs.filter((r) => r.key !== key));
   };
-  const pending = rows.filter((r) => !r.created);
+  const open = rows.filter((r) => !r.created);
+  // One that looks like an existing task is made only after "Create a new one anyway".
+  const repeats = open.filter((r) => r.same);
+  const pending = open.filter((r) => !r.same);
+
+  // New rows are compared with the tasks there already are, all together, once each.
+  const [checking, setChecking] = useState(false);
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!usersData || !appsData) return;
+    const todo = rows.filter((r) => !r.created && r.same === undefined && r.title.trim() && !asked.current.has(r.key)).slice(0, DUP_MAX_ITEMS);
+    if (!todo.length || checking) return;
+    const id = window.setTimeout(async () => {
+      for (const r of todo) asked.current.add(r.key);
+      setChecking(true);
+      const found = await checkSame(todo.map((r) => ({ title: r.title, description: r.description, app_ids: r.app_id ? [r.app_id] : [] })), 25_000);
+      if (found) {
+        const by = new Map(todo.map((r, i) => [r.key, found[i] ?? null]));
+        setRows((rs) => rs.map((r) => (by.has(r.key) && !r.created && r.same === undefined ? { ...r, same: by.get(r.key) } : r)));
+      }
+      setChecking(false);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [rows, usersData, appsData, checking]);
+
+  const [using, setUsing] = useState<string | null>(null);
+  async function takeExisting(r: Row, addIds: string[]) {
+    if (!r.same || using || creating) return;
+    setUsing(r.key);
+    const same = r.same;
+    const res = await takeTask(same.id, { title: r.title.trim(), description: r.description.trim(), add_ids: addIds, meeting_id: meeting.id, action_ref: r.ref });
+    setUsing(null);
+    if (!res.task) return toast(res.error ?? "Couldn't use that task", "error");
+    if (r.ref) markHandled(meeting.id, r.ref, "done");
+    setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, created: { id: same.id, number: same.number, existing: true }, same: null, error: undefined } : x)));
+    onCreated();
+    toast(`Using T-${same.number} — it is on this meeting's list`);
+  }
   const noTitle = pending.filter((r) => !r.title.trim());
   const noApp = pending.filter((r) => r.scope === "app" && (!r.app_id || !r.platforms.length));
   const invalid = [...new Set([...noTitle, ...noApp])];
 
   async function createAll() {
-    if (!pending.length || invalid.length || creating) return;
+    if (!pending.length || invalid.length || creating || checking || using) return;
     let done = 0;
     let failed = 0;
     let list = rows;
@@ -333,6 +374,7 @@ export function VoiceTasksSheet({
         ...(r.zoho_ids?.length ? { zoho_ids: r.zoho_ids } : {}),
         series_id: meeting.series_id,
         origin_meeting_id: meeting.id,
+        ...(r.ref ? { action_ref: r.ref, action_meeting_id: meeting.id } : {}),
       });
       if (res.ok && res.data?.task) {
         const t = res.data.task;
@@ -358,7 +400,8 @@ export function VoiceTasksSheet({
       toast(`${done - failed} created · ${failed} need a fix — see the red notes`, "error");
       return;
     }
-    toast(`${done} task${done === 1 ? "" : "s"} created in this meeting`);
+    toast(`${done} task${done === 1 ? "" : "s"} created in this meeting${repeats.length ? ` · ${repeats.length} still need${repeats.length === 1 ? "s" : ""} your choice` : ""}`);
+    if (repeats.length) return; // the ones that may exist already stay on the list
     saveOpen(meeting.id, [], source);
     setRows([]);
     onClose();
@@ -366,7 +409,7 @@ export function VoiceTasksSheet({
 
   async function close() {
     if (reading || creating) return;
-    if (pending.length && !(await confirm({ title: "Close the list?", message: `${pending.length} task${pending.length === 1 ? " is" : "s are"} not created yet. The list is kept on this device — open ${fromActions ? "Tasks from action items" : "Voice tasks"} again to finish it.`, confirmLabel: "Close" }))) return;
+    if (open.length && !(await confirm({ title: "Close the list?", message: `${open.length} task${open.length === 1 ? " is" : "s are"} not created yet. The list is kept on this device — open ${fromActions ? "Tasks from action items" : "Voice tasks"} again to finish it.`, confirmLabel: "Close" }))) return;
     onClose();
   }
 
@@ -388,6 +431,8 @@ export function VoiceTasksSheet({
             <p className="min-w-0 flex-1 text-[12px] text-ink-subtle">
               {creating
                 ? `Creating ${Math.min(creating.done + 1, creating.total)} of ${creating.total}…`
+                : checking
+                  ? "Checking which of these you already have as tasks…"
                 : noTitle.length
                   ? `${noTitle.length} task${noTitle.length === 1 ? " needs" : "s need"} a title`
                   : noApp.length
@@ -398,8 +443,8 @@ export function VoiceTasksSheet({
               <Button variant="secondary" onClick={close} disabled={!!creating || reading}>
                 Close
               </Button>
-              <Button onClick={createAll} disabled={!!creating || reading || !!invalid.length}>
-                {creating ? <Spinner /> : <IconCheck size={15} />} Create {pending.length} task{pending.length === 1 ? "" : "s"}
+              <Button onClick={createAll} disabled={!!creating || reading || checking || !!using || !!invalid.length}>
+                {creating || checking ? <Spinner /> : <IconCheck size={15} />} {checking ? "Checking…" : `Create ${pending.length} task${pending.length === 1 ? "" : "s"}`}
               </Button>
             </div>
           </div>
@@ -463,7 +508,8 @@ export function VoiceTasksSheet({
           <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 text-[13px] font-semibold text-ink">
               {pending.length} task{pending.length === 1 ? "" : "s"} to create
-              {rows.length > pending.length && <span className="font-normal text-ink-subtle"> · {rows.length - pending.length} created</span>}
+              {repeats.length > 0 && <span className="font-normal text-ink-subtle"> · {repeats.length} may already exist</span>}
+              {rows.length > open.length && <span className="font-normal text-ink-subtle"> · {rows.length - open.length} done</span>}
             </p>
             {fromActions ? (
               skippedDrafts.length > 0 && (
@@ -480,7 +526,7 @@ export function VoiceTasksSheet({
               variant="secondary"
               size="sm"
               disabled={!!creating}
-              onClick={() => setRows((rs) => [...rs, { key: newKey(), title: "", description: "", heard: "", scope: "general", app_id: defaultApp, platforms: platformsOf(defaultApp), type: "feature", assignee_ids: [], due: "" }])}
+              onClick={() => setRows((rs) => [...rs, { key: newKey(), title: "", description: "", heard: "", scope: "general", app_id: defaultApp, platforms: platformsOf(defaultApp), type: "feature", assignee_ids: [], due: "", same: null }])}
             >
               <IconPlus size={13} /> Blank task
             </Button>
@@ -490,7 +536,7 @@ export function VoiceTasksSheet({
         {rows.length > 0 && (
           <ol className="flex flex-col gap-3">
             {rows.map((r, i) => (
-              <DraftCard key={r.key} n={i + 1} row={r} heardLabel={fromActions ? "What the recording heard" : "What was said for this task"} apps={apps} platformsOf={platformsOf} users={eligible(r.scope === "app" ? r.app_id : "")} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} />
+              <DraftCard key={r.key} n={i + 1} row={r} heardLabel={fromActions ? "What the recording heard" : "What was said for this task"} apps={apps} platformsOf={platformsOf} users={eligible(r.scope === "app" ? r.app_id : "")} locked={!!r.created || !!creating} onChange={(p) => update(r.key, p)} onRemove={() => remove(r.key)} eligible={eligible} people={allUsers} using={using === r.key} onUse={(ids) => void takeExisting(r, ids)} />
             ))}
           </ol>
         )}
@@ -510,6 +556,9 @@ function DraftCard({
   onChange,
   onRemove,
   eligible,
+  people,
+  using,
+  onUse,
 }: {
   n: number;
   row: Row;
@@ -521,8 +570,13 @@ function DraftCard({
   onChange: (p: Partial<Row>) => void;
   onRemove: () => void;
   eligible: (appId: string) => UserBrief[];
+  people: UserBrief[];
+  using: boolean;
+  onUse: (addIds: string[]) => void;
 }) {
   const done = !!row.created;
+  // Looks like an existing task: only that choice is shown; the rest of the form comes with "Create a new one anyway".
+  const same = !done && row.same ? row.same : null;
   const label = "mb-1 block text-[11.5px] font-medium text-ink-muted";
   return (
     <li className={cn("overflow-hidden rounded-xl border bg-surface", done ? "border-emerald-200 bg-emerald-50/40" : row.error ? "border-red-300" : "border-line")}>
@@ -534,7 +588,7 @@ function DraftCard({
           Task {n}
           {done && (
             <span className="text-emerald-700">
-              {" "}· created as{" "}
+              {" "}· {row.created!.existing ? "already there as" : "created as"}{" "}
               <a href={`/tasks/${row.created!.id}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
                 T-{row.created!.number}
               </a>
@@ -563,7 +617,8 @@ function DraftCard({
             className={cn(controlClass, "h-10 text-[14.5px] font-semibold disabled:bg-transparent disabled:text-ink", !row.title.trim() && !locked && "border-red-300")}
           />
         </div>
-        <div>
+        {same && <SameTaskCard same={same} people={people.filter((p) => row.assignee_ids.includes(p.id)).map((p) => ({ id: p.id, name: p.name }))} busy={using} onUse={onUse} onCreate={() => onChange({ same: null })} />}
+        {!same && <div>
           <label htmlFor={`vt-desc-${row.key}`} className={label}>
             Details <span className="font-normal text-ink-subtle">(optional)</span>
           </label>
@@ -575,14 +630,14 @@ function DraftCard({
             disabled={locked}
             placeholder="Which screen, what exactly, anything that was said about it"
           />
-        </div>
-        {row.heard && (
+        </div>}
+        {!same && row.heard && (
           <p className="flex items-start gap-1.5 rounded-md bg-canvas/60 px-2.5 py-1.5 text-[12px] leading-snug text-ink-subtle" title={heardLabel}>
             <IconMic size={12} className="mt-0.5 shrink-0" />
             <span className="min-w-0 break-words italic">“{row.heard}”</span>
           </p>
         )}
-        {!!row.zoho_ids?.length && (
+        {!same && !!row.zoho_ids?.length && (
           <div className="flex flex-wrap items-center gap-1.5">
             {row.zoho_ids.map((z) => (
               <ZohoChip key={z} id={z} onRemove={locked ? undefined : () => onChange({ zoho_ids: row.zoho_ids!.filter((x) => x !== z) })} />
@@ -591,7 +646,7 @@ function DraftCard({
         )}
       </div>
 
-      {done ? (
+      {done || same ? (
         <div className="pb-3" />
       ) : (
         <div className="flex flex-col gap-2.5 px-3 pb-3 pt-3 sm:px-4 sm:pb-4">

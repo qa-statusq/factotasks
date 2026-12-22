@@ -5,7 +5,8 @@ import { rateLimitedLocal } from "@/lib/rate-limit";
 import { GeminiError, geminiConfigured } from "@/lib/gemini";
 import { ASK_MAX_CHARS, localPlan } from "@/lib/ask";
 import { isUuid } from "@/lib/validate";
-import { loadAskContext, planQuestion, runPlan } from "@/lib/ask-run";
+import { loadAskContext, planQuestion } from "@/lib/ask-run";
+import { answerQuestion, cleanHistory } from "@/lib/ask-answer";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,8 +19,9 @@ async function handleGET() {
 }
 
 /**
- * "Ask the panel": { q } → { target, answer, tasks? | meetings? | messages? }. The AI only turns the
- * question into search fields; the rows come from the asker's own view (lib/ask-run.ts).
+ * "Ask the panel": { q, history? } → { target, answer, tasks?, meetings?, messages?, moments?, releases? }. The AI
+ * turns the question into search fields, the rows come from the asker's own view (lib/ask-run.ts), and the AI
+ * writes the answer from those rows only (lib/ask-answer.ts). `history`: the last turns, for follow-up questions.
  */
 async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
@@ -35,15 +37,16 @@ async function handlePOST(req: NextRequest) {
   const ctx = await loadAskContext(u, recordingId);
   // The AI only reads the question; if it can't (busy, slow, allowance used up) the question's own
   // words make the plan instead — the person always gets results, never an error.
+  const history = recordingId ? [] : cleanHistory(b.history);
   let plan;
   try {
-    plan = await planQuestion(q, ctx);
+    plan = await planQuestion(q, ctx, history);
   } catch (e) {
     if (!(e instanceof GeminiError)) throw e;
     console.warn("[ask] AI unavailable, keyword plan:", e.status, e.message);
     plan = localPlan(q, ctx);
   }
-  return memberJson(u, await runPlan(u, plan, ctx.today));
+  return memberJson(u, await answerQuestion(u, q, plan, ctx, history));
 }
 
 export const GET = withErrors(handleGET);

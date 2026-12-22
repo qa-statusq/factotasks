@@ -4,7 +4,8 @@ import { fail, memberJson, readCappedBody, withErrors } from "@/lib/api";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { GeminiError, generate, geminiConfigured } from "@/lib/gemini";
 import { ASK_MAX_CHARS, localPlan } from "@/lib/ask";
-import { loadAskContext, planQuestion, runPlan } from "@/lib/ask-run";
+import { loadAskContext, planQuestion } from "@/lib/ask-run";
+import { answerQuestion, cleanHistory } from "@/lib/ask-answer";
 import { audioPart } from "@/lib/task-drafts";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,7 @@ async function handlePOST(req: NextRequest) {
   if (!part) return fail("No sound was recorded — check the microphone and try again");
 
   const ctx = await loadAskContext(u, null);
+  const history = headerHistory(req.headers.get("x-ask-history"));
   let heard = "";
   let plan;
   try {
@@ -64,12 +66,21 @@ async function handlePOST(req: NextRequest) {
   }
   // Heard: the plan falls back to the question's own words if the AI can't read it in time.
   try {
-    plan = await planQuestion(heard, ctx);
+    plan = await planQuestion(heard, ctx, history);
   } catch (e) {
     if (!(e instanceof GeminiError)) throw e;
     plan = localPlan(heard, ctx);
   }
-  return memberJson(u, { heard, ...(await runPlan(u, plan, ctx.today)) });
+  return memberJson(u, { heard, ...(await answerQuestion(u, heard, plan, ctx, history, 14_000)) });
+}
+
+/** The last turns, for a spoken follow-up (the body is the sound itself). */
+function headerHistory(v: string | null) {
+  try {
+    return cleanHistory(JSON.parse(decodeURIComponent(v || "%5B%5D")));
+  } catch {
+    return [];
+  }
 }
 
 export const POST = withErrors(handlePOST);

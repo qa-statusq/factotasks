@@ -7,16 +7,17 @@
  * The AI never writes SQL and never sees a row: it only fills the search fields.
  */
 import { getSupabase } from "@/lib/supabase";
-import { GeminiError, generateJson, modelOrder } from "@/lib/gemini";
+import { quickJson } from "@/lib/gemini-quick";
 import { displayName } from "@/lib/name";
 import { istDayStartUtc, istToday, shiftYmd } from "@/lib/ist";
 import { visibleAppIds, NONE_ID } from "@/lib/visibility";
 import { memberMeetingIds, memberSeriesIds } from "@/lib/series-access";
 import { chatGate } from "@/lib/chat/server";
-import { ASK_SCHEMA, answerLine, clockLabel, nearLabel, rankByTopic, rankNear, topicTerms, type AskMoment, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
+import { ASK_SCHEMA, answerLine, clockLabel, nearLabel, rankByTopic, rankNear, topicTerms, type AskMoment, type AskTurn, askSystemPrompt, cleanPlan, effectiveStatuses, type AskContext, type AskMeeting, type AskMessage, type AskPlan, type AskResult } from "@/lib/ask";
 import type { SessionUser } from "@/lib/auth";
 import type { RecordingTopic, TaskCard } from "@/lib/types";
 import { STATUS_META } from "@/lib/domain";
+import { heardSpeaker } from "@/lib/transcript/owners";
 import { zohoQuery } from "./zoho";
 
 type Sb = ReturnType<typeof getSupabase>;
@@ -85,30 +86,15 @@ async function buildAskContext(u: SessionUser): Promise<AskContext> {
 }
 
 /** The question → a checked plan. A short wait: the person is looking at the search box. */
-export async function planQuestion(question: string, ctx: AskContext): Promise<AskPlan> {
-  const key = `${ctx.meId}:${ctx.today}:${ctx.recordingId ?? ""}:${question.toLowerCase()}`;
+export async function planQuestion(question: string, ctx: AskContext, history: AskTurn[] = []): Promise<AskPlan> {
+  const key = `${ctx.meId}:${ctx.today}:${ctx.recordingId ?? ""}:${JSON.stringify(history)}:${question.toLowerCase()}`;
   const cached = planCache.get(key);
   if (cached && Date.now() - cached.at < 10 * 60_000) return cached.plan;
   const opts = { system: askSystemPrompt(ctx), schema: ASK_SCHEMA, temperature: 0, maxOutputTokens: 1024, attemptMs: 6_000, minLeftMs: 2_000, deadline: Date.now() + 12_000 };
-  const parts = [{ text: `Question:\n"""\n${question}\n"""` }];
+  const before = history.length ? `Earlier in this conversation:\n${history.map((t) => `Q: ${t.q}\nA: ${t.a}`).join("\n")}\n\n` : "";
+  const parts = [{ text: `${before}Question:\n"""\n${question}\n"""` }];
   // Hedged: if the first model hasn't answered in 2.5 s a second one is asked too; the first good answer wins.
-  let settled = false;
-  const first = generateJson<unknown>(parts, opts).finally(() => {
-    settled = true;
-  });
-  const second = new Promise<unknown>((resolve, reject) =>
-    setTimeout(() => {
-      if (settled) return reject(new Error("not needed"));
-      generateJson<unknown>(parts, { ...opts, avoidModels: [modelOrder()[0]], startKey: 1 }).then(resolve, reject);
-    }, 2_500),
-  );
-  let raw: unknown;
-  try {
-    raw = await Promise.any([first, second]);
-  } catch (e) {
-    const errs = e instanceof AggregateError ? e.errors : [e];
-    throw errs.find((x) => x instanceof GeminiError) ?? errs[0];
-  }
+  const raw = await quickJson<unknown>(parts, opts, 2_500);
   const plan = cleanPlan(raw, ctx);
   if (planCache.size > 500) planCache.clear();
   planCache.set(key, { at: Date.now(), plan });
@@ -126,6 +112,7 @@ export async function runPlan(u: SessionUser, plan: AskPlan, today = istToday())
   }
   if (plan.target === "meetings") return runMeetings(getSupabase(), u, plan, today);
   if (plan.target === "discussions") return runDiscussions(getSupabase(), u, plan, today);
+  if (plan.target !== "messages") return { target: plan.target, answer: "" }; // answered in words (lib/ask-answer)
   return runMessages(getSupabase(), u, plan, today);
 }
 
@@ -310,11 +297,11 @@ export async function runMessages(sb: Sb, u: SessionUser, p: AskPlan, today: str
   return { target: "messages", answer: answerLine(p, messages.length, today), messages };
 }
 
-type RecRow = { id: string; name: string; meeting_id: string | null; created_at: string; meeting: { id: string; title: string; held_at: string; series_id: string | null } | { id: string; title: string; held_at: string; series_id: string | null }[] | null };
+export type RecRow = { id: string; name: string; meeting_id: string | null; created_at: string; meeting: { id: string; title: string; held_at: string; series_id: string | null } | { id: string; title: string; held_at: string; series_id: string | null }[] | null };
 const REC_COLS = "id, name, meeting_id, created_at, meeting:meetings(id, title, held_at, series_id)";
 
 /** The recordings the asker may open (the Recordings screen's rule): admins all; members their meetings'. */
-async function visibleRecordings(sb: Sb, u: SessionUser): Promise<RecRow[]> {
+export async function visibleRecordings(sb: Sb, u: SessionUser): Promise<RecRow[]> {
   if (u.role === "admin") {
     const { data, error } = await sb.from("meeting_recordings").select(REC_COLS).eq("status", "ready").order("created_at", { ascending: false }).limit(300);
     if (error) throw error;
@@ -369,7 +356,7 @@ export async function runDiscussions(sb: Sb, u: SessionUser, p: AskPlan, today: 
   for (const [id, ts] of lists) {
     const r = byId.get(id)!;
     const m = meetingOf(r);
-    for (const t of ts) all.push({ recording_id: r.id, recording_name: r.name, meeting_id: m?.id ?? r.meeting_id, meeting_title: m?.title ?? null, held_at: m?.held_at ?? null, at: t.at, topic: t.topic, said: t.said, who: t.who ?? null });
+    for (const t of ts) all.push({ recording_id: r.id, recording_name: r.name, meeting_id: m?.id ?? r.meeting_id, meeting_title: m?.title ?? null, held_at: m?.held_at ?? null, at: t.at, topic: t.topic, said: t.said, who: heardSpeaker(t.who) });
   }
   const indexed = lists.size;
   // Who said it: only moments whose noted speaker fits (when any does) — "sir", "Kishanbhai", a first name.

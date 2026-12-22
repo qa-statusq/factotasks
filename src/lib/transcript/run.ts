@@ -6,7 +6,8 @@ import type { RecordingTopic, RecordingTranscript, TranscriptActionItem } from "
 import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { LANGUAGE } from "./language";
-import { matchPeople, matchPerson } from "@/lib/person-match";
+import { heardOwners, heardSpeaker, readItem, withoutOwner } from "./owners";
+import { matchPeople, matchPerson, splitNames } from "@/lib/person-match";
 import { safeText } from "@/lib/safe-text";
 import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 
@@ -89,7 +90,7 @@ export class TranscriptError extends Error {
 /** A database write that didn't go through: passing (retried as a try), never the end of the job. */
 class SaveError extends Error {}
 
-const safeItem = (a: Item): Item => ({ ...a, text: safeText(a.text), ...(a.title !== undefined ? { title: safeText(a.title) } : {}), ...(a.description !== undefined ? { description: safeText(a.description) } : {}), owner: a.owner ? safeText(a.owner) : null, due: a.due ? safeText(a.due) : null, app: a.app ? safeText(a.app) : null });
+const safeItem = (a: Item): Item => ({ ...a, text: safeText(a.text), ...(a.title !== undefined ? { title: safeText(a.title) } : {}), ...(a.description !== undefined ? { description: safeText(a.description) } : {}), owner: a.owner ? safeText(a.owner) : null, ...(a.owner_said ? { owner_said: safeText(a.owner_said) } : {}), due: a.due ? safeText(a.due) : null, app: a.app ? safeText(a.app) : null });
 
 const PIECE_FORMAT = 2;
 /** A part made under the current rules (older ones carried unchecked owners and app prefixes). */
@@ -153,8 +154,8 @@ export function shapeTranscript(r: Row): RecordingTranscript {
     piece_sec: r.piece_sec,
     total: r.piece_count + merge,
     done: Math.min(r.piece_count, pieces.filter(current).length) + (r.status === "done" ? merge : 0),
-    action_items: r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? []),
-    topics: allTopics(pieces, r.piece_count),
+    action_items: (r.status === "done" ? (Array.isArray(r.action_items) ? r.action_items : []) : pieces.filter(current).flatMap((p) => p.items ?? [])).map(readItem),
+    topics: allTopics(pieces, r.piece_count)?.map((t) => ({ ...t, who: heardSpeaker(t.who) })) ?? null,
     error: r.status === "running" ? null : r.error,
     note:
       pause && pause > Date.now()
@@ -289,8 +290,8 @@ const RULES = [
   "Write each point in clear, professional, plain English — complete sentences, neutral tone, everyday words the whole team understands (no fancy or formal vocabulary, no slang). Translate the MEANING of what was said, not word by word, and keep the team's own English terms exactly as spoken (screen names, report names, feature names, product words).",
   "Give each point enough context to be understood in ONE read by someone who was not in the meeting: WHAT exactly, WHERE (which screen, report, module or app), and the condition, reason or expected result when it was said. Slightly detailed, never padded.",
   'One point = one thing to do or one decision. Specific and complete: start a task with a verb ("Add Gujarati and Hindi translations to the Play Store listing of InOut"); state a decision plainly with its reason when one was given ("Rotational shift will not be added for now, as no client has asked for it").',
-  'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name or a person\'s name.',
-  "owner: ONLY when the meeting clearly says who will do it — named or directly addressed for that task — AND they are in the meeting's people list below; write each name exactly as in the list. When the task is given to SEVERAL people, write ALL of them, comma-separated (\"Sanket Santoki, Kashish Shah\"). If it isn't clear, or a person isn't in the list, leave that person out (null when nobody is left). Never guess an owner.",
+  'Keep exact numbers, prices, versions and dates. No filler: no "discussed", "talked about", "it was mentioned", no greetings, no explanations. Do NOT start the text with an app name, and never write WHO will do it in text, title or description: "<name> will release the build" is wrong, "Release the build" is right (the person goes only in owner).',
+  "owner_said, then owner: you hear voices but do NOT know whose they are. A person owns a task only when their NAME is spoken for it: called by name and given it (\"<name>bhai, tame joi lejo\"), or named as the one who will do it (\"<name> kari deshe\"). First write owner_said: those exact words, in Latin letters, with the spoken name in them. Then owner: that person, written exactly as in the people list below; several people named for it = all of them, comma-separated. When someone only says \"I will do it\" / \"kari daish\" / \"tame kari lejo\" and no name is spoken, or the person isn't in the list, BOTH are null. Never fill in the person who leads the meeting, talks most or presents. It is normal that most tasks have no owner.",
   "app: ONLY when the point is clearly about one specific app that was named for it, and that app is in the meeting's app list below; write it exactly as in the list. A point about several apps, the team, marketing in general, or anything unclear: null. Never put an app on every point.",
   'due: the deadline as said ("Friday", "18 Dec", "next meeting"), else null.',
   'kind: "task" for something to do (an instruction, "X will do Y", a new task, a follow-up); "decision" for something decided or agreed.',
@@ -303,7 +304,7 @@ const TOPIC_RULES = [
   "- at: when that topic STARTS in this audio, as MM:SS counted from the start of THIS audio part. Be as exact as you can: it is used to jump the recording to that moment.",
   "- topic: 3-8 simple English words naming it, keeping the team's own terms (\"5 star rating prompt in InOut\", \"Play Store listing screenshots\").",
   "- said: 1-2 short English sentences with what was actually said, asked, agreed or decided, with numbers, apps, screens and names as spoken — someone searching later must find it by its words.",
-  "- who: the person who made the main point when it is clear — named, or addressed as sir / madam / bhai (\"Sir\", \"Kishanbhai\"); else null. Never guess.",
+  "- who: \"Sir\" or \"Madam\" when the person making the main point is addressed that way there; else null. Never a name: you cannot recognise voices.",
 ];
 
 function topicsSystem(info: MeetingInfo): string {
@@ -322,7 +323,7 @@ function cleanTopics(raw: unknown, offset: number, length: number): RecordingTop
     const said = safeText(String(o.said ?? "")).trim().slice(0, 500);
     if (!topic && !said) continue;
     const sec = clockSeconds(o.at);
-    const who = typeof o.who === "string" && o.who.trim() && !EMPTY.test(o.who.trim()) ? safeText(o.who).trim().slice(0, 60) : null;
+    const who = heardSpeaker(typeof o.who === "string" ? safeText(o.who) : null);
     out.push({ at: offset + Math.max(0, Math.min(length, sec ?? 0)), topic: topic || said.slice(0, 60), said, who });
   }
   return out.sort((a, b) => a.at - b.at);
@@ -372,6 +373,7 @@ const ITEM_PROPS = {
   text: { type: "STRING", description: "One simple English sentence with its context (what, where)." },
   app: { type: "STRING", nullable: true, description: "Exactly one app name from the list, or null." },
   owner: { type: "STRING", nullable: true, description: "The name(s) from the list, comma-separated when several people were given the task, or null." },
+  owner_said: { type: "STRING", nullable: true, description: "The words spoken in the meeting that name the owner and give them the task, in Latin letters; null when no name was said." },
   due: { type: "STRING", nullable: true, description: 'The deadline as said, e.g. "Friday", or null.' },
   title: { type: "STRING", description: "Tasks: a short task title starting with a verb. Decisions: empty." },
   description: { type: "STRING", description: "Tasks: 1-3 sentences of details heard, or empty. Decisions: empty." },
@@ -384,7 +386,7 @@ const ITEM_LIST = {
     type: "OBJECT",
     properties: ITEM_PROPS,
     required: ["kind", "text", "title", "description", "type", "scope"],
-    propertyOrdering: ["kind", "text", "title", "description", "type", "scope", "app", "owner", "due"],
+    propertyOrdering: ["kind", "text", "title", "description", "type", "scope", "app", "owner_said", "owner", "due"],
   },
 };
 
@@ -396,7 +398,7 @@ const TOPIC_LIST = {
       at: { type: "STRING", description: "When the topic starts in THIS audio, MM:SS from its start." },
       topic: { type: "STRING", description: "3-8 English words naming the topic." },
       said: { type: "STRING", description: "1-2 short English sentences: what was said, asked or decided." },
-      who: { type: "STRING", nullable: true, description: "Who made the main point, only when clear; else null." },
+      who: { type: "STRING", nullable: true, description: "Sir or Madam when the speaker is addressed so; else null. Never a name." },
     },
     required: ["at", "topic", "said"],
     propertyOrdering: ["at", "topic", "said", "who"],
@@ -427,7 +429,8 @@ function matchApp(raw: string, apps: string[]): string | null {
 
 const oneLine = (v: unknown, max: number) => safeText(String(v ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
 
-function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
+/** `allowed`: the final list may only keep people the parts really heard. */
+function cleanItems(raw: unknown, info: MeetingInfo, allowed?: Set<string>): Item[] {
   const list = Array.isArray((raw as { items?: unknown } | null)?.items) ? ((raw as { items: unknown[] }).items as Record<string, unknown>[]) : [];
   const seen = new Set<string>();
   const out: Item[] = [];
@@ -452,11 +455,16 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const ownerRaw = a?.owner ? String(a.owner).trim() : "";
-    // One or several people ("Sanket, Kashish"): each must be one of the meeting's people; kept as "A, B".
-    const owner = ownerRaw && !EMPTY.test(ownerRaw) ? matchPeople(ownerRaw, info.people).join(", ") || null : null;
+    // One or several people: each must be one of the meeting's people AND named in the words that gave
+    // them the task (the AI can't tell voices apart, so without those words it is a guess); kept as "A, B".
+    const said = oneLine(a?.owner_said, 200);
+    const claimed = ownerRaw && !EMPTY.test(ownerRaw) ? matchPeople(ownerRaw, info.people).join(", ") || null : null;
+    const heard = heardOwners(claimed, said);
+    const owner = heard && allowed ? splitNames(heard).filter((n) => allowed.has(n)).join(", ") || null : heard;
+    text = withoutOwner(text, info.people.join(", "));
     const dueRaw = a?.due ? String(a.due).trim().slice(0, 40) : "";
     const kind = a?.kind === "decision" ? "decision" : "task";
-    const item: Item = { kind, text, app, owner, due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null };
+    const item: Item = { kind, text, app, owner, ...(owner ? { owner_said: said } : {}), due: dueRaw && !EMPTY.test(dueRaw) ? dueRaw : null };
     // A task's title and details (older answers have none: readers fall back to the text).
     if (kind === "task") {
       const title = oneLine(a?.title, LIMITS.title)
@@ -468,7 +476,7 @@ function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
         .trim()
         .slice(0, 1000);
       if (title) item.title = title.charAt(0).toUpperCase() + title.slice(1);
-      if (description) item.description = description;
+      if (description) item.description = withoutOwner(description, info.people.join(", "));
       if ((TASK_TYPES as readonly string[]).includes(String(a?.type))) item.type = a.type as TaskType;
       if (a?.scope === "app" || a?.scope === "general") item.scope = app ? a.scope : "general";
     }
@@ -627,7 +635,7 @@ async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise
   const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
   if (row.piece_count <= 1 || all.length <= 1) return all;
   const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
-  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.title ? ` | title: ${a.title}` : ""}${a.description ? ` | details: ${a.description.replace(/\s+/g, " ")}` : ""}${a.type ? ` | type: ${a.type}` : ""}${a.scope ? ` | scope: ${a.scope}` : ""}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.title ? ` | title: ${a.title}` : ""}${a.description ? ` | details: ${a.description.replace(/\s+/g, " ")}` : ""}${a.type ? ` | type: ${a.type}` : ""}${a.scope ? ` | scope: ${a.scope}` : ""}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner} | owner_said: ${a.owner_said}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
   try {
     const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
       system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, title, details, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info, false)].filter(Boolean).join("\n"),
@@ -637,7 +645,7 @@ async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise
       attemptMs: 45_000,
       deadline: Math.min(deadline, Date.now() + 90_000),
     });
-    const cleaned = cleanItems(out, info);
+    const cleaned = cleanItems(out, info, new Set(all.flatMap((a) => splitNames(a.owner ?? ""))));
     // Combining repeats shortens the list a little; one that lost most of the points dropped them — keep the parts' points.
     return cleaned.length >= Math.ceil(all.length * 0.45) ? cleaned : all;
   } catch (e) {

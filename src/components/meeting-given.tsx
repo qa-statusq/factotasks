@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { likelyTask } from "@/lib/action-match";
+import { DUP_MAX_ITEMS, type SameTask } from "@/lib/task-dup";
+import { SameTaskCard, checkSame, takeTask } from "@/components/same-task";
 import { Collapse } from "@/components/ui/collapse";
 import { cn } from "@/lib/cn";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar } from "@/components/ui/avatar";
@@ -103,7 +105,7 @@ export function MeetingFollowUp({
               view={mom}
               checked={!!given.checked}
               onChange={refreshMom}
-              actionsLeft={given.action_items.filter((it) => !likelyTask(it, given.tasks)).length}
+              actionsLeft={given.action_items.filter((it) => !it.task_number && !likelyTask(it, given.tasks)).length}
               decisionsCount={given.decisions?.length ?? 0}
               seriesMeeting={!!meeting.series_id}
             />
@@ -213,6 +215,7 @@ function GivenTasksCard({
     owner?: string | null;
     due?: string | null;
     fromItem?: boolean;
+    ref?: string;
   }) =>
     composer.open({
       // On the meeting's series too: it shows in the next meetings until it's done (carried forward).
@@ -225,6 +228,7 @@ function GivenTasksCard({
           ? meeting.app_ids[0]
           : null,
       title: prefill?.title,
+      ...(prefill?.ref ? { action_ref: prefill.ref, action_meeting_id: meeting.id } : {}),
       ...(prefill?.fromItem
         ? {
             assignee_ids: ownerIds(prefill.owner),
@@ -270,7 +274,8 @@ function GivenTasksCard({
       data.action_items.map((it, i) => ({
         it,
         i,
-        match: likelyTask(it, data.tasks),
+        // Noted on the item when it was made or linked; else judged by its words.
+        match: it.task_number ? (data.tasks.find((t) => t.number === it.task_number) ?? { id: null, number: it.task_number, title: "" }) : likelyTask(it, data.tasks),
       })),
     [data],
   );
@@ -281,6 +286,34 @@ function GivenTasksCard({
   const [itemsOpen, setItemsOpen] = useState(false);
   const [showAddedItems, setShowAddedItems] = useState(false);
   const shownItems = showAddedItems || !notAdded.length ? items : notAdded;
+  // Opened: the ones not on this meeting's list are compared with every task there is, so a task from an
+  // earlier meeting is linked instead of made again. Compared once per wording.
+  const [existing, setExisting] = useState<Record<string, SameTask | null>>({});
+  const [using, setUsing] = useState<string | null>(null);
+  const toCheck = notAdded.filter((x) => x.it.ref && !(x.it.ref in existing)).slice(0, DUP_MAX_ITEMS);
+  const checkKey = itemsOpen ? toCheck.map((x) => x.it.ref).join("|") : "";
+  useEffect(() => {
+    if (!checkKey) return;
+    let live = true;
+    const list = toCheck;
+    void checkSame(list.map((x) => ({ title: x.it.title || x.it.text, description: x.it.description ?? x.it.text })), 25_000).then((found) => {
+      if (live) setExisting((e) => ({ ...e, ...Object.fromEntries(list.map((x, i) => [x.it.ref!, found?.[i] ?? null])) }));
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkKey]);
+  async function linkExisting(it: (typeof items)[number]["it"], same: SameTask) {
+    if (using) return;
+    setUsing(it.ref ?? null);
+    const r = await takeTask(same.id, { title: it.title || it.text, description: it.description ?? "", meeting_id: meeting.id, action_ref: it.ref });
+    setUsing(null);
+    if (!r.task) return toast(r.error ?? "Couldn't use that task", "error");
+    toast(`${taskRef(same.number)} is on this meeting's list — no new task was made`);
+    refresh();
+    mutate(`/api/meetings/${meeting.id}`);
+  }
 
   // ---- Member: add yours, see yours. ----
   if (!isAdmin) {
@@ -518,7 +551,7 @@ function GivenTasksCard({
                       {shownItems.map(({ it, match, i }) => (
                         <li
                           key={i}
-                          className="flex flex-col gap-1.5 px-3 py-2 text-[12.5px] sm:flex-row sm:items-start sm:gap-2"
+                          className={cn("flex flex-col gap-1.5 px-3 py-2 text-[12.5px]", !match && it.ref && existing[it.ref] ? "sm:gap-2 sm:pb-3" : "sm:flex-row sm:items-start sm:gap-2")}
                         >
                           <span className="min-w-0 flex-1 break-words">
                             <span className="text-ink">{it.text}</span>
@@ -528,16 +561,20 @@ function GivenTasksCard({
                               </span>
                             )}
                           </span>
-                          {match ? (
+                          {match && !match.id ? (
+                            <Badge tone="success" className="shrink-0 self-start">Added · {taskRef(match.number)}</Badge>
+                          ) : match ? (
                             <Link
                               href={`/tasks/${match.id}`}
                               className="shrink-0 self-start"
                               title={match.title}
                             >
                               <Badge tone="success">
-                                Looks added · {taskRef(match.number)}
+                                {it.task_number ? "Added" : "Looks added"} · {taskRef(match.number)}
                               </Badge>
                             </Link>
+                          ) : it.ref && existing[it.ref] ? (
+                            <SameTaskCard same={existing[it.ref]!} busy={using === it.ref} onUse={() => void linkExisting(it, existing[it.ref!]!)} onCreate={() => setExisting((e) => ({ ...e, [it.ref!]: null }))} />
                           ) : (
                             <button
                               type="button"
@@ -548,6 +585,7 @@ function GivenTasksCard({
                                   owner: it.owner,
                                   due: it.due,
                                   fromItem: true,
+                                  ref: it.ref,
                                 })
                               }
                               className={buttonClass(

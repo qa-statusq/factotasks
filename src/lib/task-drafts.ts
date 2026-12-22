@@ -1,4 +1,5 @@
-import { generateJson, modelOrder, GeminiError, type GeminiPart, type GenerateOptions } from "@/lib/gemini";
+import { generateJson, type GeminiPart } from "@/lib/gemini";
+import { quickJson } from "@/lib/gemini-quick";
 import { LANGUAGE } from "@/lib/transcript/language";
 import { parseHead, extractOpus } from "@/lib/transcript/webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "@/lib/transcript/ogg";
@@ -103,7 +104,7 @@ function system(ctx: DraftContext, from: "audio" | "notes"): string {
     "- Keep who does what exactly as said: an instruction for everyone meanwhile (\"abhi default values thi chalavanu\") stays separate from the job one person does in parallel.",
     ...WORDING.map((r) => `- ${r}`),
     `- heard: what was said for this task, in the ${from === "audio" ? "speaker's" : "notes'"} own words and language (Gujarati in Latin letters is fine), shortened to at most 200 characters.`,
-    `- owners: EVERY person the task is clearly given to (named or addressed: "Yashbhai, tame…", "Kishan karshe", "Riya ane Jay joi lejo"), each written exactly as in the people list below. Names listed after the task — "Fix the login crash - Sanket, Kashish, Neel Pandya", "… → Riya, Jay", "(Kishan)" — mean ALL of them. "bhai", "ben", "sir" are not part of a name. Someone unclear or not in the list is left out; nobody given: an empty list. Never guess.`,
+    `- owners: EVERY person the task is clearly given to (named or addressed: "<name>bhai, tame…", "<name> karshe", "<name> ane <name> joi lejo"), each written exactly as in the people list below. Names listed after the task — "Fix the login crash - <name>, <name>, <name>", "… → <name>, <name>", "(<name>)" — mean ALL of them. "bhai", "ben", "sir" are not part of a name. Someone unclear or not in the list is left out; nobody given: an empty list. Never guess.`,
     "- app: ONLY when the task is clearly about one app named for it and that app is in the app list below; write it exactly as in the list. Otherwise null.",
     `- ${TYPE_RULE}`,
     "- kind: \"app\" ONLY when app is set AND the work changes that app itself so it ships in the app's next release (a feature, fix or change in the app, or its build). \"general\" for everything else — research, comparing, testing, design, documents, data, server or panel work, follow-ups, decisions to take — even when it is about one app.",
@@ -218,31 +219,6 @@ const POLISH_SCHEMA = {
   properties: { title: { type: "string" }, description: { type: "string" }, type: { type: "string", enum: [...TASK_TYPES] } },
   required: ["title", "description", "type"],
 };
-
-/**
- * A short answer someone is waiting for: each model gets a few seconds (they answer in ~1 s), and
- * if the first hasn't answered after `hedgeMs` a second model is asked at the same time — the
- * first good answer wins, so one busy or stuck model never holds the person up.
- */
-async function quickJson<T>(parts: GeminiPart[], opts: GenerateOptions, hedgeMs = 3500): Promise<T> {
-  let settled = false;
-  const first = generateJson<T>(parts, opts).finally(() => {
-    settled = true;
-  });
-  const second = new Promise<T>((resolve, reject) =>
-    setTimeout(() => {
-      if (settled) return reject(new Error("not needed"));
-      generateJson<T>(parts, { ...opts, avoidModels: [modelOrder()[0]], startKey: 1 }).then(resolve, reject);
-    }, hedgeMs),
-  );
-  try {
-    return await Promise.any([first, second]);
-  } catch (e) {
-    const errs = e instanceof AggregateError ? e.errors : [e];
-    throw errs.find((x) => x instanceof GeminiError) ?? errs[0];
-  }
-}
-
 
 export async function polishTask(title: string, description: string): Promise<{ title: string; description: string; type: TaskType | null }> {
   const split = !description.trim();
@@ -368,11 +344,14 @@ export function guessType(text: string): TaskType {
   return "other";
 }
 
-function shortHash(s: string): string {
+export function shortHash(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
+
+/** Names one action item: its recording, its place in that list and its wording. */
+export const itemRef = (it: { recording_id: string; index: number; text: string }) => `${it.recording_id}:${it.index}:${shortHash(it.text.replace(/\s+/g, " ").trim())}`;
 
 /**
  * A meeting's recording action items (tasks only) → drafts for the review list, checked exactly
@@ -417,7 +396,7 @@ export function actionItemDrafts(
     );
     if (!d) continue;
     taken.add(titleKey(d.title));
-    out.push({ ...d, ref: `${it.recording_id}:${it.index}:${shortHash(text)}` });
+    out.push({ ...d, ref: itemRef(it) });
   }
   return out;
 }

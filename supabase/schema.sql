@@ -815,6 +815,7 @@ create table if not exists meeting_tasks (
   created_at timestamptz not null default now(),
   primary key (meeting_id, task_id)
 );
+alter table meeting_tasks add column if not exists given boolean not null default false; -- (070) existed already and was given again in this meeting (a plain pin is only an agenda item)
 create index if not exists meeting_tasks_task_idx on meeting_tasks (task_id);
 
 -- ---------------------------------------------------------------------

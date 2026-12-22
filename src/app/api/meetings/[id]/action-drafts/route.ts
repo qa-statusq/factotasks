@@ -40,6 +40,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
   const state = await meetingActionState(m.id as string);
   const tasksHeard = state.items.filter((a) => a.kind !== "decision" && typeof a.text === "string" && a.text.trim());
+  // Already made into a task, or linked to one that existed.
+  const left = tasksHeard.filter((a) => !a.task_number);
   if (!state.final || !tasksHeard.length) return NextResponse.json({ final: state.final, total: tasksHeard.length, drafts: [] } satisfies ActionDraftsPack);
 
   // The same names the voice drafts may use: the team, and the meeting's apps (every app when it isn't limited).
@@ -67,7 +69,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     meetingTitle: m.title as string,
   };
   const meetingDay = m.held_at ? istDayKey(m.held_at as string) : ctx.today;
-  const drafts = actionItemDrafts(tasksHeard, ctx, meetingDay, ((given.data ?? []) as { title: string }[]).map((t) => t.title));
+  const drafts = actionItemDrafts(left, ctx, meetingDay, ((given.data ?? []) as { title: string }[]).map((t) => t.title));
   return NextResponse.json({ final: true, total: tasksHeard.length, drafts } satisfies ActionDraftsPack);
 }
 

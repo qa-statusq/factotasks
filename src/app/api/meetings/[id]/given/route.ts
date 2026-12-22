@@ -7,8 +7,12 @@ import { isUuid } from "@/lib/validate";
 import { loadMeeting } from "@/lib/meetings";
 import { canAccessMeeting } from "@/lib/series-access";
 import { momEditorIds } from "@/lib/mom";
+import { NONE_ID } from "@/lib/visibility";
 import { USER_BRIEF_COLS, brief, embeddedUser } from "@/lib/users";
 import type { TaskCard, UserBrief } from "@/lib/types";
+import { givenTaskIds } from "@/lib/given-tasks";
+import { meetingActionState } from "@/lib/transcript/actions";
+import { itemRef } from "@/lib/task-drafts";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +23,11 @@ export interface GivenActionItem {
   description?: string | null;
   owner: string | null;
   due: string | null;
+  /** Names the item, so the task made from it (or linked to it) is noted on it. */
+  ref?: string;
+  app?: string | null;
+  /** The task it already is. */
+  task_number?: number | null;
 }
 export interface GivenPack {
   /** The admin's "every task is in" mark; null until then. */
@@ -55,17 +64,17 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
   const { u, m, manager } = g;
   const sb = getSupabase();
   const admin = manager;
-  const [tasks, meta, people, transcripts] = await Promise.all([
-    sb.from("tasks").select("task_card, created_by").eq("origin_meeting_id", m.id).order("created_at", { ascending: true }).limit(500),
+  const given = await givenTaskIds(m.id as string);
+  if (given.error) return serverError(given.error);
+  const [tasks, meta, people, heard] = await Promise.all([
+    sb.from("tasks").select("task_card, created_by").in("id", given.ids.length ? given.ids : [NONE_ID]).order("created_at", { ascending: true }).limit(500),
     sb.from("meetings").select(`tasks_checked_at, checker:users!meetings_tasks_checked_by_fkey(${USER_BRIEF_COLS})`).eq("id", m.id).maybeSingle(),
     admin
       ? m.series_id
         ? sb.from("meeting_series_members").select(`user:users(${USER_BRIEF_COLS})`).eq("series_id", m.series_id)
         : sb.from("meeting_members").select(`user:users(${USER_BRIEF_COLS})`).eq("meeting_id", m.id)
       : Promise.resolve({ data: [] as { user: unknown }[], error: null }),
-    admin
-      ? sb.from("recording_transcripts").select("action_items, recording:meeting_recordings!inner(meeting_id)").eq("status", "done").eq("recording.meeting_id", m.id)
-      : Promise.resolve({ data: [] as { action_items: unknown }[], error: null }),
+    admin ? meetingActionState(m.id as string).then((s) => s.items) : [],
   ]);
   if (tasks.error) return serverError(tasks.error);
   const cards = ((tasks.data ?? []) as { task_card: TaskCard; created_by: string | null }[]).map((r) => ({ card: r.task_card, by: r.created_by }));
@@ -86,15 +95,12 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
   const items: GivenActionItem[] = [];
   const decisions: GivenActionItem[] = [];
-  if (!transcripts.error) {
-    for (const r of (transcripts.data ?? []) as { action_items: unknown }[]) {
-      for (const a of Array.isArray(r.action_items) ? r.action_items : []) {
-        const x = a as Partial<GivenActionItem> & { kind?: string };
-        // Decisions are for reading; only things to DO are matched against the added tasks.
-        if (x.kind === "decision" && typeof x.text === "string" && x.text.trim()) decisions.push({ text: x.text.trim(), title: null, description: null, owner: x.owner ?? null, due: x.due ?? null });
-        else if (typeof x.text === "string" && x.text.trim()) items.push({ text: x.text.trim(), title: x.title?.trim() || null, description: x.description?.trim() || null, owner: x.owner ?? null, due: x.due ?? null });
-      }
-    }
+  for (const x of heard) {
+    const text = typeof x.text === "string" ? x.text.trim() : "";
+    if (!text) continue;
+    // Decisions are for reading; only things to DO are matched against the added tasks.
+    if (x.kind === "decision") decisions.push({ text, title: null, description: null, owner: x.owner, due: x.due });
+    else items.push({ text, title: x.title?.trim() || null, description: x.description?.trim() || null, owner: x.owner, due: x.due, ref: itemRef({ ...x, text }), app: x.app ?? null, task_number: x.task_number ?? null });
   }
   const checkedAt = meta.error ? null : ((meta.data as { tasks_checked_at?: string | null } | null)?.tasks_checked_at ?? null);
   const out: GivenPack = {

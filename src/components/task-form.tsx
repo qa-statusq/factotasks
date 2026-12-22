@@ -17,6 +17,8 @@ import { useNeedsApproval } from "@/lib/use-policy";
 import { useToast } from "@/components/ui/toast";
 import { useCachedFetch } from "@/lib/client-cache";
 import { usePref } from "@/lib/use-pref";
+import { SameTaskCard, checkSame } from "@/components/same-task";
+import type { SameTask } from "@/lib/task-dup";
 import { cn } from "@/lib/cn";
 import { TITLE_INPUT_MAX, LIMITS, PRIORITIES, PRIORITY_META, TASK_TYPES, TYPE_META, type Priority, type TaskType } from "@/lib/domain";
 import { IconAndroid, IconApple, IconCheck, IconSearch, IconSparkle } from "@/components/ui/icons";
@@ -243,6 +245,7 @@ export function TaskFormSheet({
   onSubmit,
   secondaryLabel,
   onSecondary,
+  onUseExisting,
 }: {
   mode: "create" | "edit";
   initial?: Partial<TaskFormValues>;
@@ -252,6 +255,8 @@ export function TaskFormSheet({
   /** Optional second submit (e.g. "Create & open"). */
   secondaryLabel?: string;
   onSecondary?: (values: TaskFormValues) => Promise<string | null>;
+  /** Creating: the task already exists — use that one. Absent = the hint only points to it. */
+  onUseExisting?: (same: SameTask, values: { title: string; description: string }, addIds: string[]) => Promise<string | null>;
 }) {
   const { me } = useSession();
   const { toast } = useToast();
@@ -329,7 +334,7 @@ export function TaskFormSheet({
   // "Add a task", or the server sets it when the task is attached to a series above (see lib/tasks autoOrigin).
   // An edit just carries the value through unchanged.
   const originId = initial?.origin_meeting_id ?? "";
-  const [busy, setBusy] = useState<false | "primary" | "secondary">(false);
+  const [busy, setBusy] = useState<false | "primary" | "secondary" | "same">(false);
   // Validation and save problems surface as error toasts, not inline text.
   const setError = (m: string) => {
     if (m) toast(m, "error");
@@ -435,6 +440,48 @@ export function TaskFormSheet({
     !same(seriesId, base.seriesId) ||
     !same(originId, base.originId);
   const close = useDiscardGuard(dirty && !busy, onClose);
+
+  // Is this already a task? Checked when the title is left (or came filled in), and once more on Create for a
+  // title not checked yet. It only ever suggests: a slow or failed check lets the task through.
+  const [found, setFound] = useState<{ key: string; task: SameTask } | null>(null);
+  const checks = useRef(new Map<string, Promise<SameTask | null>>());
+  const allowed = useRef(new Set<string>());
+  const sameRef = useRef<HTMLDivElement>(null);
+  const titleKeyOf = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
+  const lookForSame = (): Promise<SameTask | null> => {
+    const key = titleKeyOf(title);
+    if (mode !== "create" || key.split(" ").length < 2 || allowed.current.has(key)) return Promise.resolve(null);
+    const running = checks.current.get(key);
+    if (running) return running;
+    const p = checkSame([{ title: title.trim(), description, app_ids: [...new Set(onApps.map((a) => a.app_id))] }]).then((m) => {
+      if (!m) checks.current.delete(key); // couldn't be checked: asked again on Create
+      const task = m?.[0] ?? null;
+      if (task) setFound({ key, task });
+      return task;
+    });
+    checks.current.set(key, p);
+    return p;
+  };
+  const sameNow = found && found.key === titleKeyOf(title) ? found.task : null;
+  const createAnyway = () => {
+    allowed.current.add(titleKeyOf(title));
+    setFound(null);
+  };
+  useEffect(() => {
+    if (!initial?.title) return;
+    const t = window.setTimeout(() => void lookForSame(), 200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function takeExisting(addIds: string[]) {
+    if (!sameNow || !onUseExisting || busy) return;
+    setBusy("same");
+    const err = await onUseExisting(sameNow, { title: title.trim(), description }, addIds);
+    if (err) {
+      setBusy(false);
+      setError(err);
+    }
+  }
   useSubmitShortcut(() => void run("primary"));
 
   async function run(which: "primary" | "secondary") {
@@ -443,6 +490,14 @@ export function TaskFormSheet({
     if (!values) return;
     setBusy(which);
     setError("");
+    if (mode === "create") {
+      if (sameNow) createAnyway(); // the hint is on screen and Create was pressed all the same
+      else if (await lookForSame()) {
+        setBusy(false);
+        window.setTimeout(() => sameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+        return;
+      }
+    }
     const keepOpen = mode === "create" && which === "primary" && another;
     const err = await (which === "secondary" && onSecondary ? onSecondary(values) : onSubmit(values, { another: keepOpen }));
     if (err) {
@@ -474,16 +529,18 @@ export function TaskFormSheet({
           Create another
         </label>
       )}
-      <span className={cn("hidden text-[11px] text-ink-subtle sm:inline", mode !== "create" && "mr-auto")}>
-        <kbd className="rounded border border-line bg-canvas px-1 py-0.5 font-sans">Ctrl</kbd>+<kbd className="rounded border border-line bg-canvas px-1 py-0.5 font-sans">Enter</kbd> to save
-      </span>
+      {!sameNow && (
+        <span className={cn("hidden text-[11px] text-ink-subtle sm:inline", mode !== "create" && "mr-auto")}>
+          <kbd className="rounded border border-line bg-canvas px-1 py-0.5 font-sans">Ctrl</kbd>+<kbd className="rounded border border-line bg-canvas px-1 py-0.5 font-sans">Enter</kbd> to save
+        </span>
+      )}
       {secondaryLabel && onSecondary && (
         <Button variant="secondary" onClick={() => void run("secondary")} disabled={!!busy}>
           {busy === "secondary" ? <Spinner /> : secondaryLabel}
         </Button>
       )}
       <Button onClick={() => void run("primary")} disabled={!!busy}>
-        {busy === "primary" ? <Spinner /> : mode === "create" ? "Create task" : "Save changes"}
+        {busy === "primary" ? <Spinner /> : mode === "create" ? (sameNow ? "Create anyway" : "Create task") : "Save changes"}
       </Button>
     </div>
   );
@@ -508,12 +565,24 @@ export function TaskFormSheet({
             value={title}
             onChange={(e) => {
               setTitle(e.target.value);
-                    }}
+            }}
+            onBlur={() => void lookForSame()}
             placeholder="e.g. Fix crash when opening the share sheet — or type the whole task and tap Make title & details"
             maxLength={TITLE_INPUT_MAX}
             className={cn("h-11 text-[15px]", title.trim().length > LIMITS.title && "border-amber-400")}
           />
         </Field>
+        {sameNow && (
+          <div ref={sameRef}>
+            <SameTaskCard
+              same={sameNow}
+              people={allUsers.filter((x) => pickedAssignees.includes(x.id)).map((x) => ({ id: x.id, name: x.name }))}
+              busy={busy === "same"}
+              onUse={onUseExisting ? (ids) => void takeExisting(ids) : undefined}
+              onCreate={createAnyway}
+            />
+          </div>
+        )}
         <Field label="Description" hint="Steps, links, acceptance criteria. Plain text — links and T-12 references become clickable.">
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="What needs to happen?" maxLength={LIMITS.description} />
         </Field>
