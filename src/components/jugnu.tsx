@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 /**
  * Jugnu (जुगनू, "firefly") — the panel's assistant. A round glowing badge with a small face:
  * it blinks now and then, its eyes follow the pointer, it looks around while thinking and smiles
- * when an answer lands; the firefly light on its tail pulses. All motion stops under reduced motion.
+ * when an answer lands; hovered, its wings open and it grins; the firefly light on its tail pulses. All motion stops under reduced motion.
  */
 export const JUGNU = "Jugnu";
 
@@ -55,13 +55,20 @@ export function JugnuAvatar({ size = 28, mood = "idle", follow = true, className
           <stop offset="1" stopColor="#ffd75e" stopOpacity="0" />
         </radialGradient>
       </defs>
+      {/* wings: folded away until he is hovered (.jugnu-open / .jugnu-wave in globals.css) */}
+      <g className="jugnu-wing jugnu-wing-l">
+        <ellipse cx="2.5" cy="7" rx="7" ry="3.6" transform="rotate(28 2.5 7)" fill="#a9c3fb" fillOpacity=".7" stroke="#7fa2ee" strokeWidth=".5" />
+      </g>
+      <g className="jugnu-wing jugnu-wing-r">
+        <ellipse cx="29.5" cy="7" rx="7" ry="3.6" transform="rotate(-28 29.5 7)" fill="#cdb8ee" fillOpacity=".75" stroke="#a88bd6" strokeWidth=".5" />
+      </g>
       {/* firefly glow on the tail */}
       <circle className="jugnu-glow" cx="26.5" cy="26" r="6" fill={`url(#${id}-g)`} />
       <circle cx="16" cy="15.5" r="13" fill={`url(#${id}-b)`} />
       {/* soft shine */}
       <ellipse cx="11.5" cy="9" rx="5" ry="2.6" fill="#fff" opacity=".18" transform="rotate(-25 11.5 9)" />
       {/* antennae */}
-      <path d="M12.5 3.6c-.6-1.4-1.6-2.2-2.8-2.4M19.5 3.6c.6-1.4 1.6-2.2 2.8-2.4" stroke="#9b72cb" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+      <path className="jugnu-antennae" d="M12.5 3.6c-.6-1.4-1.6-2.2-2.8-2.4M19.5 3.6c.6-1.4 1.6-2.2 2.8-2.4" stroke="#9b72cb" strokeWidth="1.3" strokeLinecap="round" fill="none" />
       <g className="jugnu-eyes">
         <g className="jugnu-blink">
           <ellipse cx="11.8" cy="14.5" rx="2.2" ry="2.7" fill="#fff" />
@@ -76,7 +83,10 @@ export function JugnuAvatar({ size = 28, mood = "idle", follow = true, className
       {mood === "thinking" ? (
         <circle cx="16" cy="20.6" r="1.2" fill="#fff" opacity=".9" />
       ) : (
-        <path d={mood === "happy" ? "M12.6 19.4c1.9 2.6 4.9 2.6 6.8 0" : "M13.6 19.9c1.4 1.3 3.4 1.3 4.8 0"} stroke="#fff" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+        <>
+          <path className="jugnu-smile" d={mood === "happy" ? "M12.6 19.4c1.9 2.6 4.9 2.6 6.8 0" : "M13.6 19.9c1.4 1.3 3.4 1.3 4.8 0"} stroke="#fff" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+          <path className="jugnu-grin" d="M12.4 19.2c1.9 3 5.3 3 7.2 0z" fill="#fff" />
+        </>
       )}
       {/* firefly light */}
       <circle className="jugnu-light" cx="26.5" cy="26" r="2.3" fill="#ffd75e" stroke="#fff" strokeWidth=".8" />

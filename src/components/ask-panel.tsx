@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -17,7 +17,7 @@ import { RELEASE_STATUS_META, taskRef } from "@/lib/domain";
 import { fmtDateTime, istDate } from "@/lib/time";
 
 /**
- * "Ask": a slim tab on the right edge of every page (compact; slides out on hover) opens a side panel
+ * "Ask": Jugnu peeking in from the right edge of every page (steps out on hover) opens a side panel
  * that answers questions about tasks, meetings, recordings and chat — only what the asker may open.
  * The page stays usable beside it on wide screens; on phones the panel covers the screen.
  */
@@ -150,44 +150,97 @@ export function AskPanelHost() {
   }, [me]);
 
   useEffect(() => markSeen(open), [open]);
-  const { fresh } = useThread();
+  const { turns, fresh } = useThread();
 
   if (!me) return null;
   const hidden = pathname.startsWith("/meetings/") && (pathname.endsWith("/present") || pathname.endsWith("/print"));
   if (hidden) return null;
   return (
     <>
-      {!open && <EdgeTab onOpen={() => setOpen(true)} fresh={fresh} />}
+      {!open && (
+        <EdgeTab
+          key={pathname}
+          questions={suggestionsFor(pathname).items}
+          fresh={fresh}
+          busy={turns.some((t) => t.loading)}
+          onOpen={(q) => {
+            setStart(q ? { q } : null);
+            setOpen(true);
+          }}
+        />
+      )}
       {open && <AskPanel pathname={pathname} start={start} onStarted={() => setStart(null)} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-/** Closed: Jugnu peeks in from the right edge (half his face, blinking); hover / focus slides him out with a wave and "Ask Jugnu · Ctrl J". */
-export function EdgeTab({ onOpen, fresh = false }: { onOpen: () => void; fresh?: boolean }) {
+/** Hover timing: a pass over the edge does nothing, a short slip off him doesn't send him back. */
+const PEEK_IN = 70;
+const PEEK_QUESTIONS = 450;
+const PEEK_OUT = 260;
+
+/**
+ * Closed: Jugnu peeks in from the right edge. Hover / focus: he steps out, opens his wings and
+ * "Ask Jugnu · Ctrl J" opens beside him; staying a moment drops three questions for this page
+ * below him — a click asks one straight away. Styles: .jugnu-dock in globals.css.
+ */
+export function EdgeTab({ onOpen, questions, fresh = false, busy = false }: { onOpen: (q?: string) => void; questions: string[]; fresh?: boolean; busy?: boolean }) {
+  const [stage, setStage] = useState<0 | 1 | 2>(0); // resting | stepped out | with questions
+  const timers = useRef<number[]>([]);
+  const clear = () => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+  };
+  useEffect(() => clear, []);
+  const enter = () => {
+    clear();
+    timers.current = [
+      window.setTimeout(() => setStage((s) => (s === 0 ? 1 : s)), PEEK_IN),
+      window.setTimeout(() => setStage(2), PEEK_IN + PEEK_QUESTIONS),
+    ];
+  };
+  const leave = () => {
+    clear();
+    timers.current = [window.setTimeout(() => setStage(0), PEEK_OUT)];
+  };
+  const asks = !fresh && !busy;
+  const label = fresh ? "Your answer is ready" : busy ? "Looking it up…" : `Ask ${JUGNU}`;
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title={fresh ? `${JUGNU} has your answer` : `Ask ${JUGNU} (Ctrl J)`}
-      aria-label={fresh ? `${JUGNU} — your answer is ready` : `Ask ${JUGNU}`}
-      className={cn(
-        // svh, not %: the small viewport height stays put when a phone's address bar hides on scroll.
-        "jugnu-wave group fixed right-0 top-[42svh] z-30 flex h-[52px] items-center gap-2.5 rounded-l-full border border-r-0 border-line bg-surface py-0 pl-1.5 pr-4 text-left text-ink shadow-[-6px_6px_22px_rgba(80,60,140,.18)] outline-none",
-        "translate-x-[calc(100%-30px)] transition-transform duration-[450ms] ease-[cubic-bezier(.2,.9,.3,1.15)] hover:translate-x-0 focus-visible:translate-x-0 motion-reduce:transition-none",
-        // Touch screens: a little more of Jugnu shows (no hover); a tap opens the panel.
-        "[@media(hover:none)]:top-[46svh] [@media(hover:none)]:translate-x-[calc(100%-36px)]",
-      )}
+    <div
+      className={cn("jugnu-dock", stage > 0 && "jugnu-open", stage === 2 && asks && "jugnu-asks")}
+      // Touch screens have no hover: a tap opens the panel.
+      onPointerEnter={(e) => e.pointerType === "mouse" && enter()}
+      onPointerLeave={(e) => e.pointerType === "mouse" && leave()}
+      onFocus={(e) => e.target.matches(":focus-visible") && enter()}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && leave()}
     >
-      <span className="relative grid shrink-0 place-items-center transition-transform duration-[450ms] [transform:rotate(-8deg)] group-hover:[transform:none] group-focus-visible:[transform:none]">
-        <JugnuAvatar size={38} mood={fresh ? "happy" : "idle"} />
-        {fresh && <span className="absolute -left-0.5 top-0 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-surface" aria-hidden />}
-      </span>
-      <span className="flex flex-col whitespace-nowrap leading-tight opacity-0 transition-opacity delay-100 duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-        <span className="text-[13px] font-semibold">{fresh ? "Your answer is ready" : `Ask ${JUGNU}`}</span>
-        <span className="text-[11px] text-ink-subtle">{fresh ? `${JUGNU} found it` : "Ctrl J"}</span>
-      </span>
-    </button>
+      <button type="button" onClick={() => onOpen()} aria-label={fresh ? `${JUGNU} — your answer is ready` : `Ask ${JUGNU}`} className="jugnu-pill">
+        <span className="jugnu-label">
+          <span>
+            <b>{label}</b>
+            {asks && (
+              <span className="flex gap-1 pr-3">
+                <kbd>Ctrl</kbd>
+                <kbd>J</kbd>
+              </span>
+            )}
+          </span>
+        </span>
+        <span className="relative grid shrink-0 place-items-center">
+          <JugnuAvatar size={38} mood={fresh ? "happy" : busy ? "thinking" : "idle"} />
+          {fresh && <span className="absolute -left-0.5 top-0 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-surface" aria-hidden />}
+        </span>
+      </button>
+      {asks && (
+        <div className="jugnu-questions">
+          {questions.slice(0, 3).map((q, i) => (
+            <button key={q} type="button" onClick={() => onOpen(q)} style={{ "--i": i } as CSSProperties}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
