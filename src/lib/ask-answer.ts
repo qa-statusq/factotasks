@@ -73,7 +73,11 @@ async function addTasks(sb: Sb, f: Facts, tasks: TaskCard[], total: string): Pro
   }
 }
 
-function addMoments(f: Facts, moments: AskMoment[]) {
+/** A question can search one place twice (on its own, then with every other place): each moment counts once. */
+function addMoments(f: Facts, found: AskMoment[]) {
+  const key = (m: AskMoment) => `${m.recording_id}@${m.at}`;
+  const seen = new Set([...f.moments.values()].map(key));
+  const moments = found.filter((m) => !seen.has(key(m)) && seen.add(key(m)));
   if (!moments.length) return;
   f.lines.push("", "SAID IN RECORDED MEETINGS (the speaker is known only where written)");
   for (const m of moments.slice(0, 12)) {
@@ -102,7 +106,9 @@ async function heardPoints(sb: Sb, u: SessionUser, meetingIds: string[] | null):
 const pointLine = (p: Point) => `- ${p.kind === "decision" ? "decided" : "to do"}: ${cut(p.text, 300)}${p.app ? ` | app: ${p.app}` : ""}${p.owner ? ` | for ${p.owner}` : ""}${p.due ? ` | by ${p.due}` : ""}${p.task ? ` | is T-${p.task}` : ""}`;
 
 /** Meetings with what is written down about them: notes, the final MOM, what the recording heard. */
-async function addMeetings(sb: Sb, u: SessionUser, f: Facts, meetings: AskMeeting[], full: number): Promise<void> {
+async function addMeetings(sb: Sb, u: SessionUser, f: Facts, found: AskMeeting[], full: number): Promise<void> {
+  const seen = new Set([...f.meetings.values()].map((m) => m.id));
+  const meetings = found.filter((m) => !seen.has(m.id));
   if (!meetings.length) return;
   const detailed = meetings.slice(0, full).map((m) => m.id);
   const [points, moms] = await Promise.all([detailed.length ? heardPoints(sb, u, detailed) : [], detailed.length ? sb.from("meetings").select("id, mom").in("id", detailed) : Promise.resolve({ data: [] })]);

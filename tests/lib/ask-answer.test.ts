@@ -78,6 +78,17 @@ describe("answers", () => {
     expect((await answerQuestion(admin, "how to record a meeting", plan({ target: "help", text: "record a meeting" }), ctx)).answer).toContain("Record meeting");
     expect((await answerQuestion(admin, "hi", plan({ target: "talk" }), ctx)).answer).toContain("Ask me");
   });
+  it("a moment found by both searches is listed once", async () => {
+    db.sb = fakeSupabase((c) => {
+      if (c.table === "meeting_recordings") return { data: [{ id: "rec1", name: "Rec", meeting_id: "m1", created_at: "2026-12-03T05:00:00Z", meeting: { id: "m1", title: "Admin meeting", held_at: "2026-12-03T05:00:00Z", series_id: null } }] };
+      if (c.table === "recording_transcripts") return { data: [{ recording_id: "rec1", topics: [{ at: 594, topic: "Script for data migration", said: "A script moves the demo data.", who: null }], action_items: [] }] };
+      return { data: [] };
+    });
+    ai.run.mockResolvedValue({ found: true, answer: "It was discussed on 3 December.", used: ["R1", "R2"] });
+    const r = await answerQuestion(admin, "when was the migration discussed", plan({ target: "discussions", text: "migration" }), ctx);
+    expect(r.moments).toHaveLength(1);
+    expect(sent().match(/Script for data migration/g)).toHaveLength(1);
+  });
   it("bounds the conversation it is sent", () => {
     expect(cleanHistory([{ q: "a", a: "b" }, { q: "", a: "x" }, null, { q: "c".repeat(900), a: "d" }])).toEqual([{ q: "c".repeat(300), a: "d" }]);
     expect(cleanHistory("x")).toEqual([]);
