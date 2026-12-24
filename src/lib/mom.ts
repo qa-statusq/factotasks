@@ -8,6 +8,7 @@ import { meetingActionState } from "./transcript/actions";
 import { likelyTask } from "./action-match";
 import { givenTaskIds } from "./given-tasks";
 import { spokenDue } from "./task-drafts";
+import { minutesApps, minutesHash, minutesTopics, NO_TEAM, plainPoint, withoutTeam, writeMinutes, type MinutesItem, type MinutesPoint } from "./mom-minutes";
 import { splitMeetingPack, type SplittablePack } from "./meeting-split";
 
 /**
@@ -22,6 +23,8 @@ export type MomActions = "none" | "extra" | "only";
  * "Decisions:" section with them, written as the recording put them (no AI wording). With "only"
  * they come along with the action items; with decisions alone (actions "none"/"extra" off) they sit
  * next to the tasks. "only" with no action items but decisions on = a MOM of just the decisions.
+ * The "points" format has no such section: action items and decisions are written together, as one set of
+ * minutes (lib/mom-minutes).
  */
 
 /**
@@ -51,6 +54,8 @@ export interface MomLine {
   text: string;
   /** (points format) The point's short topic, shown in bold before the text. */
   topic?: string;
+  /** (points format) The parts of a bigger point, numbered under it. */
+  subs?: { topic: string; text: string }[];
 }
 export interface MomSection {
   key: MomSectionKey;
@@ -89,6 +94,8 @@ export interface MomDraft {
 interface MomState {
   /** Per task: hash of its text (and format) → the worded line (t) and, for points, its topic (k). */
   lines?: Record<string, { h: string; t: string; k?: string }>;
+  /** (points format) The recording's points as last written, and the hash of what they were written from. */
+  minutes?: { h: string; points: MinutesPoint[] };
   deadline?: string;
   include_done?: boolean;
   include_open?: boolean;
@@ -227,9 +234,11 @@ function heading(k: MomSectionKey, deadline: string): string {
 const generalLabel = (tpl: MomTemplate) => (tpl === "points" ? "General Action Points" : "General Tasks");
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-const hashOf = (t: TaskCard, tpl: MomTemplate) => createHash("sha1").update(`${STYLE_VERSION}|${tpl}|${t.title}\n${t.description ?? ""}`).digest("hex").slice(0, 16);
+/** Who the task is assigned to: a point names them. */
+const ownersOf = (t: TaskCard) => (t.assignees ?? []).map((u) => u.name).filter(Boolean).join(", ");
+const hashOf = (t: TaskCard, tpl: MomTemplate) => createHash("sha1").update(`${STYLE_VERSION}|${tpl}|${t.title}\n${t.description ?? ""}${tpl === "points" ? `\n${ownersOf(t)}` : ""}`).digest("hex").slice(0, 16);
 /** Bumped when the wording rules change, so cached lines are written again. */
-const STYLE_VERSION = 3;
+const STYLE_VERSION = 4;
 
 /** Shared by both formats: stay with what the task's creator wrote, in plain words. */
 const PLAIN = `- Stay close to the creator's OWN words: keep their terms, screen / report / feature / module names, app names, people, numbers, prices, versions, dates and platforms exactly as written. Do NOT swap their words for fancier or more formal ones, and do NOT make the line more general or abstract than the task.
@@ -252,7 +261,8 @@ Return JSON {"lines":[{"i":<the number given>,"t":"<line>"}]} with one entry per
 const POINTS_STYLE = `Turn each task of a meeting into ONE point of the Minutes of Meeting mail, as a short topic and a plain sentence — the way a team member writes the minutes.
 Rules:
 - k (topic): 2–5 words in Title Case from the task's own words — the feature, screen, report or subject (e.g. "Support Ticket – First Login", "Overtime Configuration", "Real-Time Liveness Check"). No period.
-- t (text): one or two clear sentences (usually 15-40 words): what was decided or what will be done — who (if the task says), what exactly, where, and the condition, reason or expected result when given. Plain present or future tense ("Employees will not be able to …", "The QA team will check …", "The plan and timeline will be shared in the next meeting."). End with a period. Do not start by repeating the topic.
+- t (text): one or two clear sentences (usually 15-40 words): what was decided or what will be done — who (the owner, when one is given), what exactly, where, and the condition, reason or expected result when given. Plain present or future tense ("Employees will not be able to …", "An option will be added to …", "The plan and timeline will be shared in the next meeting."). End with a period. Do not start by repeating the topic.
+${NO_TEAM}
 ${PLAIN}
 Examples (task → point):
   "liveness check approach finalisation" → {"k":"Liveness Check Approach","t":"The approach for the real-time liveness check will be finalised."}
@@ -269,7 +279,7 @@ async function wordLines(tasks: TaskCard[], tpl: MomTemplate): Promise<Map<strin
   const batches: TaskCard[][] = [];
   for (let s = 0; s < tasks.length; s += 40) batches.push(tasks.slice(s, s + 40));
   const results = await Promise.allSettled(batches.map(async (batch) => {
-    const input = batch.map((t, i) => `${i + 1}. Title: ${t.title}${t.description ? `\n   Description: ${t.description.replace(/\s+/g, " ").slice(0, 600)}` : ""}`).join("\n");
+    const input = batch.map((t, i) => `${i + 1}. Title: ${t.title}${t.description ? `\n   Description: ${t.description.replace(/\s+/g, " ").slice(0, 600)}` : ""}${tpl === "points" && ownersOf(t) ? `\n   Owner: ${ownersOf(t)}` : ""}`).join("\n");
     const r = await generateJson<{ lines?: { i: number; t: string; k?: string }[] }>([{ text: input }], {
       system: tpl === "points" ? POINTS_STYLE : STYLE,
       temperature: 0.2,
@@ -280,7 +290,7 @@ async function wordLines(tasks: TaskCard[], tpl: MomTemplate): Promise<Map<strin
     });
     for (const l of r.lines ?? []) {
       const t = batch[l.i - 1];
-      const text = safeText(l.t ?? "").replace(/\s+/g, " ").trim();
+      const text = withoutTeam(safeText(l.t ?? "").replace(/\s+/g, " ").trim());
       const topic = safeText(l.k ?? "").replace(/\s+/g, " ").replace(/[.:]+$/, "").trim();
       if (t && text) out.set(t.id, { t: text.slice(0, 500), ...(tpl === "points" && topic ? { k: topic.slice(0, 80) } : {}) });
     }
@@ -430,6 +440,8 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   // The recording's decisions: per app (General when none), the recording's own words.
   const decisionsByApp = new Map<string, MomLine[]>();
   let decisionCount = 0;
+  // The points format: action items and decisions, written together as one set of minutes.
+  const noted: MinutesItem[] = [];
   if (actions !== "none" || withDecisions) {
     const { items } = await meetingActionState(meetingId);
     const seen = new Set<string>();
@@ -440,6 +452,11 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
         const id = `dc-${createHash("sha1").update(text.toLowerCase()).digest("hex").slice(0, 16)}`;
         if (seen.has(id)) continue;
         seen.add(id);
+        if (tpl === "points") {
+          noted.push({ kind: "decision", text, app: it.app?.trim() || null, owner: null, due: dueWords(it.due ?? null, heldYmd) });
+          decisionCount++;
+          continue;
+        }
         const app = it.app?.trim() || generalLabel(tpl);
         decisionsByApp.set(app, [...(decisionsByApp.get(app) ?? []), { task_id: id, number: 0, text: /[.!?]$/.test(text) ? text : `${text}.` }]);
         decisionCount++;
@@ -454,25 +471,50 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       const id = `ai-${createHash("sha1").update(it.text.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
       if (seen.has(id)) continue;
       seen.add(id);
+      if (tpl === "points") {
+        noted.push({ kind: "task", text: safeText(it.text).trim(), description: it.description?.trim() || null, app: it.app?.trim() || null, owner: it.owner ?? null, due: dueWords(it.due ?? null, heldYmd) });
+        continue;
+      }
       const due = spokenDue(it.due ?? null, heldYmd);
       const card = { id, number: 0, title, description: it.description?.trim() || null, status: "todo", priority: "medium", due_date: due, targets: [], general_apps: it.app ? [{ name: it.app }] : [] } as unknown as TaskCard;
       actionCards.push(card);
       placed.push({ t: card, k: due ? (due <= deadline ? "due" : "pending") : "unknown" });
     }
   }
-  if (onlyActions && !actionCards.length && !decisionCount)
+  if (onlyActions && !actionCards.length && !noted.length && !decisionCount)
     return release({ error: withDecisions ? "The recording has no action items or decisions to write the MOM from" : "The recording has no action items to write the MOM from", status: 409 } as Fail);
   const GENERAL = generalLabel(tpl);
   const appsOf = (t: TaskCard) => {
     const names = new Set<string>([...(t.targets ?? []).map((x) => x.app.name), ...(t.general_apps ?? []).map((a) => a.name)]);
     return names.size ? [...names] : [GENERAL];
   };
-  const appNames = new Set([...placed.flatMap((x) => appsOf(x.t)), ...decisionsByApp.keys()]);
-
   // Words: cached lines for unchanged tasks, the AI for the rest, the title when the AI can't be used.
   const lines = { ...(state.lines ?? {}) };
   const need = placed.map((x) => x.t).filter((t) => lines[t.id]?.h !== hashOf(t, tpl));
   let warning: string | null = null;
+  let minutes: MomState["minutes"];
+  const writeNoted = async () => {
+    if (!noted.length) return;
+    const [topics, scope] = await Promise.all([minutesTopics(meetingId), minutesApps(meetingId)]);
+    const input = { items: noted, topics, apps: [...new Set([...scope, ...noted.map((n) => n.app).filter((a): a is string => !!a)])], tasks: printed.map((t) => t.title), discussed: withDecisions };
+    const h = minutesHash(input);
+    if (state.minutes?.h === h) return void (minutes = state.minutes);
+    // Not saved under its hash when the AI couldn't be used: the next make tries again.
+    const asNoted = () => void (minutes = { h: "", points: noted.map(plainPoint) });
+    if (!geminiConfigured()) {
+      warning = "AI isn't set up on the server, so the recording's points are used as noted.";
+      return asNoted();
+    }
+    try {
+      minutes = { h, points: await writeMinutes(input) };
+    } catch (e) {
+      warning = `${e instanceof GeminiError ? e.message : "The AI couldn't be reached"} — the recording's points are used as noted for now.`;
+      if (!(e instanceof GeminiError)) console.error("[mom] minutes failed:", e);
+      asNoted();
+    }
+  };
+  // Beside the tasks' wording, inside the same time limit.
+  const writing = writeNoted();
   if (need.length) {
     if (!geminiConfigured()) warning = "AI isn't set up on the server, so task titles are used as written.";
     else {
@@ -489,6 +531,15 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       }
     }
   }
+  await writing;
+  const notedByApp = new Map<string, MomLine[]>();
+  for (const p of minutes?.points ?? []) {
+    const app = p.app ?? GENERAL;
+    const id = `pt-${createHash("sha1").update(`${p.topic}|${p.text}`.toLowerCase()).digest("hex").slice(0, 16)}`;
+    const have = notedByApp.get(app) ?? [];
+    if (!have.some((l) => l.task_id === id)) notedByApp.set(app, [...have, { task_id: id, number: 0, text: p.text, topic: p.topic, ...(p.subs.length ? { subs: p.subs } : {}) }]);
+  }
+  const appNames = new Set([...placed.flatMap((x) => appsOf(x.t)), ...decisionsByApp.keys(), ...notedByApp.keys()]);
   const fresh = (t: TaskCard) => lines[t.id]?.h === hashOf(t, tpl);
   const textOf = (t: TaskCard) => (fresh(t) ? lines[t.id].t : t.title);
   // Without the AI a point is the title as written, under a topic made of its first words.
@@ -505,10 +556,11 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
         .map((t) => ({ task_id: t.id, number: t.number, text: textOf(t) })),
     })).filter((x) => x.lines.length > 0);
   // The points format: one list per app, open work first (in the timeline's order), no headings.
-  const pointsFor = (items: { t: TaskCard; k: MomSectionKey }[]): MomSection[] => {
-    const lines = [...items]
+  const pointsFor = (items: { t: TaskCard; k: MomSectionKey }[], app: string): MomSection[] => {
+    const lines: MomLine[] = [...items]
       .sort((a, b) => ORDER.indexOf(a.k) - ORDER.indexOf(b.k) || sortTasks(a.t, b.t))
       .map((x) => ({ task_id: x.t.id, number: x.t.number, text: textOf(x.t), topic: topicOf(x.t) }));
+    lines.push(...(notedByApp.get(app) ?? []));
     return lines.length ? [{ key: "points", heading: "", lines }] : [];
   };
   // Always app by app (every app its own heading), tasks on no app last.
@@ -518,7 +570,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
       const items = placed.filter((x) => appsOf(x.t).includes(app));
       const dec = decisionsByApp.get(app);
       const decSection: MomSection[] = dec?.length ? [{ key: "decisions", heading: heading("decisions", deadline), lines: dec }] : [];
-      return { app, sections: [...(tpl === "points" ? pointsFor(items) : sectionsFor(items)), ...decSection] };
+      return { app, sections: [...(tpl === "points" ? pointsFor(items, app) : sectionsFor(items)), ...decSection] };
     })
     .filter((g) => g.sections.length > 0);
 
@@ -539,8 +591,8 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   const draft: MomDraft = {
     template: tpl,
     subject: `MOM - ${base} - ${longDate(heldYmd)}`,
-    greeting: (sameFormat && state.draft?.greeting) || (tpl === "points" ? "Hi Team," : "Dear Sir,"),
-    intro: tpl === "points" ? `Please find below the Minutes of Meeting (MoM) for the ${base} held on ${weekdayOf(heldYmd)}, ${d} ${MONTHS[mo - 1]} ${y}:` : `Please check the MOM - ${base} for ${longDate(heldYmd)} ${weekdayOf(heldYmd)}.`,
+    greeting: (sameFormat && state.draft?.greeting !== "Hi Team," && state.draft?.greeting) || (tpl === "points" ? "Dear Team," : "Dear Sir,"),
+    intro: tpl === "points" ? `Please find below the Minutes of Meeting (MoM) for the ${base} - ${d} ${MONTHS[mo - 1].slice(0, 3)} ${y}.` : `Please check the MOM - ${base} for ${longDate(heldYmd)} ${weekdayOf(heldYmd)}.`,
     groups,
     signature: state.draft?.signature || opts.signer,
     recipients,
@@ -558,10 +610,19 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const next: MomState = { lines: keep, ...(minutes?.h ? { minutes } : {}), deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
   const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
   }
+}
+
+/** The due day of a noted point as it was said, with its date when it is clear ("Friday (25 December 2026)"). */
+function dueWords(said: string | null, heldYmd: string): string | null {
+  if (!said?.trim()) return null;
+  const ymd = spokenDue(said, heldYmd);
+  if (!ymd) return said.trim();
+  const [y, m, d] = parts(ymd);
+  return `${said.trim()} (${d} ${MONTHS[m - 1]} ${y})`;
 }
 
 /** An edited mail from the browser: same shape, bounded sizes, nothing else kept. */
@@ -570,6 +631,10 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
   const d = raw as Partial<MomDraft>;
   if (!Array.isArray(d.groups)) return null;
   const str = (v: unknown, max: number) => (typeof v === "string" ? safeText(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const cleanSubs = (raw: unknown) => {
+    const subs = (Array.isArray(raw) ? raw : []).slice(0, 20).map((x) => ({ topic: str(x?.topic, 120), text: str(x?.text, 600) })).filter((x) => x.text);
+    return subs.length ? { subs } : {};
+  };
   const keys = new Set<string>(ALL_KEYS);
   const groups: MomGroup[] = d.groups
     .slice(0, 60)
@@ -583,7 +648,7 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
           heading: x.key === "points" ? "" : str(x.heading, 160) || heading(x.key, base.deadline),
           lines: (Array.isArray(x.lines) ? x.lines : [])
             .slice(0, 300)
-            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600), ...(x.key === "points" ? { topic: str(l?.topic, 120) } : {}) }))
+            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600), ...(x.key === "points" ? { topic: str(l?.topic, 120), ...cleanSubs(l?.subs) } : {}) }))
             .filter((l) => l.text),
         }))
         .filter((x) => x.lines.length),

@@ -303,7 +303,7 @@ const TOPIC_RULES = [
   "First write `topics`: EVERY topic discussed in this part, in the order it came up (usually 8–30 per 18 minutes; a new topic whenever the subject changes).",
   "- at: when that topic STARTS in this audio, as MM:SS counted from the start of THIS audio part. Be as exact as you can: it is used to jump the recording to that moment.",
   "- topic: 3-8 simple English words naming it, keeping the team's own terms (\"5 star rating prompt in InOut\", \"Play Store listing screenshots\").",
-  "- said: 1-2 short English sentences with what was actually said, asked, agreed or decided, with numbers, apps, screens and names as spoken — someone searching later must find it by its words.",
+  "- said: 1-2 short English sentences with what was actually said, asked, agreed or decided, with numbers, apps, screens and names as spoken — someone searching later must find it by its words. Start with the subject itself, never with \"The team discussed\".",
   "- who: \"Sir\" or \"Madam\" when the person making the main point is addressed that way there; else null. Never a name: you cannot recognise voices.",
 ];
 

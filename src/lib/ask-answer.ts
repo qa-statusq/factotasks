@@ -112,7 +112,7 @@ async function addMeetings(sb: Sb, u: SessionUser, f: Facts, found: AskMeeting[]
   if (!meetings.length) return;
   const detailed = meetings.slice(0, full).map((m) => m.id);
   const [points, moms] = await Promise.all([detailed.length ? heardPoints(sb, u, detailed) : [], detailed.length ? sb.from("meetings").select("id, mom").in("id", detailed) : Promise.resolve({ data: [] })]);
-  type Mom = { status?: string; draft?: { groups?: { app: string | null; sections: { heading: string; lines: { number: number; text: string }[] }[] }[] } | null } | null;
+  type Mom = { status?: string; draft?: { groups?: { app: string | null; sections: { heading: string; lines: { number: number; text: string; topic?: string; subs?: { topic: string; text: string }[] }[] }[] }[] } | null } | null;
   const mom = new Map(((moms.data ?? []) as { id: string; mom: Mom }[]).map((m) => [m.id, m.mom]));
   f.lines.push("", "MEETINGS");
   for (const m of meetings.slice(0, 15)) {
@@ -127,7 +127,7 @@ async function addMeetings(sb: Sb, u: SessionUser, f: Facts, found: AskMeeting[]
     // Members see a MOM only once it is final (as on the meeting page); nobody gets a draft quoted as fact.
     if (minutes?.status === "final" && minutes.draft?.groups?.length) {
       f.lines.push("  final MOM:");
-      const lines = minutes.draft.groups.flatMap((g) => g.sections.flatMap((s) => s.lines.map((l) => `  - ${g.app ?? "General"}${s.heading ? `, ${cut(s.heading, 60)}` : ""}: ${cut(l.text, 250)}${l.number ? ` (T-${l.number})` : ""}`)));
+      const lines = minutes.draft.groups.flatMap((g) => g.sections.flatMap((s) => s.lines.map((l) => `  - ${g.app ?? "General"}${s.heading ? `, ${cut(s.heading, 60)}` : ""}: ${cut([l.topic ? `${l.topic}: ${l.text}` : l.text, ...(l.subs ?? []).map((x) => `${x.topic}: ${x.text}`)].join(" "), l.subs?.length ? 900 : 300)}${l.number ? ` (T-${l.number})` : ""}`)));
       f.lines.push(...lines.slice(0, 40));
     }
   }

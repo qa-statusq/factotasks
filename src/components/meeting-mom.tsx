@@ -37,6 +37,9 @@ export function signerOf(me: Me | null, fallback: string): MomSigner {
   return { name: name || fallback };
 }
 
+/** An app's heading: numbered in the points format when there are several ("1. InOut"). */
+export const momHeading = (d: Pick<MomDraft, "template" | "groups">, gi: number) => `${d.template === "points" && d.groups.length > 1 ? `${gi + 1}. ` : ""}${d.groups[gi].app ?? ""}`;
+
 /** The mail as HTML (pastes into Gmail with headings, bullets and a bold signature) and as plain text. */
 export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text: string } {
   const html: string[] = [
@@ -44,6 +47,9 @@ export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text:
     `<p>${esc(d.intro)}</p>`,
   ];
   const text: string[] = [d.greeting, "", d.intro, ""];
+  const points = d.template === "points";
+  const bold = (topic: string | undefined) => (topic ? `<b>${esc(topic)}:</b> ` : "");
+  const plain = (l: { topic?: string; text: string }) => `${l.topic ? `${l.topic}: ` : ""}${l.text}`;
   d.groups.forEach((g, gi) => {
     // Apps are set apart by a blank line, each under its own bold, underlined name.
     if (gi > 0) {
@@ -51,15 +57,16 @@ export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text:
       text.push("");
     }
     if (g.app) {
-      html.push(`<p style="margin:14px 0 8px;font-size:15px;font-weight:bold;color:#111">${esc(g.app)}</p>`);
-      text.push(g.app, "");
+      const app = momHeading(d, gi);
+      html.push(`<p style="margin:14px 0 8px;font-size:15px;font-weight:bold;color:#111">${esc(app)}</p>`);
+      text.push(app, "");
     }
     for (const s of g.sections) {
       if (!s.lines.length) continue;
       if (s.key === "points") {
-        // "• Topic: what was decided / will be done", one bullet each.
-        html.push(`<ul style="margin:0 0 6px;padding-left:22px">${s.lines.map((l) => `<li style="margin:0 0 6px">${l.topic ? `<b>${esc(l.topic)}:</b> ` : ""}${esc(l.text)}</li>`).join("")}</ul>`);
-        for (const l of s.lines) text.push(`• ${l.topic ? `${l.topic}: ` : ""}${l.text}`);
+        // "• Topic: what was decided / will be done", one bullet each; the parts of a bigger point numbered under it.
+        html.push(`<ul style="margin:0 0 6px;padding-left:22px">${s.lines.map((l) => `<li style="margin:0 0 6px">${bold(l.topic)}${esc(l.text)}${l.subs?.length ? `<ol style="margin:6px 0 0;padding-left:22px">${l.subs.map((x) => `<li style="margin:0 0 4px">${bold(x.topic)}${esc(x.text)}</li>`).join("")}</ol>` : ""}</li>`).join("")}</ul>`);
+        for (const l of s.lines) text.push(`• ${plain(l)}`, ...(l.subs ?? []).map((x, i) => `   ${i + 1}. ${plain(x)}`));
         text.push("");
         continue;
       }
@@ -69,8 +76,8 @@ export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text:
       text.push(s.heading, ...s.lines.map((l) => `• ${l.text}`), "");
     }
   });
-  html.push(`<p style="margin-top:22px">Best regards,<br><b>${esc(signer.name)}</b></p>`);
-  text.push("", "Best regards,", signer.name);
+  html.push(`<p style="margin-top:22px">${points ? "Best Regards" : "Best regards"},<br><b>${esc(signer.name)}</b></p>`);
+  text.push("", points ? "Best Regards," : "Best regards,", signer.name);
   return { html: html.join(""), text: text.join("\n") };
 }
 
@@ -153,6 +160,34 @@ function EditableText({
     >
       {value}
     </button>
+  );
+}
+
+/** The numbered parts under a bigger point: each editable, each removable. */
+function SubPoints({ subs, editable, onChange }: { subs: { topic: string; text: string }[]; editable: boolean; onChange: (subs: { topic: string; text: string }[]) => void }) {
+  const set = (i: number, p: Partial<{ topic: string; text: string }>) => onChange(subs.map((x, k) => (k === i ? { ...x, ...p } : x)));
+  return (
+    <ol className="ml-5 mt-1.5 list-decimal space-y-1 marker:text-ink-subtle">
+      {subs.map((x, i) => (
+        <li key={`${i}-${x.topic}-${x.text}`} className="pl-0.5">
+          <span className="inline-flex w-full max-w-full items-start gap-1">
+            <span className="min-w-0 flex-1">
+              {x.topic && (
+                <>
+                  <EditableText value={x.topic} editable={editable} className="align-top font-semibold after:content-[':']" onSave={(v) => set(i, { topic: v.replace(/:+$/, "") })} />{" "}
+                </>
+              )}
+              <EditableText value={x.text} editable={editable} multiline className="align-top" onSave={(v) => set(i, { text: v })} />
+            </span>
+            {editable && (
+              <button type="button" onClick={() => onChange(subs.filter((_, k) => k !== i))} className="mt-0.5 shrink-0 rounded p-1 text-ink-subtle opacity-60 hover:bg-canvas hover:text-red-600 hover:opacity-100 focus:opacity-100 sm:p-0.5 sm:opacity-30" aria-label="Leave this part out" title="Leave this part out">
+                <IconX size={12} />
+              </button>
+            )}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -428,7 +463,7 @@ export function MomCard({
               <p className="font-medium text-ink">{format === "points" ? "Discussion points" : "With timeline"}</p>
               <p className="mt-0.5 text-[12px] text-ink-subtle">
                 {format === "points"
-                  ? "App by app — each point a short topic and what was decided. No dates."
+                  ? "App by app — each point a short topic, what was discussed or decided, and who does it when that is known."
                   : "App by app — tasks with the date they are due."}{" "}
                 Set per series in the series settings.
               </p>
@@ -463,7 +498,7 @@ export function MomCard({
                   checked={includeDecisions}
                   onChange={setIncludeDecisions}
                   label={`Decisions from the recording (${decisionsCount})`}
-                  description="What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."
+                  description={format === "points" ? "What was decided or agreed, and what was discussed with a clear result, written in with the other points." : "What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."}
                 />
               )}
             </div>
@@ -559,7 +594,7 @@ export function MomCard({
                     <section key={g.app ?? "all"}>
                       {g.app && (
                         <div className="mb-3 flex items-baseline gap-2 border-b border-line/80 pb-1.5">
-                          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{g.app}</h3>
+                          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{momHeading(draft, gi)}</h3>
                           <span className="text-[11.5px] text-ink-subtle">
                             {count} {format === "points" ? (count === 1 ? "point" : "points") : count === 1 ? "task" : "tasks"}
                           </span>
@@ -573,13 +608,15 @@ export function MomCard({
                               <li key={l.task_id || l.text} className="group pl-0.5">
                                 <span className="inline-flex w-full max-w-full items-start gap-1">
                                   <span className="min-w-0 flex-1">
-                                    {s.key === "points" && l.topic !== undefined && (
+                                    {s.key === "points" && !!l.topic && (
                                       <>
-                                        <EditableText value={l.topic || "Topic"} editable={editable} className="font-semibold" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))} />
-                                        <span className="font-semibold">: </span>
+                                        <EditableText value={l.topic} editable={editable} className="align-top font-semibold after:content-[':']" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))} />{" "}
                                       </>
                                     )}
-                                    <EditableText value={l.text} editable={editable} multiline onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, text: v } : x)))} />
+                                    <EditableText value={l.text} editable={editable} multiline className="align-top" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, text: v } : x)))} />
+                                    {!!l.subs?.length && (
+                                      <SubPoints subs={l.subs} editable={editable} onChange={(subs) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, subs } : x)))} />
+                                    )}
                                   </span>
                                   {editable && (
                                     <button
@@ -604,7 +641,7 @@ export function MomCard({
               </div>
 
               <div className="mt-8">
-                <p className="text-ink-muted">Best regards,</p>
+                <p className="text-ink-muted">{format === "points" ? "Best Regards," : "Best regards,"}</p>
                 <p className="font-semibold">{signer.name}</p>
               </div>
             </div>

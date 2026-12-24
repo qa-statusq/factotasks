@@ -248,7 +248,7 @@ describe("buildMom", () => {
     expect(sectionKeys(on.draft!)).toEqual([["Alpha", [["progress", [2]], ["unknown", [1, 3]]]]]);
   });
 
-  it("points format: Hi Team, a topic per point, no dates, General Action Points", async () => {
+  it("points format: Dear Team, a topic per point, no dates, General Action Points", async () => {
     state.template = "points";
     vi.mocked(generateJson).mockImplementation(async (parts) => {
       const text = (parts[0] as { text: string }).text;
@@ -260,8 +260,8 @@ describe("buildMom", () => {
     const d = v.draft!;
     expect(v.template).toBe("points");
     expect(d.template).toBe("points");
-    expect(d.greeting).toBe("Hi Team,");
-    expect(d.intro).toBe("Please find below the Minutes of Meeting (MoM) for the Mobile Weekly held on Thursday, 26 November 2026:");
+    expect(d.greeting).toBe("Dear Team,");
+    expect(d.intro).toBe("Please find below the Minutes of Meeting (MoM) for the Mobile Weekly - 26 Nov 2026.");
     expect(sectionKeys(d)).toEqual([
       ["Alpha", [["points", [2, 1]]]], // open work in the timeline's order (due before hold)
       ["General Action Points", [["points", [3]]]],
@@ -331,7 +331,7 @@ describe("buildMom", () => {
     (state.mom as { draft: MomDraft }).draft.greeting = "Hello sir,";
     state.template = "points";
     const v = ok(await buildMom(MID, { deadline: DEADLINE, signer: "A" }));
-    expect(v.draft!.greeting).toBe("Hi Team,");
+    expect(v.draft!.greeting).toBe("Dear Team,");
   });
 
   it("writes subject, intro, recipients (active with e-mail only) and signer", async () => {
@@ -596,13 +596,31 @@ describe("MOM from the recording: action items and decisions", () => {
     expect(r).toMatchObject({ status: 409 });
   });
 
-  it("points format keeps the Decisions heading", async () => {
+  it("points format: one set of minutes, without a Decisions heading; nothing noted is lost", async () => {
     rec.items = items();
     state.template = "points";
+    vi.mocked(generateJson).mockResolvedValue({ points: [{ from: [1], app: "General", topic: "First Point.", text: "The team will do it", subs: [{ topic: "Part", text: "We will check it." }, { topic: "Other", text: "It is done." }] }], discussed: [] } as never);
     const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
-    const alpha = v.draft!.groups.find((g) => g.app === "Alpha")!;
-    expect(alpha.sections.map((s) => [s.key, s.heading])).toEqual([["points", ""], ["decisions", "Decisions:"]]);
-    expect(v.draft!.groups.at(-1)!.app).toBe("General Action Points");
+    const lines = v.draft!.groups.flatMap((g) => g.sections.flatMap((s) => s.lines));
+    expect(v.draft!.groups.flatMap((g) => g.sections.map((s) => s.key)).every((k) => k === "points")).toBe(true);
+    expect(lines).toHaveLength(items().length); // one written, the rest as noted
+    expect(lines.find((l) => l.topic === "First Point")).toMatchObject({ text: "Do it.", subs: [{ topic: "Part", text: "Check it." }, { topic: "Other", text: "It is done." }] });
+    expect(lines.some((l) => /\bthe team will\b/i.test(l.text))).toBe(false);
+    // Edited and saved: the parts stay. Made again from the same recording: no second AI call.
+    const edited = ok(await saveDraft(MID, v.draft, v.updated_at));
+    expect(edited.draft!.groups.flatMap((g) => g.sections.flatMap((s) => s.lines)).find((l) => l.subs)!.subs).toHaveLength(2);
+    const calls = vi.mocked(generateJson).mock.calls.length;
+    ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    expect(vi.mocked(generateJson).mock.calls.length).toBe(calls);
+  });
+
+  it("points format when the AI is busy: the points as noted, with a warning", async () => {
+    rec.items = items();
+    state.template = "points";
+    vi.mocked(generateJson).mockRejectedValue(new GeminiError("The AI is busy", 503));
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    expect(v.draft!.warning).toContain("as noted");
+    expect(v.draft!.groups.flatMap((g) => g.sections.flatMap((s) => s.lines))).toHaveLength(items().length);
   });
 
   it("keep_settings keeps the saved decisions choice; saving an edited draft keeps the section", async () => {

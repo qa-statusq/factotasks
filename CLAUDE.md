@@ -170,6 +170,10 @@ T-n"; app groups show the next
   is done, admins + MOM editors get "Tasks from action items" (`/api/meetings/[id]/action-drafts`, no AI) -> the voice-tasks
   review list in "actions" mode (own localStorage keys `ft-action-tasks:*`; made/removed items never offered again).
 - MOM decisions (`mom.decisions`, switch "Decisions from the recording" next to the action-items one; "Make MOM from action items" asks Action items only / Action items and decisions): the recording's `kind: decision` points become a "Decisions:" section (key `decisions`) at the end of each app group (General when no app), its own words, no AI. Both switches, either, or decisions alone all work; the meeting page lists decisions under the action items (`given.decisions`).
+- MOM "points" format from a recording (`lib/mom-minutes.ts`): action items + decisions are written by ONE AI call as minutes (no "Decisions:" section; that stays in the timeline format):
+  entries per app (AI picks the app from the meeting's scope; the recording's own app wins), `subs` = numbered parts of a bigger point, owners / due days only as heard, the time index as context;
+  with decisions on also subjects only discussed with a concrete result. Every noted point must be covered (`from`), left-out ones come back as noted; cached in `mom.minutes` by input hash.
+  Never "The team will …" (`NO_TEAM` in the prompts + `withoutTeam` on the answer; task points name their assignees). Mail: "Dear Team,", apps numbered, "Best Regards,".
 - MOM + action items (`MomActions` in lib/mom.ts, saved as `mom.actions`): none (tasks only) | extra (tasks + action items
   nobody added — `likelyTask` in lib/action-match.ts, the same "Looks added" check the meeting page shows) | only (just the action
   items: "Make MOM from action items" inside the action-items card, before the list is checked). Item lines use ids `ai-<hash>`,
