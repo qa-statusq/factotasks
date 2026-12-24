@@ -320,7 +320,7 @@ function MeetingScreen({ pack, cacheKey }: { pack: DeckPack; cacheKey: string })
             {!readOnly && <NoteComposer meetingId={m.id} cacheKey={cacheKey} task={noteTask} onClear={() => setNoteTask(null)} autoFocus={!!noteTask} />}
             {general.length ? (
               <div className={cn(!readOnly && "mt-3 border-t border-line/70 pt-3")}>
-                <NoteList notes={[...general].reverse()} cacheKey={cacheKey} readOnly={readOnly} />
+                <NoteList notes={general} cacheKey={cacheKey} readOnly={readOnly} />
               </div>
             ) : !readOnly ? (
               <p className="mt-2 text-[12px] text-ink-subtle">Decisions, action items and blockers. Use <b>Note</b> on a task to pin one to it.</p>
