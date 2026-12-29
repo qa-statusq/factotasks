@@ -101,7 +101,10 @@ export function patchWebmHead(b: Uint8Array, durationSec: number): WebmHeadPatch
         const csize = cid ? readVint(b, q + cid.length, false) : null;
         if (!cid || !csize || csize.unknown) return null;
         if (cid.value === ID_DURATION) return null;
+        // Sizes come from the file: a number longer than 8 bytes, or past the Info block, is not a WebM of ours.
+        if (q + cid.length + csize.length + csize.value > dataAt + size.value) return null;
         if (cid.value === ID_TIMECODE_SCALE) {
+          if (csize.value > 8) return null;
           let v = 0;
           for (let i = 0; i < csize.value; i++) v = v * 256 + b[q + cid.length + csize.length + i];
           if (v > 0) scale = v;

@@ -149,6 +149,9 @@ export function invalidateAuthCache(uid?: string) {
   for (const k of authCache.keys()) if (k.startsWith(`${uid}:`)) authCache.delete(k);
 }
 
+/** A sign-in ends this long after it was made, however much it is used (7 days when unused). */
+export const SESSION_MAX_DAYS = 30;
+
 // A session's last_seen is refreshed at most this often (one small write per sign-in).
 const SEEN_EVERY_MS = 5 * 60_000;
 
@@ -177,7 +180,7 @@ export async function getAuthenticatedUser(): Promise<SessionUser | null> {
       // The user row and (for tokens that name one) this sign-in's row, in parallel.
       const [{ data, error }, sess] = await Promise.all([
         sb.from("users").select("*").eq("id", decoded.uid).maybeSingle(),
-        decoded.sid ? sb.from("user_sessions").select("revoked_at, last_seen").eq("id", decoded.sid).eq("user_id", decoded.uid).maybeSingle() : Promise.resolve(null),
+        decoded.sid ? sb.from("user_sessions").select("revoked_at, last_seen, created_at").eq("id", decoded.sid).eq("user_id", decoded.uid).maybeSingle() : Promise.resolve(null),
       ]);
       // A failed READ is not a failed AUTH. Returning null here (the old
       // behaviour) made a transient outage look exactly like a deleted user,
@@ -192,6 +195,7 @@ export async function getAuthenticatedUser(): Promise<SessionUser | null> {
       if (sess) {
         if (sess.error) throw new AuthUnavailableError(sess.error);
         if (!sess.data || sess.data.revoked_at) return null;
+        if (Date.now() - Date.parse(sess.data.created_at as string) > SESSION_MAX_DAYS * 86_400_000) return null;
         if (Date.now() - Date.parse(sess.data.last_seen as string) > SEEN_EVERY_MS) {
           void sb.from("user_sessions").update({ last_seen: new Date().toISOString() }).eq("id", decoded.sid!).then(() => undefined, () => undefined);
         }

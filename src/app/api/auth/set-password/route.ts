@@ -3,10 +3,11 @@ import { createSession, setSessionCookie, invalidateAuthCache } from "@/lib/auth
 import { revokeSessions } from "@/lib/sessions";
 import { resolveUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
-import { hashPassword } from "@/lib/password";
+import { hashPassword, verifyPassword } from "@/lib/password";
 import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { rateLimited } from "@/lib/rate-limit";
+import { passwordProblem } from "@/lib/password-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -26,14 +27,16 @@ async function handlePOST(req: NextRequest) {
   if (!u.mc) return fail("Use the change-password form (current password required).", 403);
 
   const { password } = await readJsonObject(req);
-  if (!password || String(password).length < 8) return fail("New password must be at least 8 characters");
-  if (String(password).length > 200) return fail("Password is too long");
+  const weak = passwordProblem(typeof password === "string" ? password : "", [u.email, u.firstName, u.lastName]);
+  if (weak) return fail(weak);
 
   const sb = getSupabase();
   // The read MUST be inspected: a failed read used to yield nextVersion = 1 —
   // a DOWNGRADE that re-validated previously revoked tokens.
-  const { data: cur, error: readErr } = await sb.from("users").select("token_version").eq("id", u.uid).maybeSingle();
+  const { data: cur, error: readErr } = await sb.from("users").select("token_version, password_hash").eq("id", u.uid).maybeSingle();
   if (readErr || !cur) return serverError(readErr ?? new Error("user row unavailable"));
+  // The temporary password was seen by whoever set it: it can't stay.
+  if (await verifyPassword(String(password), cur.password_hash as string)) return fail("Choose a new password, not the temporary one");
   const nextVersion = Math.max(Number(cur.token_version ?? 0), u.tv) + 1;
 
   const { error } = await sb

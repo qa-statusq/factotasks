@@ -1,5 +1,6 @@
 import { streamFile } from "./google-drive";
 import { LIMITS } from "./domain";
+import { createHash } from "node:crypto";
 
 /**
  * Serve a Shared Drive file through the panel — the ONE place that answers
@@ -56,7 +57,7 @@ export async function serveDriveFile(rangeHeader: string | null, o: ServeOptions
   // A stored file never changes under its id: its id is its version. With "private, no-cache" the browser
   // keeps the bytes but asks every time — so a signed-out browser can't reopen it, and a signed-in one
   // gets a 304 at once.
-  const etag = `"${o.fileId}${head ? `-${head.replaces}` : ""}"`;
+  const etag = `"${createHash("sha256").update(o.fileId).digest("base64url").slice(0, 27)}${head ? `-${head.replaces}` : ""}"`;
   headers.set("etag", etag);
   if (!rangeHeader && o.ifNoneMatch && o.ifNoneMatch.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
     headers.delete("content-type");

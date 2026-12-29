@@ -3,11 +3,15 @@ import { withErrors } from "@/lib/api";
 import { liveClip } from "@/lib/clips";
 import { readSeekIndex, recordingHead } from "@/lib/recording-index";
 import { serveDriveFile } from "@/lib/serve-file";
+import { publicLimited } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 /** The clip's bytes: checked on every request, so a link turned off stops at once. */
 async function handleGET(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+  // A player asks in pieces (and again on every seek): generous for people, not for a flood.
+  const limited = publicLimited(req.headers, "share-video", 240);
+  if (limited) return limited;
   const c = await liveClip((await params).token);
   if (!c) return NextResponse.json({ error: "This link isn't active" }, { status: 404 });
   // The whole recording is the browser's own WebM: its length and seek points are written in on the way out, as in the panel.

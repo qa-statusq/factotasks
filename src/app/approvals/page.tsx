@@ -119,7 +119,7 @@ export default function ApprovalsPage() {
       if (note === null) return;
     }
     setBusy(t.id);
-    const { ok, data: res } = await postJson(`/api/tasks/${t.id}/review`, { action, note });
+    const { ok, data: res } = await postJson(`/api/tasks/${t.id}/review`, { action, note, seen: t.requested_at });
     setBusy(null);
     if (ok) {
       settleTask(t, action);
@@ -157,7 +157,7 @@ export default function ApprovalsPage() {
       if (note === null) return;
     }
     setBusy(r.id);
-    const { ok, data: res } = await postJson<{ error?: string; closed?: number }>(`/api/release-requests/${r.id}`, { action, note });
+    const { ok, data: res } = await postJson<{ error?: string; closed?: number }>(`/api/release-requests/${r.id}`, { action, note, seen: r.requested_at });
     setBusy(null);
     if (ok) {
       settleRequest(r, action);
@@ -176,7 +176,7 @@ export default function ApprovalsPage() {
       if (note === null) return;
     }
     setBusy(editKey(e));
-    const { ok, data: res } = await postJson<{ error?: string }>(`/api/task-edits/${e.task.id}`, { action, note });
+    const { ok, data: res } = await postJson<{ error?: string }>(`/api/task-edits/${e.task.id}`, { action, note, seen: e.requested_at });
     setBusy(null);
     if (ok) {
       settleEdit(e, action);
@@ -203,21 +203,21 @@ export default function ApprovalsPage() {
     let ok = 0;
     const failed: string[] = [];
     for (const e of edits) {
-      const res = await postJson(`/api/task-edits/${e.task.id}`, { action: "approve", note: null });
+      const res = await postJson(`/api/task-edits/${e.task.id}`, { action: "approve", note: null, seen: e.requested_at });
       if (res.ok) {
         ok++;
         settleEdit(e, "approve");
       } else failed.push(`${taskRef(e.task.number)} edit`);
     }
     for (const q of requests) {
-      const res = await postJson(`/api/release-requests/${q.id}`, { action: "approve", note: null });
+      const res = await postJson(`/api/release-requests/${q.id}`, { action: "approve", note: null, seen: q.requested_at });
       if (res.ok) {
         ok++;
         settleRequest(q, "approve");
       } else failed.push(`${q.app?.name ?? "App"} v${q.version_name}`);
     }
     for (const t of tasks) {
-      const r = await postJson(`/api/tasks/${t.id}/review`, { action: "approve", note: null });
+      const r = await postJson(`/api/tasks/${t.id}/review`, { action: "approve", note: null, seen: t.requested_at });
       if (r.ok) {
         ok++;
         settleTask(t, "approve");

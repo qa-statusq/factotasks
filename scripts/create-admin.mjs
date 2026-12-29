@@ -20,8 +20,8 @@ if (!email || !password) {
   console.error('Usage: node --env-file=.env.local scripts/create-admin.mjs <email> "<password>" [First] [Last]');
   process.exit(1);
 }
-if (password.length < 8) {
-  console.error("Password must be at least 8 characters.");
+if (password.length < 10) {
+  console.error("Password must be at least 10 characters.");
   process.exit(1);
 }
 

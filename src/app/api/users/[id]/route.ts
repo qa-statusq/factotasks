@@ -5,6 +5,9 @@ import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
 import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
+import { passwordProblem } from "@/lib/password-rules";
+import { confirmSelf } from "@/lib/reauth";
+import { adminIds, notifyUsers } from "@/lib/notify";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, isHexColor, isUuid, oneOf } from "@/lib/validate";
 import { DEPARTMENTS, LIMITS } from "@/lib/domain";
@@ -32,6 +35,20 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   const { data: target } = await sb.from("users").select("role, token_version, is_active, first_name, last_name, email, department, title, meetings_only").eq("id", id).maybeSingle();
   if (!target) return fail("User not found", 404);
 
+  // Your own password is changed in Profile, with the current one: never through this route.
+  const resets = typeof b.password === "string" && b.password.length > 0;
+  if (resets && id === me.uid) return fail("Change your own password in Profile");
+  const promotes = b.role === "admin" && target.role !== "admin";
+  if (resets) {
+    const weak = passwordProblem(b.password, [target.email as string, target.first_name as string | null, target.last_name as string | null]);
+    if (weak) return fail(weak);
+  }
+  // Taking over an account or making an admin: the acting admin proves it is them.
+  if (resets || promotes) {
+    const no = await confirmSelf(me, b.confirm_password);
+    if (no) return no;
+  }
+
   const update: Record<string, unknown> = {};
   const changes: string[] = [];
 
@@ -55,9 +72,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     if (!b.is_active) await sb.from("push_subscriptions").delete().eq("user_id", id);
     changes.push(b.is_active ? "re-activated" : "deactivated");
   }
-  if (typeof b.password === "string" && b.password.length > 0) {
-    if (b.password.length < 8) return fail("Password must be at least 8 characters");
-    if (b.password.length > 200) return fail("Password is too long");
+  if (resets) {
     update.password_hash = await hashPassword(b.password);
     update.must_change_password = true;
     // A reset unlocks the account: its account-wide key and every per-address key (LIKE wildcards escaped).
@@ -118,6 +133,11 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     return fail("At least one active admin is required");
   }
   invalidateAuthCache(id);
+  if (promotes || (resets && target.role === "admin")) {
+    const by = displayName(me.firstName, me.lastName) || me.email;
+    const whom = displayName(target.first_name, target.last_name) || (target.email as string);
+    after(async () => notifyUsers({ userIds: await adminIds(), kind: "security.admin", url: "/team", message: promotes ? `${by} made ${whom} an admin` : `${by} reset the password of ${whom}, an admin` }));
+  }
   after(() => logActivity({ action: "user.update", entityType: "user", entityId: id, summary: `Updated ${displayName(target.first_name, target.last_name) || target.email} (${changes.join(", ")})` }));
   return ok();
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { fail, readJsonObject, serverError, withErrors } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
+import { visibleAppIds } from "@/lib/visibility";
 import { isUuid } from "@/lib/validate";
 import { rateLimitedLocal } from "@/lib/rate-limit";
 import { isYmd, istToday } from "@/lib/ist";
@@ -50,6 +51,8 @@ async function handlePOST(req: NextRequest) {
   if (limited) return limited;
 
   const sb = getSupabase();
+  // Only apps this person may see are named to the AI (and offered back).
+  const mayApps = await visibleAppIds(u);
   const [msgRes, membersRes, chatRes, appsRes] = await Promise.all([
     sb.from("chat_messages").select("id, seq, sender_id, kind, body, mentions, deleted_at").eq("id", b.message_id).eq("chat_id", chatId).maybeSingle(),
     sb.from("chat_members").select("user_id, user:users(first_name, last_name, email, is_active)").eq("chat_id", chatId),
@@ -66,7 +69,7 @@ async function handlePOST(req: NextRequest) {
     .filter((r): r is { id: string; u: U } => !!r.u && r.u.is_active !== false)
     .map((r) => ({ id: r.id, first_name: r.u.first_name, name: displayName(r.u.first_name, r.u.last_name) || r.u.email.split("@")[0] }));
   const people: SuggestPerson[] = members.map((p) => ({ id: p.id, first_name: p.first_name }));
-  const apps = (appsRes.data ?? []) as { id: string; name: string }[];
+  const apps = ((appsRes.data ?? []) as { id: string; name: string }[]).filter((a) => mayApps === null || mayApps.includes(a.id));
   const chatApp = (chatRes.data?.app_id as string | null) ?? null;
   const today = istToday();
   const msg = { body: m.body, mentions: m.mentions ?? [], sender_id: m.sender_id };

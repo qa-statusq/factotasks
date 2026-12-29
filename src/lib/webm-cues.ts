@@ -120,12 +120,16 @@ class Reader {
     return { id: id.value, size: size.value, unknown: size.unknown, len: id.length + size.length };
   }
   async uint(n: number): Promise<number | null> {
+    if (n > 8) return null; // an EBML number is at most 8 bytes; a bigger claim would pull the whole file into memory
     if (!(await this.need(n))) return null;
     let v = 0;
     for (let i = 0; i < n; i++) v = v * 256 + this.peek(i);
     return v;
   }
 }
+
+/** What comes before the first cluster is read into memory when the file is served: a few KB in a browser's recording. */
+const MAX_HEAD = 8 * 1024 * 1024;
 
 /**
  * Walk a WebM (streamed) and return its seek index, or null when the file is
@@ -189,6 +193,7 @@ export async function scanWebm(stream: ReadableStream<Uint8Array>): Promise<Webm
       // A cluster: where it starts, its time, and whether its first block of the cue track is a keyframe.
       const clusterAt = r.pos;
       if (firstCluster < 0) firstCluster = clusterAt;
+      if (firstCluster > MAX_HEAD) return null;
       await r.skip(h.len);
       const end = h.unknown ? Infinity : r.pos + h.size;
       let clusterTime = -1;

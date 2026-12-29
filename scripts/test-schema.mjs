@@ -769,6 +769,21 @@ console.log("\n— chat phase 2 (050) —");
   assert(priv.f === false, "phase 2 functions are closed to anon");
 }
 
+console.log("\n— live channel people (073) —");
+{
+  // Supabase's auth.jwt(), stood in for: the claims come from a setting.
+  await db.exec("create schema if not exists auth; create or replace function auth.jwt() returns jsonb language sql stable as $f$ select nullif(current_setting('test.jwt', true), '')::jsonb $f$;");
+  const p = (await one("insert into users (email, password_hash, first_name) values ('live-p@x.com','h','Pia') returning id")).id;
+  const as = async (sub) => { await db.query("select set_config('test.jwt', $1, false)", [JSON.stringify({ sub, role: "authenticated" })]); return (await one("select ft_live_person() ok")).ok; };
+  assert((await as(p)) === true, "an active person's live channel opens");
+  assert((await as("00000000-0000-4000-8000-00000000dead")) === false, "someone registered outside the panel gets nothing");
+  await db.query("update users set is_active = false where id = $1", [p]);
+  assert((await as(p)) === false, "a deactivated person's live channel stays closed");
+  await db.query("select set_config('test.jwt', '', false)");
+  const g = await one("select has_function_privilege('anon','ft_live_person()','execute') a, has_function_privilege('authenticated','ft_live_person()','execute') b");
+  assert(g.a === false && g.b === true, "only the live-channel role may run the check");
+}
+
 console.log("\n— chat live send (051) —");
 {
   const u1 = (await one("insert into users (email, password_hash, first_name) values ('live-a@x.com','h','Lia') returning id")).id;

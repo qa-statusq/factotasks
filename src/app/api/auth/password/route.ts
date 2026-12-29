@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from "@/lib/password";
 import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { rateLimited } from "@/lib/rate-limit";
+import { passwordProblem } from "@/lib/password-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +19,15 @@ async function handlePOST(req: NextRequest) {
 
   // The current-password check is the last barrier for a stolen session —
   // throttle it so it can't be brute-forced.
-  const limited = await rateLimited(u.uid, "pwchange", 5, 60);
+  const limited = (await rateLimited(u.uid, "pwchange", 5, 60)) ?? (await rateLimited(u.uid, "pwchange-day", 30, 86_400));
   if (limited) return limited;
 
   const { current, next, keep_endpoint } = await readJsonObject(req);
   if (!current || !next) return fail("Current and new password are required");
-  if (String(next).length < 8) return fail("New password must be at least 8 characters");
-  if (String(next).length > 200) return fail("Password is too long");
+  if (String(current).length > 200) return fail("Current password is incorrect");
+  const weak = passwordProblem(String(next), [u.email, u.firstName, u.lastName]);
+  if (weak) return fail(weak);
+  if (String(next) === String(current)) return fail("Pick a password different from the current one");
 
   const sb = getSupabase();
   const { data: user, error: readErr } = await sb.from("users").select("password_hash, token_version").eq("id", u.uid).maybeSingle();

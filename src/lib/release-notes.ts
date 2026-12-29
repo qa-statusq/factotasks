@@ -226,7 +226,7 @@ export async function notesLabel(n: Pick<StoreNotes, "notes" | "ai" | "by"> | nu
   if (n.ai) return { ai: true, reviewedBy: null };
   if (!n.by) return { ai: false, reviewedBy: null };
   const { data } = await getSupabase().from("users").select("first_name, last_name, email").eq("id", n.by).maybeSingle();
-  const name = data ? [data.first_name, data.last_name].filter(Boolean).join(" ").trim() || (data.email as string) : null;
+  const name = data ? [data.first_name, data.last_name].filter(Boolean).join(" ").trim() || (data.email as string).split("@")[0] : null;
   return { ai: false, reviewedBy: name };
 }
 

@@ -1,3 +1,4 @@
+import { sawRequest, REQUEST_CHANGED } from "./validate";
 import { after } from "next/server";
 import { getSupabase } from "./supabase";
 import type { SessionUser } from "./auth";
@@ -183,7 +184,7 @@ export async function listReleaseRequests(): Promise<ReleaseRequest[]> {
  * save would; reject (admin) / withdraw (the member who asked, or an admin): the request is dropped.
  * Each takes the row first (delete … returning), so two admins can't apply it twice.
  */
-export async function decideReleaseRequest(u: SessionUser, id: string, action: "approve" | "reject" | "withdraw", note: string | null): Promise<{ mode: string; closed: number; release: Release | null }> {
+export async function decideReleaseRequest(u: SessionUser, id: string, action: "approve" | "reject" | "withdraw", note: string | null, seen?: unknown): Promise<{ mode: string; closed: number; release: Release | null }> {
   const sb = getSupabase();
   const { data: req } = await sb.from("release_requests").select("id, kind, app_id, release_id, platform, version_name, payload, task_ids, note, requested_by, requested_at, app:apps(name)").eq("id", id).maybeSingle();
   if (!req) throw new Conflict("This request was already decided — refresh to see the release");
@@ -194,8 +195,9 @@ export async function decideReleaseRequest(u: SessionUser, id: string, action: "
   const actor = displayName(u.firstName, u.lastName) || u.email;
   const ids = (req.task_ids as string[]) ?? [];
 
-  // Claim it: whoever deletes the row decides it.
-  const { data: took, error: tErr } = await sb.from("release_requests").delete().eq("id", id).select("id");
+  if (action !== "withdraw" && !sawRequest(seen, req.requested_at as string)) throw new Conflict(REQUEST_CHANGED);
+  // Claim it: whoever deletes the row decides it (and only the request read above: a newer one keeps waiting).
+  const { data: took, error: tErr } = await sb.from("release_requests").delete().eq("id", id).eq("requested_at", req.requested_at as string).select("id");
   if (tErr) throw tErr;
   if (!took?.length) throw new Conflict("This request was already decided — refresh to see the release");
   const putBack = async () => {

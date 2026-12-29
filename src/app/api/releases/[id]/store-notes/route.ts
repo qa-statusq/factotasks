@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { cleanText, isUuid } from "@/lib/validate";
@@ -18,6 +18,8 @@ const NOT_SET_UP = "Release notes aren't set up on the server yet";
 /** The release (app + platform + version) when this person may see it; a 404 response otherwise. */
 async function loadRelease(u: Awaited<ReturnType<typeof requireAccessUser>>, id: string) {
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   if (!isUuid(id)) return fail("Release not found", 404);
   const { data, error } = await getSupabase().from("releases").select("id, app_id, platform, version_name, app:apps(name)").eq("id", id).maybeSingle();
   if (error) return serverError(error);
@@ -29,6 +31,8 @@ async function loadRelease(u: Awaited<ReturnType<typeof requireAccessUser>>, id:
 async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const rel = await loadRelease(u, (await params).id);
   if (rel instanceof NextResponse) return rel;
   const saved = await readStoreNotes(rel.id);
@@ -40,6 +44,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const rel = await loadRelease(u, (await params).id);
   if (rel instanceof NextResponse) return rel;
   if (!(await canManageApp(u, rel.app_id))) return fail("Only members of this app can write its release notes", 403);
@@ -59,6 +65,8 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
 async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const rel = await loadRelease(u, (await params).id);
   if (rel instanceof NextResponse) return rel;
   if (!(await canManageApp(u, rel.app_id))) return fail("Only members of this app can edit its release notes", 403);

@@ -25,10 +25,10 @@
   "dependencies": {
     "@supabase/realtime-js": "^2.109.0",
     "@supabase/supabase-js": "^2.109.0",
-    "fflate": "0.8.2",
+    "fflate": "^0.8.4",
     "jose": "^6.2.12",
     "next": "^16.4.6",
-    "nodemailer": "^7.0.13",
+    "nodemailer": "^11.4.1",
     "pdfjs-dist": "6.4.299",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

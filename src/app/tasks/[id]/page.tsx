@@ -326,7 +326,7 @@ function EditRequestBanner({ task, isAdmin, cacheKey }: { task: TaskDetail; isAd
     }
     if (action === "withdraw" && !(await confirm({ title: "Withdraw your edit?", message: "The task stays as it is." }))) return;
     setBusy(action);
-    const { ok, data } = await postJson<{ error?: string }>(`/api/task-edits/${task.id}`, { action, note });
+    const { ok, data } = await postJson<{ error?: string }>(`/api/task-edits/${task.id}`, { action, note, seen: edit.requested_at });
     setBusy(null);
     if (ok) {
       toast(action === "approve" ? "Edit approved" : action === "reject" ? "Edit sent back" : "Edit withdrawn");

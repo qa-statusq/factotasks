@@ -3,18 +3,19 @@ import { headers } from "next/headers";
 import { countView, liveClip } from "@/lib/clips";
 import { clipLength } from "@/lib/clip-rules";
 import { istDate } from "@/lib/time";
+import { publicLimited } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
-  const c = await liveClip((await params).token);
+  const c = publicLimited(await headers(), "share", 240) ? null : await liveClip((await params).token);
   return { title: c?.title ?? "Shared clip", description: null, robots: { index: false, follow: false } };
 }
 
 /** One part of a recording (or all of it), for anyone with the link: the video, its title, the day. Nothing else. */
 export default async function ClipPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const c = await liveClip(token);
+  const c = publicLimited(await headers(), "share", 240) ? null : await liveClip(token);
   if (!c) {
     return (
       <main className="grid min-h-dvh place-items-center bg-canvas px-6">

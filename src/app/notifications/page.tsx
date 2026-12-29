@@ -14,7 +14,7 @@ import { timeoutSignal } from "@/lib/compat";
 import { When } from "@/components/ui/live-time";
 import { FoldLi } from "@/components/ui/motion";
 import { cn } from "@/lib/cn";
-import { IconBell, IconCheck, IconUser, IconUserCheck, IconCheckCircle, IconXCircle, IconMessage, IconRefresh, IconPaperclip, IconTrash, IconClock, IconPresentation, IconRocket, IconSun } from "@/components/ui/icons";
+import { IconBell, IconCheck, IconUser, IconUserCheck, IconCheckCircle, IconXCircle, IconMessage, IconRefresh, IconPaperclip, IconTrash, IconClock, IconPresentation, IconRocket, IconSun, IconLock } from "@/components/ui/icons";
 import { useSession } from "@/components/providers/session-provider";
 import type { Notification } from "@/lib/types";
 import { NudgeActions } from "./nudge-actions";
@@ -45,6 +45,8 @@ const KIND_META: Record<string, { icon: React.ReactNode; cls: string }> = {
   "release.store_ahead": { icon: <IconRocket size={15} />, cls: "bg-sky-50 text-sky-700 ring-sky-200" },
   "meeting.schedule": { icon: <IconPresentation size={15} />, cls: "bg-amber-50 text-amber-700 ring-amber-200" },
   "task.stale": { icon: <IconClock size={15} />, cls: "bg-sky-50 text-sky-700 ring-sky-200" },
+  "security.device": { icon: <IconLock size={15} />, cls: "bg-amber-50 text-amber-700 ring-amber-200" },
+  "security.admin": { icon: <IconLock size={15} />, cls: "bg-amber-50 text-amber-700 ring-amber-200" },
   "my.day": { icon: <IconSun size={15} />, cls: "bg-brand-50 text-brand-700 ring-brand-200" },
 };
 const FALLBACK_META = { icon: <IconBell size={15} />, cls: "bg-canvas text-ink-muted ring-line" };

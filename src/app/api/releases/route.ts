@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
+import { rateLimited } from "@/lib/rate-limit";
 import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
 import { cleanText, isUniqueViolation, isUuid, oneOf } from "@/lib/validate";
@@ -47,6 +48,9 @@ async function handleGET(req: NextRequest) {
 async function handlePOST(req: NextRequest) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  // Each request reaches every admin's Inbox: a loop must not.
+  const blocked = meetingsOnlyBlocked(u) ?? (await rateLimited(u.uid, "release-new", 20, 60));
+  if (blocked) return blocked;
   const b = await readJsonObject(req);
   const v = releasePatch(b, false);
   if ("error" in v) return fail(v.error);

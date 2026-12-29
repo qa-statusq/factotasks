@@ -28,9 +28,10 @@ const SESSION_S = 7 * 24 * 60 * 60;
 async function renewed(payload: JWTPayload, res: NextResponse): Promise<NextResponse> {
   const iat = typeof payload.iat === "number" ? payload.iat : 0;
   if (Date.now() / 1000 - iat < RENEW_AFTER_S) return res;
+  // A token that names no recorded sign-in can't be ended one by one: it runs out instead of rolling on.
+  if (typeof payload.sid !== "string") return res;
   try {
-    const claims: Record<string, unknown> = { uid: payload.uid, role: payload.role, email: payload.email, tv: payload.tv, mc: payload.mc };
-    if (typeof payload.sid === "string") claims.sid = payload.sid;
+    const claims: Record<string, unknown> = { uid: payload.uid, role: payload.role, email: payload.email, tv: payload.tv, mc: payload.mc, sid: payload.sid };
     const token = await new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("7d").sign(SECRET);
     res.cookies.set(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: SESSION_S });
   } catch {
@@ -40,11 +41,12 @@ async function renewed(payload: JWTPayload, res: NextResponse): Promise<NextResp
 }
 
 async function decode(token: string | undefined): Promise<JWTPayload | null> {
-  if (!token) return null;
+  // Fail closed on a missing / short key (lib/auth.ts refuses one too).
+  if (!token || SECRET.length < 32) return null;
   try {
     // Pin the algorithm so a future key-type refactor can't open an alg-confusion hole.
     const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"] });
-    return payload;
+    return typeof payload.uid === "string" && payload.uid ? payload : null;
   } catch {
     return null;
   }
@@ -162,6 +164,20 @@ export async function proxy(req: NextRequest) {
   };
   const rendered = () => harden(NextResponse.next({ request: { headers: requestHeaders } }));
   const withCsp = harden;
+
+  // Another website may never make the browser write here. The cookie is SameSite=Strict already; this
+  // refuses the request itself (sign-in included), and one from a sandboxed report too.
+  if (pathname.startsWith("/api") && !/^(GET|HEAD|OPTIONS)$/.test(req.method)) {
+    const from = req.headers.get("sec-fetch-site");
+    if (from === "cross-site" || from === "same-site") return withCsp(NextResponse.json({ error: "Not allowed" }, { status: 403 }));
+  }
+  // An uploaded page runs ONLY inside the panel's viewer (an iframe). Opened as a page of its own it would
+  // sit under the panel's address and could imitate the sign-in screen: there it downloads instead.
+  if (runFile && req.headers.get("sec-fetch-dest") !== "iframe") {
+    const url = req.nextUrl.clone();
+    url.search = "?download=1";
+    return withCsp(NextResponse.redirect(url));
+  }
 
   // Public paths. /login is handled below — an authed user is bounced off it.
   // Public: sign-in, the cron hook (secret-checked inside) and the store-icon

@@ -7,6 +7,9 @@ import { openSession } from "@/lib/sessions";
 import { rateLimited } from "@/lib/rate-limit";
 import { checkThrottle, registerFailure, clearThrottle, clientIp, reserveAttempt, overLimit, lockIfExceeded, accountKeys } from "@/lib/throttle";
 import { logActivity } from "@/lib/activity";
+import { rememberDevice } from "@/lib/device";
+import { deviceLabel } from "@/lib/sessions";
+import { notifyUsers } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
 
@@ -54,13 +57,17 @@ async function handlePOST(req: NextRequest) {
   // burst can no longer slip past the cap.
   const reserved = await reserveAttempt(keys);
   if (reserved && overLimit(reserved)) return tooMany(Math.max(await lockIfExceeded(reserved), 60));
-  const recordFailure = () => (reserved ? lockIfExceeded(reserved) : registerFailure(keys));
+  const recordFailure = async () => {
+    if (!reserved) return registerFailure(keys);
+    // A lock is worth seeing in Activity: one is a typo, many are someone guessing.
+    if ((await lockIfExceeded(reserved)) > 0) after(() => logActivity({ action: "auth.locked", actor: { email: mail }, summary: "Sign-in paused after too many wrong passwords", ip }));
+  };
 
   const sb = getSupabase();
 
   const { data: user, error: lookupErr } = await sb
     .from("users")
-    .select("id, email, password_hash, role, token_version, must_change_password, is_active")
+    .select("id, email, password_hash, role, token_version, must_change_password, is_active, last_login_at")
     .eq("email", mail)
     .maybeSingle();
   // A failed LOOKUP is not a wrong password: never count it toward lockout.
@@ -89,9 +96,19 @@ async function handlePOST(req: NextRequest) {
       sid,
     });
     await setSessionCookie(token);
+    const knownDevice = await rememberDevice(user.id);
     // Bookkeeping after the reply: the cookie is already on it.
-    const ip = clientIp(req);
     after(async () => {
+      // A browser this person never signed in on: tell them where they already are (not on the very first sign-in).
+      if (!knownDevice && user.last_login_at) {
+        await notifyUsers({
+          userIds: [user.id],
+          kind: "security.device",
+          url: "/profile",
+          tag: `device:${sid ?? user.id}`,
+          message: `New sign-in to your account: ${deviceLabel(req.headers.get("user-agent"))}. Not you? Change your password now; that signs out every other device`,
+        });
+      }
       await Promise.all([clearThrottle(keys), sb.from("users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id)]);
       await logActivity({ action: "auth.login", actor: { id: user.id, email: user.email }, summary: "Signed in", ip });
     });

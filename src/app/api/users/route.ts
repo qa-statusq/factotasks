@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { requireAdmin, requireAccessUser } from "@/lib/guard";
+import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword } from "@/lib/password";
 import { serverError, readJsonObject, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
+import { passwordProblem } from "@/lib/password-rules";
+import { confirmSelf } from "@/lib/reauth";
+import { adminIds, notifyUsers } from "@/lib/notify";
 import { cleanName, displayName } from "@/lib/name";
 import { cleanLine, oneOf, EMAIL_RE, isUniqueViolation } from "@/lib/validate";
 import { DEPARTMENTS, LIMITS, USER_COLORS } from "@/lib/domain";
@@ -30,8 +33,9 @@ async function handleGET() {
 /** Invite a teammate (admin only). They sign in with the temporary password
  * and must set their own before using the panel. */
 async function handlePOST(req: NextRequest) {
-  const denied = await requireAdmin();
-  if (denied) return denied;
+  const me = await requireAccessUser();
+  if (me instanceof NextResponse) return me;
+  if (me.role !== "admin") return NextResponse.json({ error: "Admin access required" }, { status: 403 });
 
   const b = await readJsonObject(req);
   const mail = String(b.email || "").trim().toLowerCase();
@@ -45,8 +49,13 @@ async function handlePOST(req: NextRequest) {
 
   if (!first) return NextResponse.json({ error: "Enter the member's first name" }, { status: 400 });
   if (!EMAIL_RE.test(mail) || mail.length > 200) return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
-  if (pass.length < 8) return NextResponse.json({ error: "Temporary password must be at least 8 characters" }, { status: 400 });
-  if (pass.length > 200) return NextResponse.json({ error: "Password is too long" }, { status: 400 });
+  const weak = passwordProblem(pass, [mail, first, last]);
+  if (weak) return NextResponse.json({ error: weak }, { status: 400 });
+  // Another admin can do everything here: the person adding one proves it is them.
+  if (role === "admin") {
+    const no = await confirmSelf(me, b.confirm_password);
+    if (no) return no;
+  }
 
   const sb = getSupabase();
   // Avatar colour is automatic: the palette entry the team uses least.
@@ -73,6 +82,7 @@ async function handlePOST(req: NextRequest) {
     if (isUniqueViolation(error)) return NextResponse.json({ error: "A user with that email already exists" }, { status: 409 });
     return serverError(error);
   }
+  if (role === "admin") after(async () => notifyUsers({ userIds: await adminIds(), kind: "security.admin", url: "/team", message: `${displayName(me.firstName, me.lastName) || me.email} added ${displayName(first, last)} as an admin` }));
   after(() => logActivity({
     action: "user.invite",
     entityType: "user",

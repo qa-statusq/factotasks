@@ -114,3 +114,9 @@ export const isPackageId = (s: string) => PACKAGE_RE.test(s) && s.length <= 150;
 export const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "23505";
 /** Our own plpgsql `raise ... errcode P0002` (no_data_found): row missing. */
 export const isNoData = (e: unknown) => (e as { code?: string } | null)?.code === "P0002";
+
+/** Approvals name the request the admin was looking at (its time): a newer one that replaced it is never decided unseen. */
+export function sawRequest(seen: unknown, current: string | null | undefined): boolean {
+  return typeof seen !== "string" || !seen || (!!current && Date.parse(seen) === Date.parse(current));
+}
+export const REQUEST_CHANGED = "This request changed since you opened it. Refresh and look at it again";

@@ -102,8 +102,6 @@ env:
     secret: FACTOTASKS_SMTP_PASS
     availability:
       - RUNTIME
-  - variable: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
-    secret: FACTOTASKS_PLAY_SERVICE_ACCOUNT_JSON
   # APP_PASSWORD / ADMIN_EMAIL / ADMIN_PASSWORD are deliberately NOT deployed:
   # the admin account is created once (locally via `npm run create-admin`, or the
   # first sign-in bootstrap), after which they are not needed anywhere.

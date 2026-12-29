@@ -17,7 +17,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const action = b.action;
   if (action !== "approve" && action !== "reject" && action !== "withdraw") return fail("Invalid action");
   try {
-    return memberJson(u, await decideTaskEdit(u, id.toLowerCase(), action, cleanText(b.note, LIMITS.note) || null));
+    return memberJson(u, await decideTaskEdit(u, id.toLowerCase(), action, cleanText(b.note, LIMITS.note) || null, b.seen));
   } catch (e) {
     if (e instanceof EditConflict) return fail(e.message, 409);
     if ((e as { status?: number }).status === 403) return fail((e as Error).message, 403);

@@ -10,6 +10,9 @@ import { canKeepUploading } from "@/lib/series-access";
 
 export const dynamic = "force-dynamic";
 
+/** Far above any real meeting; stops an upload that never ends from filling the storage. */
+const MAX_RECORDING_BYTES = 8 * 1024 ** 3;
+
 /**
  * One chunk of the file, relayed to the Drive upload session.
  *   headers: x-chunk-offset (bytes already sent), x-chunk-total ("*" while the
@@ -39,6 +42,7 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
     await getSupabase().from("meeting_recordings").delete().eq("id", id);
     return NextResponse.json({ done: true, empty: true, received: 0, recording: null });
   }
+  if (offset > MAX_RECORDING_BYTES || (total ?? 0) > MAX_RECORDING_BYTES) return fail("This recording is too large", 413);
   if (total != null && (!Number.isInteger(total) || total <= 0 || offset > total)) return fail("Bad total size");
   // Never buffer more than one chunk, whatever the request declares.
   const body = await readCappedBody(req, DRIVE_CHUNK_BYTES);

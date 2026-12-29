@@ -2556,14 +2556,20 @@ on conflict do nothing;
 
 -- Live delivery (Supabase Realtime, private channels): a signed-in person's token opens only their own
 -- channel "user:<id>" and the shared online-status channel. Skipped where Realtime isn't installed.
+-- (073) Only people of THIS panel: a token names someone in users who is active. The project's own sign-up
+-- (Supabase Auth) also issues "authenticated" tokens, and those people are nobody here.
+create or replace function ft_live_person() returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  return exists (select 1 from public.users u where u.id::text = (auth.jwt() ->> 'sub') and u.is_active);
+end $$;
 do $$ begin
   if exists (select 1 from information_schema.tables where table_schema = 'realtime' and table_name = 'messages') then
     execute 'drop policy if exists ft_chat_read on realtime.messages';
     execute $p$create policy ft_chat_read on realtime.messages for select to authenticated
-      using (realtime.topic() = 'user:' || (auth.jwt() ->> 'sub') or realtime.topic() = 'presence:team')$p$;
+      using ((realtime.topic() = 'user:' || (auth.jwt() ->> 'sub') or realtime.topic() = 'presence:team') and public.ft_live_person())$p$;
     execute 'drop policy if exists ft_chat_presence on realtime.messages';
     execute $p$create policy ft_chat_presence on realtime.messages for insert to authenticated
-      with check (realtime.topic() = 'presence:team' and extension = 'presence')$p$;
+      with check (realtime.topic() = 'presence:team' and extension = 'presence' and public.ft_live_person())$p$;
   end if;
 end $$;
 
@@ -3140,7 +3146,7 @@ begin
   if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is not null then
     begin
       v_event := jsonb_build_object('type', 'message', 'chat_id', p_chat, 'seq', (v_res->'message'->>'seq')::bigint, 'message', v_res->'message');
-      for r in select user_id from chat_members where chat_id = p_chat loop
+      for r in select m.user_id from chat_members m join users u on u.id = m.user_id and u.is_active where m.chat_id = p_chat loop
         execute 'select realtime.send($1, $2, $3, true)' using v_event, 'chat', 'user:' || r.user_id::text;
       end loop;
       v_live := true;
@@ -3462,3 +3468,6 @@ alter default privileges in schema public grant execute on functions to service_
 -- were still executable by anon. Revoke it for that role itself.
 alter default privileges for role postgres revoke execute on functions from public;
 alter default privileges for role postgres grant execute on functions to service_role;
+-- (073) The one function a browser's live-channel token runs (inside the realtime policies): says only whether its own person is active.
+revoke all on function ft_live_person() from public, anon;
+grant execute on function ft_live_person() to authenticated, service_role;

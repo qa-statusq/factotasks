@@ -3,7 +3,7 @@ import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
 import { fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
-import { cleanText, isNoData, isUuid } from "@/lib/validate";
+import { cleanText, isNoData, isUuid, sawRequest, REQUEST_CHANGED } from "@/lib/validate";
 import { STATUS_META, isTaskStatus, taskRef, LIMITS } from "@/lib/domain";
 import { loadOwnership, loadCard, involved } from "@/lib/tasks";
 import { canApprove } from "@/lib/task-access";
@@ -51,6 +51,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   if (!canApprove(u)) return fail("Admin access required", 403);
+  if (!sawRequest(b.seen, own.requested_at)) return fail(REQUEST_CHANGED, 409);
 
   if (action === "approve") {
     // A request the panel filed after an app edit ("Shipped on every target …") keeps that note on the

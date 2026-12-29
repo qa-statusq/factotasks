@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "./supabase";
+import { clientIp } from "./throttle";
 
 /**
  * Best-effort fixed-window rate limit for expensive endpoints (AI generation,
@@ -56,6 +57,9 @@ export async function rateLimited(
     return null; // fail-open
   }
 }
+
+/** Public links (no sign-in): too many requests from one address, counted in memory so a flood never reaches the database. */
+export const publicLimited = (headers: Headers, action: string, max: number) => rateLimitedLocal(clientIp({ headers } as Request), action, max, 60);
 
 const localHits = new Map<string, number>();
 

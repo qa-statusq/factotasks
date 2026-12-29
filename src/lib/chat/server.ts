@@ -126,9 +126,10 @@ function realtimeConfigured(): boolean {
   return !!(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY && process.env.SUPABASE_JWT_SECRET);
 }
 
-const TOKEN_TTL_S = 60 * 60;
+// Short, so a signed-out or deactivated person's live channel closes soon (the browser asks for a new one 5 min before the end).
+const TOKEN_TTL_S = 15 * 60;
 
-/** A one-hour pass for the browser: opens only the person's own channel (policy on realtime.messages). */
+/** A 15-minute pass for the browser: opens only the person's own channel (policy on realtime.messages). */
 export async function realtimeToken(userId: string): Promise<{ url: string; key: string; token: string; expires_at: number } | null> {
   if (!realtimeConfigured()) return null;
   const exp = Math.floor(Date.now() / 1000) + TOKEN_TTL_S;

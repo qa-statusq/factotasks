@@ -44,6 +44,6 @@ export const HELP: { q: string; a: string }[] = [
   { q: "Add people, roles", a: "Admins add people under Team with a temporary password. Admins manage apps, people, meetings and approvals. Members work on the tasks of the apps they belong to, plus general tasks they are on or made." },
   { q: "Give someone access to an app or meeting", a: "An admin adds them on the app's Members tab, or to a series under Meetings, Series, People." },
   { q: "Dark mode", a: "Profile has Light, Dark and System." },
-  { q: "Change password, signed-in devices", a: "Both are under Profile." },
+  { q: "Change password, signed-in devices", a: "Both are under Profile. A new password needs at least 10 characters and can't be a common one or your own name. A sign-in ends after 7 days without use and after 30 days at the latest. When your account is used on a new browser, you get a notice in the Inbox and on your devices." },
   { q: "Storage cleanup", a: "Settings, Storage (admins): old recording videos and large files of closed tasks can be removed automatically, always after a notice of at least 7 days. It is off until turned on." },
 ];

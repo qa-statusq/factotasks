@@ -62,7 +62,7 @@ function scrub(s: string): string {
   let out = s;
   for (const [re, rep] of SECRET_PATTERNS) out = out.replace(re, rep);
   // Exact values of configured secrets, wherever they appear.
-  for (const name of ["SUPABASE_SERVICE_ROLE_KEY", "AUTH_SECRET", "CRON_SECRET", "VAPID_PRIVATE_KEY", "APP_PASSWORD", "ADMIN_PASSWORD"]) {
+  for (const name of ["SUPABASE_SERVICE_ROLE_KEY", "AUTH_SECRET", "CRON_SECRET", "VAPID_PRIVATE_KEY", "SUPABASE_JWT_SECRET", "SMTP_PASS", "APP_PASSWORD", "ADMIN_PASSWORD"]) {
     const v = process.env[name];
     if (v && v.length >= 8) out = out.split(v).join("[redacted]");
   }

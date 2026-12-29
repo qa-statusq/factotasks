@@ -4,6 +4,7 @@ import { fail } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { chatForUser, type ChatAccess, chatGate } from "@/lib/chat/server";
 import type { SessionUser } from "@/lib/auth";
+import { getSupabase } from "@/lib/supabase";
 
 /** The signed-in member, the chat and the message id of a /api/chats/[id]/messages/[msgId] call — or the error to send. */
 export async function messageContext(params: Promise<{ id: string; msgId: string }>): Promise<{ u: SessionUser; access: ChatAccess; chatId: string; msgId: string } | { res: NextResponse }> {
@@ -15,6 +16,10 @@ export async function messageContext(params: Promise<{ id: string; msgId: string
   if (!isUuid(id) || !isUuid(msgId)) return { res: fail("Message not found", 404) };
   const access = await chatForUser(u.uid, id);
   if (!access) return { res: fail("Chat not found", 404) };
+  // The message must be OF this chat, checked before anything is written (edit / delete look only at the sender).
+  const { data: own, error } = await getSupabase().from("chat_messages").select("id").eq("id", msgId).eq("chat_id", id).maybeSingle();
+  if (error) return { res: fail("Something went wrong. Please try again.", 503) };
+  if (!own) return { res: fail("Message not found", 404) };
   return { u, access, chatId: id, msgId };
 }
 

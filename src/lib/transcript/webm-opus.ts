@@ -67,6 +67,8 @@ function headerAt(b: Uint8Array, at: number) {
 }
 
 function uintOf(b: Uint8Array, at: number, n: number): number {
+  // The size comes from the file: an EBML number is at most 8 bytes, inside the buffer. Anything else would loop for hours.
+  if (n > 8 || at + n > b.length) return 0;
   let v = 0;
   for (let i = 0; i < n; i++) v = v * 256 + b[at + i];
   return v;
@@ -124,7 +126,7 @@ export function parseHead(b: Uint8Array): { info: OpusTrack } | { needMore: true
               const d = q + c.len;
               if (c.id === ID_TRACK_NUMBER) num = uintOf(b, d, c.size);
               else if (c.id === ID_TRACK_TYPE) type = uintOf(b, d, c.size);
-              else if (c.id === ID_CODEC_ID) codec = String.fromCharCode(...b.subarray(d, d + c.size)).replace(/\0+$/, "");
+              else if (c.id === ID_CODEC_ID) codec = String.fromCharCode(...b.subarray(d, d + Math.min(c.size, 64))).replace(/\0+$/, "");
               else if (c.id === ID_CODEC_PRIVATE) priv = b.slice(d, d + c.size);
               else if (c.id === ID_AUDIO) {
                 for (let r = d; r < d + c.size; ) {

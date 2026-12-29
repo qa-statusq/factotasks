@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { publicLimited } from "@/lib/rate-limit";
 import { shareView, type ShareVersion } from "@/lib/share-links";
 import { AppTile, PlatformGlyph } from "@/components/ui/task-chips";
 import { fmtYmd } from "@/lib/time";
@@ -39,7 +41,7 @@ function VersionCard({ v }: { v: ShareVersion }) {
 /** Read-only release status for a client or stakeholder (no sign-in). */
 export default async function SharePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const view = await shareView(token);
+  const view = publicLimited(await headers(), "share", 240) ? null : await shareView(token);
   if (!view) {
     return (
       <main className="grid min-h-dvh place-items-center bg-canvas px-6">

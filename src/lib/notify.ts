@@ -77,6 +77,8 @@ const TITLE_FOR: Record<string, string> = {
   "release.released": "Released",
   "release.store_ahead": "New version on the store",
   "meeting.schedule": "Repeating meeting not created",
+  "security.device": "New sign-in to your account",
+  "security.admin": "Admin access changed",
 };
 
 /** Every admin's id (for "needs your approval" fan-out). */

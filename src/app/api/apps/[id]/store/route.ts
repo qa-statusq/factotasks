@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
 import { canSeeApp } from "@/lib/visibility";
 import { getSupabase } from "@/lib/supabase";
 import { fail, memberJson, serverError, withErrors } from "@/lib/api";
@@ -28,6 +28,8 @@ export type StorePack = {
 async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const { id } = await params;
   if (!isUuid(id) || !(await canSeeApp(u, id))) return fail("App not found", 404);
   const sb = getSupabase();
@@ -90,6 +92,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   if (u.role !== "admin") return fail("Only admins can sync", 403);
   const { id } = await params;
   if (!isUuid(id)) return fail("App not found", 404);

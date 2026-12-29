@@ -28,7 +28,7 @@ src/lib/                 auth, guard, task-access, series-access, validate, doma
                          store-check + store-listing (Play/App Store), google-drive, serve-file, recorder/, push, notify
 src/proxy.ts             CSP nonce, security headers, auth redirect (cookie `ft_session`)
 supabase/schema.sql      full schema, RPCs, triggers, lockdown (re-runnable)
-supabase/migrations/     numbered incremental migrations 001-072 (057 unused)
+supabase/migrations/     numbered incremental migrations 001-073 (057 unused)
 supabase/storage.sql     legacy attachments bucket; maintenance/wipe_to_clean.sql resets test data
 scripts/                 test-schema (PGlite), check-setup, create-admin, e2e-api, make-icons, copy-pdfjs, gen-dark-theme
 ```
@@ -322,6 +322,14 @@ T-n"; app groups show the next
 - Any 401 signs the tab out (`/login?expired=1`, proxy expires the cookie); 401 only ever means a dead session.
   Sign-ins roll: the proxy re-issues a token older than 12 h (7 days from last use). While a meeting is being recorded
   a dead session never leaves the page (`holdSessionEnd`); chunk uploads wait for a new sign-in in another tab.
+- Security rules (audit 2026-12-29; tests `security.test.ts`, `security-account.test.ts`):
+  - Sign-ins end 30 days after they were made (`SESSION_MAX_DAYS`, lib/auth.ts) and after 7 unused days; a token without `sid` is never renewed. New passwords: `lib/password-rules.ts` (10+, not common, not the own name).
+  - Resetting someone's password, making or adding an admin needs the acting admin's OWN password (`confirmSelf`, lib/reauth.ts, `confirm_password`; 403 when wrong); own password only via /api/auth/password. Admins hear about it (`security.admin`).
+  - A sign-in on a browser without the signed `ft_device` cookie tells the person (`security.device`; can't be switched off).
+  - Proxy: API writes with Sec-Fetch-Site cross-site / same-site get 403; an uploaded HTML file (`?run=1`) runs only in the viewer's iframe, opened on its own it downloads.
+  - Any size read from an uploaded file is bounded before looping or buffering (EBML numbers max 8 bytes). Public pages use `publicLimited`.
+  - Approvals send `seen` (requested_at): a request replaced meanwhile answers 409. Members can't move a version with tasks to another platform.
+  - Live channel (073 `ft_live_person`): the realtime policies accept only active people in `users`; the pass lasts 15 min. Supabase's own sign-up must stay OFF (Authentication → Sign In / Providers).
 - Attachments: up to 500 MB; files > 24 MB go browser -> Shared Drive in pieces; served through the panel
   (`lib/serve-file.ts`, range support); magic-byte sniffing, generated keys. UI must never name the storage service.
   (README still describes Supabase Storage / 15 MB — outdated since migration 020.)

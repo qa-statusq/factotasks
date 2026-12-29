@@ -22,12 +22,18 @@ import { zohoQuery } from "./zoho";
 
 type Sb = ReturnType<typeof getSupabase>;
 
-/** The team's own words: the most frequent words in task titles (cached; they change slowly). */
-let vocabCache: { at: number; words: string[] } | null = null;
+/** The team's own words: the most frequent words in the titles of tasks THIS person may see (cached; they change slowly). */
+const vocabCache = new Map<string, { at: number; words: string[] }>();
 const VOCAB_SKIP = new Set("the and for with from into that this will should have add make create new all are our use not app apps fix issue update task tasks screen check data user users list page option based when show change remove after before".split(" "));
-async function teamVocab(): Promise<string[]> {
-  if (vocabCache && Date.now() - vocabCache.at < 30 * 60_000) return vocabCache.words;
-  const { data } = await getSupabase().from("tasks").select("title").order("updated_at", { ascending: false }).limit(1000);
+async function teamVocab(u: SessionUser): Promise<string[]> {
+  if (u.role !== "admin" && u.meetingsOnly) return [];
+  const who = u.role === "admin" ? "admin" : u.uid;
+  const hit = vocabCache.get(who);
+  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.words;
+  const apps = await visibleAppIds(u);
+  let q = getSupabase().from("tasks").select("title").order("updated_at", { ascending: false }).limit(1000);
+  if (apps !== null) q = q.or(memberTaskFilter(u.uid, apps));
+  const { data } = await q;
   const count = new Map<string, number>();
   for (const r of (data ?? []) as { title: string }[]) {
     for (const w of new Set(r.title.split(/[^\p{L}\p{N}]+/u).filter((x) => x.length >= 3))) {
@@ -44,7 +50,8 @@ async function teamVocab(): Promise<string[]> {
     best.set(k, cur ? [cur[1] >= n ? cur[0] : w, cur[1] + n] : [w, n]);
   }
   const words = [...best.values()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 120).map(([w]) => w);
-  vocabCache = { at: Date.now(), words };
+  if (vocabCache.size > 300) vocabCache.clear();
+  vocabCache.set(who, { at: Date.now(), words });
   return words;
 }
 
@@ -66,7 +73,7 @@ export function loadAskContext(u: SessionUser, recordingId: string | null = null
 
 async function buildAskContext(u: SessionUser): Promise<AskContext> {
   const sb = getSupabase();
-  const [appIds, seriesIds, vocab] = await Promise.all([visibleAppIds(u), u.role === "admin" ? null : memberSeriesIds(u.uid), teamVocab().catch(() => [] as string[])]);
+  const [appIds, seriesIds, vocab] = await Promise.all([visibleAppIds(u), u.role === "admin" ? null : memberSeriesIds(u.uid), teamVocab(u).catch(() => [] as string[])]);
   const [people, apps, series] = await Promise.all([
     sb.from("users").select("id, first_name, last_name, email").eq("is_active", true).limit(500),
     appIds === null ? sb.from("apps").select("id, name").neq("status", "archived").limit(300) : appIds.length ? sb.from("apps").select("id, name").in("id", appIds).limit(300) : Promise.resolve({ data: [] }),

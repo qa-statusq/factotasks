@@ -6,6 +6,7 @@ import { Field, Input } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/misc";
 import { Logo } from "@/components/ui/logo";
 import { postJson } from "@/lib/http";
+import { PASSWORD_HINT, passwordProblem } from "@/lib/password-rules";
 import { signOut } from "@/lib/signout";
 import { IconEye, IconEyeOff } from "@/components/ui/icons";
 
@@ -24,7 +25,8 @@ export default function SetPasswordPage() {
     // (The shell has no equivalent race: its sign-out overlay covers the UI.)
     if (leaving || loading) return;
     setError("");
-    if (pw.length < 8) return setError("Password must be at least 8 characters.");
+    const weak = passwordProblem(pw);
+    if (weak) return setError(weak);
     if (pw !== confirm) return setError("Passwords don't match.");
     setLoading(true);
     const { ok, data } = await postJson("/api/auth/set-password", { password: pw });
@@ -80,7 +82,7 @@ export default function SetPasswordPage() {
                 type={show ? "text" : "password"}
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
-                placeholder="At least 8 characters"
+                placeholder={PASSWORD_HINT}
                 autoFocus
                 autoComplete="new-password"
                 className="pr-10"

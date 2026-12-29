@@ -23,6 +23,7 @@ import { istDate } from "@/lib/time";
 import { When } from "@/components/ui/live-time";
 import { cn } from "@/lib/cn";
 import { NAME_MAX } from "@/lib/name";
+import { PASSWORD_HINT, PASSWORD_MIN } from "@/lib/password-rules";
 import { DEPARTMENTS, DEPARTMENT_META, LIMITS, type Department } from "@/lib/domain";
 import { IconUsers, IconPlus, IconSearch, IconEye, IconEyeOff, IconMore } from "@/components/ui/icons";
 import type { TeamMember } from "@/lib/types";
@@ -32,6 +33,9 @@ const ROLE_OPTIONS = [
   { value: "member", label: "Member" },
   { value: "admin", label: "Admin" },
 ];
+
+/** Handing over an account or admin rights: the admin's own password first (checked by the server). */
+const OWN_PASSWORD = (title: string) => ({ title, message: "Enter your own password to confirm it's you.", placeholder: "Your password", type: "password" as const, minLength: 1, confirmLabel: "Confirm" });
 
 export default function TeamPage() {
   const { isAdmin, me } = useSession();
@@ -165,7 +169,7 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
-  const { confirm } = useDialog();
+  const { confirm, prompt } = useDialog();
   const [role, setRole] = useState("member");
   const [meetingsOnly, setMeetingsOnly] = useState(false);
   const [department, setDepartment] = useState<string>("android");
@@ -186,9 +190,14 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
 
   async function submit() {
     if (busy) return;
+    let own: string | null = null;
+    if (role === "admin") {
+      own = await prompt(OWN_PASSWORD(`Add ${first || "them"} as an admin?`));
+      if (own === null) return;
+    }
     setBusy(true);
     setError("");
-    const { ok, data } = await postJson("/api/users", { first_name: first, last_name: last, email, password, role, department, title, meetings_only: role === "member" && meetingsOnly });
+    const { ok, data } = await postJson("/api/users", { confirm_password: own, first_name: first, last_name: last, email, password, role, department, title, meetings_only: role === "member" && meetingsOnly });
     setBusy(false);
     if (ok) {
       reloadTeam();
@@ -232,7 +241,7 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
         <Field label="Work email">
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" autoComplete="off" />
         </Field>
-        <Field label="Temporary password" hint="At least 8 characters. They'll be asked to change it on first sign-in.">
+        <Field label="Temporary password" hint={`${PASSWORD_HINT}. They'll be asked to change it on first sign-in.`}>
           <div className="flex gap-2">
             <div className="relative flex-1">
               <Input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" className="pr-10" />
@@ -292,12 +301,19 @@ function MemberSheet({ member: m, meId, onClose }: { member: TeamMember; meId?: 
   }
 
   async function save() {
-    if (await patch({ first_name: first, last_name: last, role, department, title, ...(role === "member" ? { meetings_only: meetingsOnly } : {}) }, "Teammate updated")) onClose();
+    let own: string | null = null;
+    if (role === "admin" && m.role !== "admin") {
+      own = await prompt(OWN_PASSWORD(`Make ${m.name} an admin?`));
+      if (own === null) return;
+    }
+    if (await patch({ confirm_password: own, first_name: first, last_name: last, role, department, title, ...(role === "member" ? { meetings_only: meetingsOnly } : {}) }, "Teammate updated")) onClose();
   }
   async function reset() {
-    const pw = await prompt({ title: `Reset ${m.name}'s password`, message: "Set a temporary password; they'll be asked to change it on next sign-in. All their sessions are signed out.", placeholder: "Temporary password (min 8)", type: "text", minLength: 8, confirmLabel: "Reset" });
+    const pw = await prompt({ title: `Reset ${m.name}'s password`, message: "Set a temporary password; they'll be asked to change it on next sign-in. All their sessions are signed out.", placeholder: `Temporary password (min ${PASSWORD_MIN})`, type: "text", minLength: PASSWORD_MIN, confirmLabel: "Reset" });
     if (pw === null) return;
-    await patch({ password: pw }, "Password reset — share the temporary password", "reset");
+    const own = await prompt(OWN_PASSWORD(`Reset ${m.name}'s password?`));
+    if (own === null) return;
+    await patch({ password: pw, confirm_password: own }, "Password reset — share the temporary password", "reset");
   }
   async function toggleActive() {
     const next = !m.is_active;

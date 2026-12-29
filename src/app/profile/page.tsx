@@ -15,6 +15,7 @@ import { useDialog } from "@/components/ui/dialog";
 import { When } from "@/components/ui/live-time";
 import { signOut } from "@/lib/signout";
 import { NAME_MAX, displayName } from "@/lib/name";
+import { PASSWORD_HINT, passwordProblem } from "@/lib/password-rules";
 import { DEPARTMENT_META, LIMITS } from "@/lib/domain";
 import { useOnChange } from "@/lib/use-on-change";
 import { IconUser, IconLock, IconEye, IconEyeOff, IconBell, IconSun } from "@/components/ui/icons";
@@ -383,6 +384,7 @@ function SessionsCard() {
 }
 
 function ChangePasswordCard() {
+  const { me } = useSession();
   const { toast } = useToast();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -397,7 +399,8 @@ function ChangePasswordCard() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    if (next.length < 8) return setError("New password must be at least 8 characters.");
+    const weak = passwordProblem(next, [me?.email, me?.first_name, me?.last_name]);
+    if (weak) return setError(weak);
     if (next !== confirm) return setError("Passwords don't match.");
     setBusy(true);
     // The other devices are signed out; their push subscriptions go with them.
@@ -428,7 +431,7 @@ function ChangePasswordCard() {
           </Field>
           <Field label="New password">
             <div className="relative">
-              <Input type={show ? "text" : "password"} value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" placeholder="At least 8 characters" className="pr-10" />
+              <Input type={show ? "text" : "password"} value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" placeholder={PASSWORD_HINT} className="pr-10" />
               {/* The wrapper is positioned, so .tap (position: relative) can grow the button's hit area. */}
               <span className="absolute right-2.5 top-1/2 flex -translate-y-1/2">
                 <button type="button" onClick={() => setShow((v) => !v)} className="tap rounded-md p-1 text-ink-subtle hover:text-ink" aria-label={show ? "Hide password" : "Show password"}>

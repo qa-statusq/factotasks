@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { requireAccessUser } from "@/lib/guard";
+import { requireAccessUser, meetingsOnlyBlocked } from "@/lib/guard";
+import { rateLimited } from "@/lib/rate-limit";
 import { getSupabase } from "@/lib/supabase";
 import { ok, fail, serverError, readJsonObject, memberJson, withErrors } from "@/lib/api";
 import { logActivity } from "@/lib/activity";
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u);
+  if (blocked) return blocked;
   const { id } = await params;
   if (!isUuid(id)) return fail("Release not found", 404);
   const { data, error } = await getSupabase().from("releases").select(RELEASE_SELECT).eq("id", id).maybeSingle();
@@ -35,6 +38,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const u = await requireAccessUser();
   if (u instanceof NextResponse) return u;
+  const blocked = meetingsOnlyBlocked(u) ?? (await rateLimited(u.uid, "release", 40, 60));
+  if (blocked) return blocked;
   const { id } = await params;
   if (!isUuid(id)) return fail("Release not found", 404);
   const sb = getSupabase();
@@ -59,6 +64,12 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
   if (u.role !== "admin") {
     if (cur.status === "released" && p.status && p.status !== "released") return fail("Only an admin can move a released version back", 403);
     if ("released_at" in p) return fail("Only an admin can change the release date of a shipped version", 403);
+    // Another platform unlinks every task of the version (and reopens shipped ones): never a member's own step.
+    if (p.platform && p.platform !== cur.platform) {
+      const { count, error: cErr } = await sb.from("task_targets").select("task_id", { count: "exact", head: true }).eq("release_id", id);
+      if (cErr) return serverError(cErr);
+      if (cur.status === "released" || count) return fail("Only an admin can move a version with tasks to another platform", 403);
+    }
   }
   // A status equal to the current one is not a change (a stale form resending it must not "un-release").
   if (p.status && p.status === cur.status) delete p.status;

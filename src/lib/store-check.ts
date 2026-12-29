@@ -73,6 +73,11 @@ export async function runStoreCheck({ dryRun = false } = {}): Promise<StoreCheck
     const match = list.find((r) => normVersion(r.version_name) === normVersion(listing.version)) ?? (same.length === 1 ? same[0] : undefined);
     const label = `${app!.name} ${PLATFORM_META[platform].label} v${normVersion(listing.version)}`;
     if (match) {
+      // This store version is already recorded as released (perhaps written differently, "2.9" = "2.9.0"): a
+      // second row equal to it is never shipped automatically; an admin decides.
+      const { data: out, error: oErr } = await sb.from("releases").select("version_name").eq("app_id", app_id).eq("platform", platform).eq("status", "released");
+      if (oErr) throw oErr;
+      if ((out ?? []).some((r) => compareVersions(r.version_name as string, listing.version) === 0)) return;
       const released_at = listing.releasedAt && Date.parse(listing.releasedAt) <= Date.now() ? listing.releasedAt : new Date().toISOString();
       if (dryRun) {
         result.released.push({ app: app!.name, platform, version: match.version_name, released_at, tasks: 0 });

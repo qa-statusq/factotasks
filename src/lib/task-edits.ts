@@ -5,6 +5,7 @@ import { logActivity } from "./activity";
 import { adminIds, notifyUsers } from "./notify";
 import { displayName } from "./name";
 import { PLATFORM_META, PRIORITY_META, STATUS_META, TYPE_META, isTaskStatus, taskRef, type Priority, type TaskType } from "./domain";
+import { sawRequest, REQUEST_CHANGED } from "./validate";
 import { syncTargets, syncGeneralApps, loadOwnership, loadCard, validateTaskRefs, type TaskPatch } from "./tasks";
 import { resyncShipStatus } from "./releases";
 import { getSettings } from "./settings";
@@ -287,15 +288,16 @@ export async function listTaskEdits(taskId?: string): Promise<TaskEditRequest[]>
  * member who asked, or an admin): dropped. The row is taken first, so two admins can't apply it twice;
  * a failed apply puts it back.
  */
-export async function decideTaskEdit(u: SessionUser, taskId: string, action: "approve" | "reject" | "withdraw", note: string | null): Promise<{ mode: string; task: TaskCard | null }> {
+export async function decideTaskEdit(u: SessionUser, taskId: string, action: "approve" | "reject" | "withdraw", note: string | null, seen?: unknown): Promise<{ mode: string; task: TaskCard | null }> {
   const sb = getSupabase();
   const { data: req } = await sb.from("task_edit_requests").select("task_id, patch, assignees, note, requested_by, requested_at").eq("task_id", taskId).maybeSingle();
   if (!req) throw new EditConflict("This edit was already decided — refresh to see the task");
   const isAdmin = u.role === "admin";
   if (action === "withdraw" ? req.requested_by !== u.uid && !isAdmin : !isAdmin) throw Object.assign(new Error(action === "withdraw" ? "Only the person who asked can withdraw this edit" : "Admin access required"), { status: 403 });
+  if (action !== "withdraw" && !sawRequest(seen, req.requested_at as string)) throw new EditConflict(REQUEST_CHANGED);
   const own = await loadOwnership(taskId);
   if (!own) throw new EditConflict("Task not found");
-  const { data: took, error: tErr } = await sb.from("task_edit_requests").delete().eq("task_id", taskId).select("task_id");
+  const { data: took, error: tErr } = await sb.from("task_edit_requests").delete().eq("task_id", taskId).eq("requested_at", req.requested_at as string).select("task_id");
   if (tErr) throw tErr;
   if (!took?.length) throw new EditConflict("This edit was already decided — refresh to see the task");
   const who = displayName(u.firstName, u.lastName) || u.email;
