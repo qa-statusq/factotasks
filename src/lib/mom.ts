@@ -92,6 +92,8 @@ export interface MomDraft {
 
 /** What meetings.mom holds: the saved mail (draft or final) and the per-task AI wording cache. */
 interface MomState {
+  /** A one-time meeting's own format, as last made (a series meeting uses its series'). */
+  template?: MomTemplate;
   /** Per task: hash of its text (and format) → the worded line (t) and, for points, its topic (k). */
   lines?: Record<string, { h: string; t: string; k?: string }>;
   /** (points format) The recording's points as last written, and the hash of what they were written from. */
@@ -138,7 +140,7 @@ export interface MomView {
   actions: MomActions;
   /** Include the recording's decisions (saved setting). */
   decisions: boolean;
-  /** (048) The series' MOM format (timeline for one-time meetings). */
+  /** (048) The series' MOM format; a one-time meeting's own (timeline until another is picked). */
   template: MomTemplate;
   /** Server-side only (the route turns it into makes_left for the person asking). */
   makes?: Record<string, number>;
@@ -305,12 +307,13 @@ async function loadState(meetingId: string) {
   if (error || !m) return null;
   const series = (Array.isArray(m.series) ? m.series[0] : m.series) as { name: string; recur_weekday: number | null } | null;
   // (048) Read on its own and allowed to fail, so the MOM keeps working before the migration runs.
-  let template: MomTemplate = "timeline";
+  const state = ((m.mom as MomState | null) ?? {}) as MomState;
+  let template: MomTemplate = !m.series_id && state.template === "points" ? "points" : "timeline";
   if (m.series_id) {
     const { data: t } = await getSupabase().from("meeting_series").select("mom_template").eq("id", m.series_id as string).maybeSingle();
     if ((t as { mom_template?: string } | null)?.mom_template === "points") template = "points";
   }
-  return { m, series, template, state: ((m.mom as MomState | null) ?? {}) as MomState, heldYmd: istDayKey(m.held_at as string) };
+  return { m, series, template, state, heldYmd: istDayKey(m.held_at as string) };
 }
 
 function viewOf(c: MomState, defaultDue: string, template: MomTemplate): MomView {
@@ -356,11 +359,12 @@ export async function readMom(meetingId: string): Promise<MomView | null> {
 }
 
 /** Make (or make again) the draft. Refused while it is finalized. */
-export async function buildMom(meetingId: string, opts: { deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; includeOthers?: boolean; actions?: MomActions; decisions?: boolean; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
+export async function buildMom(meetingId: string, opts: { /** A one-time meeting's format (a series meeting keeps its series'). */ template?: MomTemplate; deadline?: string | null; includeDone?: boolean; includeOpen?: boolean; includeOthers?: boolean; actions?: MomActions; decisions?: boolean; signer: string; countFor?: string; makeLimit?: number; keepSettings?: boolean; onlyIfNoDraft?: boolean }): Promise<MomView | Fail> {
   const sb = getSupabase();
   const s = await loadState(meetingId);
   if (!s) return { error: "Meeting not found", status: 404 };
-  const { m, series, state, heldYmd, template: tpl } = s;
+  const { m, series, state, heldYmd } = s;
+  const tpl = m.series_id ? s.template : (opts.template ?? s.template);
   if (state.status === "final") return { error: "The MOM is finalized — unfinalize it first to make it again", status: 409 };
   const busy = busyFail(state);
   if (busy) return busy;
@@ -610,7 +614,7 @@ export async function buildMom(meetingId: string, opts: { deadline?: string | nu
   for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
-  const next: MomState = { lines: keep, ...(minutes?.h ? { minutes } : {}), deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
+  const next: MomState = { ...(m.series_id ? {} : { template: tpl }), lines: keep, ...(minutes?.h ? { minutes } : {}), deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
   const err = await save(meetingId, next, claimed);
   return err ?? viewOf(next, deadline, tpl);
   }
@@ -707,7 +711,7 @@ export async function discardDraft(meetingId: string, base?: string | null): Pro
   if (staleBase(s.state, base)) return STALE;
   if (s.state.status === "final") return { error: "The MOM is finalized — unfinalize it first", status: 409 };
   // The editors' make counts stay with the meeting (a discard never hands out new tries).
-  const kept: MomState = { makes: s.state.makes ?? {}, updated_at: new Date().toISOString() };
+  const kept: MomState = { ...(s.state.template ? { template: s.state.template } : {}), makes: s.state.makes ?? {}, updated_at: new Date().toISOString() };
   const err = await save(meetingId, kept, s.state);
   return err ?? viewOf(kept, defaultDeadline(s.heldYmd, s.series?.recur_weekday ?? null), s.template);
 }

@@ -17,7 +17,8 @@ import { openMail, devicePlatform } from "@/lib/compose-mail";
 import { cn } from "@/lib/cn";
 import { When } from "@/components/ui/live-time";
 import { IconCheck, IconSend, IconX, IconAlert, IconLock, IconFile, IconTrash, IconCopy } from "@/components/ui/icons";
-import type { MomDraft, MomView } from "@/lib/mom";
+import type { MomDraft, MomTemplate, MomView } from "@/lib/mom";
+import { MOM_FORMATS } from "@/lib/mom-formats";
 import type { Me } from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
@@ -191,6 +192,27 @@ function SubPoints({ subs, editable, onChange }: { subs: { topic: string; text: 
   );
 }
 
+/** A one-time meeting's MOM format (a series has its own in its settings). */
+export function MomFormatPicker({ value, onChange, disabled = false }: { value: MomTemplate; onChange: (v: MomTemplate) => void; disabled?: boolean }) {
+  return (
+    <div className="flex max-w-[24rem] flex-wrap gap-2">
+      {MOM_FORMATS.map((f) => (
+        <button
+          key={f.value}
+          type="button"
+          onClick={() => onChange(f.value)}
+          aria-pressed={value === f.value}
+          disabled={disabled}
+          className={cn("tap flex flex-auto items-center gap-2 whitespace-nowrap rounded-lg border bg-surface px-2.5 py-2 text-left text-[12.5px] font-medium text-ink transition-colors disabled:opacity-60", value === f.value ? "border-ink" : "border-line hover:bg-canvas")}
+        >
+          <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", value === f.value ? "border-ink bg-ink text-on-ink" : "border-line")}>{value === f.value && <IconCheck size={10} />}</span>
+          <span className="min-w-0">{f.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function MomCard({
   meetingId,
   view,
@@ -199,6 +221,8 @@ export function MomCard({
   actionsLeft = 0,
   decisionsCount = 0,
   seriesMeeting = false,
+  template = view.template,
+  onTemplate,
 }: {
   meetingId: string;
   view: MomView & { can_edit?: boolean };
@@ -210,6 +234,10 @@ export function MomCard({
   decisionsCount?: number;
   /** A series meeting: its apps can have open tasks that belong to another meeting (or none). */
   seriesMeeting?: boolean;
+  /** The format the next make uses. */
+  template?: MomTemplate;
+  /** One-time meetings: pick it here (a series meeting follows its series). */
+  onTemplate?: (v: MomTemplate) => void;
 }) {
   const url = `/api/meetings/${meetingId}/mom`;
   const { isAdmin, me } = useSession();
@@ -236,7 +264,7 @@ export function MomCard({
   // checks every few seconds so the new MOM shows the moment it's ready.
   const makingElsewhere = busy !== "make" ? view.making : null;
   const editable = canManage && !final && !makingElsewhere;
-  const format = draft?.template ?? view.template;
+  const format = draft?.template ?? template;
   useEffect(() => {
     if (!makingElsewhere) return;
     const t = setInterval(onChange, 5000);
@@ -289,6 +317,7 @@ export function MomCard({
       await act(
         {
           action: "make",
+          ...(onTemplate ? { template } : {}),
           deadline,
           include_open: includeOpen,
           include_others: seriesMeeting && includeOthers,
@@ -460,16 +489,16 @@ export function MomCard({
           <div className="grid gap-x-6 gap-y-4 px-4 py-4 text-[12.5px] sm:grid-cols-[9rem_minmax(0,1fr)] sm:px-5">
             <p className="font-medium text-ink sm:pt-0.5">Format</p>
             <div className="min-w-0">
-              <p className="font-medium text-ink">{format === "points" ? "Discussion points" : "With timeline"}</p>
-              <p className="mt-0.5 text-[12px] text-ink-subtle">
-                {format === "points"
+              {onTemplate ? <MomFormatPicker value={template} onChange={onTemplate} disabled={!!busy} /> : <p className="font-medium text-ink">{template === "points" ? "Discussion points" : "With timeline"}</p>}
+              <p className={cn("text-[12px] text-ink-subtle", onTemplate ? "mt-1.5" : "mt-0.5")}>
+                {template === "points"
                   ? "App by app — each point a short topic, what was discussed or decided, and who does it when that is known."
                   : "App by app — tasks with the date they are due."}{" "}
-                Set per series in the series settings.
+                {!onTemplate && "Set per series in the series settings."}
               </p>
             </div>
 
-            {format !== "points" && (
+            {template !== "points" && (
               <>
                 <p className="font-medium text-ink sm:pt-2">Tasks due by</p>
                 <div className="w-full max-w-[14rem]">
@@ -498,7 +527,7 @@ export function MomCard({
                   checked={includeDecisions}
                   onChange={setIncludeDecisions}
                   label={`Decisions from the recording (${decisionsCount})`}
-                  description={format === "points" ? "What was decided or agreed, and what was discussed with a clear result, written in with the other points." : "What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."}
+                  description={template === "points" ? "What was decided or agreed, and what was discussed with a clear result, written in with the other points." : "What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."}
                 />
               )}
             </div>
@@ -572,7 +601,7 @@ export function MomCard({
               )}
               {canMake && !settings && (
                 <button type="button" onClick={() => setSettings(true)} className="self-end text-[12px] text-ink-subtle hover:text-ink hover:underline">
-                  Make again with new tasks or a new date…
+                  {onTemplate ? "Make again with new tasks, a new date or another format…" : "Make again with new tasks or a new date…"}
                 </button>
               )}
             </div>

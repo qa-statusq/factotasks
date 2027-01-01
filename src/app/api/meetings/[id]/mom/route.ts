@@ -53,7 +53,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
 
 /**
  * Body:
- *   { action: "make", deadline?, include_open?, include_others?, include_done?, actions?: "none" | "extra" | "only", decisions?: boolean }   admins; MOM editors twice per meeting each
+ *   { action: "make", deadline?, include_open?, include_others?, include_done?, actions?: "none" | "extra" | "only", decisions?: boolean, template?: "timeline" | "points" (one-time meetings) }   admins; MOM editors twice per meeting each
  *   { action: "save", draft }                                     admins and MOM editors
  *   { action: "finalize" }                                        admins and MOM editors
  *   { action: "unfinalize" }                                      admins and MOM editors
@@ -78,7 +78,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     if (b.deadline && !deadline) return fail("Pick a valid date");
     // keep_settings: options left out keep the MOM's saved ones; if_no_draft: refuse (409 draft_exists) when a draft exists.
     const keep = b.keep_settings === true;
+    if (b.template !== undefined && b.template !== "timeline" && b.template !== "points") return fail("Invalid MOM format");
     r = await buildMom(m.id, {
+      template: b.template as "timeline" | "points" | undefined,
       deadline,
       includeOpen: keep && typeof b.include_open !== "boolean" ? undefined : b.include_open === true,
       includeOthers: keep && typeof b.include_others !== "boolean" ? undefined : b.include_others === true,

@@ -14,7 +14,7 @@ const rec = vi.hoisted(() => ({ items: [] as Record<string, unknown>[] }));
 vi.mock("@/lib/transcript/actions", () => ({ meetingActionState: async () => ({ final: true, items: rec.items }) }));
 
 import { GeminiError, generateJson, geminiConfigured } from "@/lib/gemini";
-import { buildMom, defaultDeadline, longDate, meetingBaseName, momEditorIds, readMom, saveDraft, setFinal, slashDate, type MomDraft, type MomView } from "@/lib/mom";
+import { buildMom, defaultDeadline, discardDraft, longDate, meetingBaseName, momEditorIds, readMom, saveDraft, setFinal, slashDate, type MomDraft, type MomView } from "@/lib/mom";
 
 describe("date words", () => {
   it("longDate: 10-December-2025", () => {
@@ -322,6 +322,27 @@ describe("buildMom", () => {
     state.given = ["k1"];
     state.mom = { makes: { ed1: 2 }, updated_at: "2026-12-03T10:00:00.000Z" };
     expect(await buildMom(MID, { deadline: DEADLINE, signer: "E", countFor: "ed1", makeLimit: 2 })).toMatchObject({ status: 429 });
+  });
+
+  it("a one-time meeting picks its own format, which is remembered; a series keeps its series'", async () => {
+    state.series = null;
+    state.cards = [mk(1, { status: "todo" })];
+    state.given = ["k1"];
+    expect((await readMom(MID))!.template).toBe("timeline");
+    const v = ok(await buildMom(MID, { template: "points", signer: "A" }));
+    expect([v.template, v.draft!.template, v.draft!.greeting]).toEqual(["points", "points", "Dear Team,"]);
+    // Made again without saying: the same; edited, finalized or discarded: still remembered.
+    expect(ok(await buildMom(MID, { signer: "A" })).draft!.template).toBe("points");
+    expect(ok(await setFinal(MID, true, "A")).template).toBe("points");
+    ok(await setFinal(MID, false, "A"));
+    expect(ok(await discardDraft(MID)).template).toBe("points");
+    expect((await readMom(MID))!.template).toBe("points");
+    expect(ok(await buildMom(MID, { template: "timeline", signer: "A" })).draft!.template).toBe("timeline");
+    expect((await readMom(MID))!.template).toBe("timeline");
+
+    state.mom = null;
+    state.series = { name: "Mobile Weekly", recur_weekday: 4 };
+    expect(ok(await buildMom(MID, { template: "points", signer: "A" })).draft!.template).toBe("timeline");
   });
 
   it("a greeting edited in one format isn't carried into the other", async () => {

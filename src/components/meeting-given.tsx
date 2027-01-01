@@ -25,9 +25,9 @@ import { isNoApps } from "@/lib/meeting-agenda";
 import { When } from "@/components/ui/live-time";
 import { IconCheck, IconPlus, IconChevronDown, IconChevronUp, IconMic, IconRefresh, IconX } from "@/components/ui/icons";
 import type { GivenPack } from "@/app/api/meetings/[id]/given/route";
-import type { MomView } from "@/lib/mom";
+import type { MomTemplate, MomView } from "@/lib/mom";
 import type { TaskCard } from "@/lib/types";
-import { MomCard } from "@/components/meeting-mom";
+import { MomCard, MomFormatPicker } from "@/components/meeting-mom";
 import { SectionBoundary } from "@/components/section-boundary";
 import { splitNames } from "@/lib/person-match";
 
@@ -81,6 +81,9 @@ export function MeetingFollowUp({
     mom: MomView & { can_edit?: boolean };
   }>(momKey, { enabled: showsFollowUp(finalized, given) });
   const mom = momData?.mom ?? null;
+  // A one-time meeting picks its MOM format here (remembered once the MOM is made); a series has its own.
+  const [picked, setPicked] = useState<MomTemplate | null>(null);
+  const template = meeting.series_id ? mom?.template : (picked ?? mom?.template);
 
   // A closed meeting always has this part: its space is held while it loads, so the page never jumps.
   if (!given) return finalized ? <FollowUpSkeleton mom /> : null;
@@ -97,6 +100,8 @@ export function MeetingFollowUp({
           momFinal={mom?.status === "final"}
           momDraft={!!mom?.draft}
           onMom={refreshMom}
+          template={template}
+          onTemplate={meeting.series_id ? undefined : setPicked}
         />
       </SectionBoundary>
       {momWaiting && <FollowUpSkeleton />}
@@ -115,6 +120,8 @@ export function MeetingFollowUp({
               actionsLeft={given.action_items.filter((it) => !it.task_number && !likelyTask(it, given.tasks)).length}
               decisionsCount={given.decisions?.length ?? 0}
               seriesMeeting={!!meeting.series_id}
+              template={template}
+              onTemplate={meeting.series_id ? undefined : setPicked}
             />
             </div>
           </SectionBoundary>
@@ -153,6 +160,8 @@ function GivenTasksCard({
   momFinal,
   momDraft = false,
   onMom,
+  template,
+  onTemplate,
 }: {
   meeting: MeetingLite;
   seriesName: string | null;
@@ -161,6 +170,9 @@ function GivenTasksCard({
   momFinal: boolean;
   momDraft?: boolean;
   onMom?: () => void;
+  /** The MOM's format (undefined while the MOM loads), and how to pick it (one-time meetings only). */
+  template?: MomTemplate;
+  onTemplate?: (v: MomTemplate) => void;
 }) {
   const key = `/api/meetings/${meeting.id}/given`;
   // Admins and the meeting's MOM editors run the check (every task, who is missing, mark done / open again).
@@ -187,7 +199,7 @@ function GivenTasksCard({
     if (momDraft && !(await askReplace())) return;
     type Res = { mom?: { draft?: { warning?: string | null } | null }; error?: string; code?: string };
     // The MOM's own options (complete-by date, switches) are kept; a draft made meanwhile in another tab is asked about first.
-    const send = (replace: boolean) => postJson<Res>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only", decisions: withDecisions, keep_settings: true, if_no_draft: !replace }, "POST", 125_000);
+    const send = (replace: boolean) => postJson<Res>(`/api/meetings/${meeting.id}/mom`, { action: "make", actions: "only", decisions: withDecisions, ...(onTemplate && template ? { template } : {}), keep_settings: true, if_no_draft: !replace }, "POST", 125_000);
     setMomBusy(true);
     let r = await send(momDraft);
     if (r.status === 409 && r.data?.code === "draft_exists") {
@@ -519,8 +531,14 @@ function GivenTasksCard({
                 )}
               </button>
               <Collapse open={itemsOpen}>
+                  {isAdmin && !data.checked && !momFinal && onTemplate && template && (
+                    <div className="flex flex-col gap-2 border-t border-line/70 bg-canvas/40 px-3 pt-2.5 sm:flex-row sm:items-center">
+                      <p className="min-w-0 flex-1 text-[12px] font-medium text-ink">MOM format</p>
+                      <MomFormatPicker value={template} onChange={onTemplate} disabled={momBusy} />
+                    </div>
+                  )}
                   {isAdmin && !data.checked && !momFinal && (
-                    <div className="flex flex-col gap-2 border-t border-line/70 bg-canvas/40 px-3 py-2.5 sm:flex-row sm:items-center">
+                    <div className={cn("flex flex-col gap-2 bg-canvas/40 px-3 py-2.5 sm:flex-row sm:items-center", !(onTemplate && template) && "border-t border-line/70")}>
                       {momPick ? (
                         <>
                           <p className="min-w-0 flex-1 text-[12px] font-medium text-ink">What should the MOM have?</p>

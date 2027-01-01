@@ -19,13 +19,10 @@ import { useCachedFetch, mutate, dropEverywhere, settleDelete } from "@/lib/clie
 import { postJson, deleteJson } from "@/lib/http";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { SHARED_ORDER_ID } from "@/lib/meeting-agenda";
+import { MOM_FORMATS } from "@/lib/mom-formats";
 import { cn } from "@/lib/cn";
 import { IconPresentation, IconPlus, IconTrash, IconBack, IconUsers, IconApps, IconCheck, IconCalendar, IconFile } from "@/components/ui/icons";
 
-const MOM_FORMATS: { value: "timeline" | "points"; label: string; hint: string; sample: string }[] = [
-  { value: "timeline", label: "With timeline", hint: "Tasks by when they are due: for completion by the next meeting, in progress, on hold, upcoming release.", sample: "InOut\nTasks for Completion by 10/12/2026 (Thursday):\n• Add the overtime column in the Monthly Report." },
-  { value: "points", label: "Discussion points", hint: "No dates: each point as a short topic and what was decided or will be done.", sample: "InOut\nOvertime Configuration: Overtime will be on by default for a new company." },
-];
 import { Dropdown } from "@/components/ui/dropdown";
 import { fmtYmd } from "@/lib/time";
 import { WEEKDAYS, addDays, nextOccurrence } from "@/lib/recur";

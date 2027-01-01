@@ -92,7 +92,7 @@ Deploy = `git push` to `main` (App Hosting automatic rollouts).
 - After a meeting (041): tasks carry `origin_meeting_id` ("Add to meeting"); the meeting page lists them, an admin
   marks the list done (`meetings.tasks_checked_at`), then makes the MOM (`lib/mom.ts`, saved in `meetings.mom`:
   draft → final; members see only a final MOM). Sections come from task state, Gemini only words each line (cached per task).
-  Always app by app (General last); only the meeting's list unless "other open tasks" (include_open, carried ones too) is on; format per series (048 `mom_template`): timeline | points
+  Always app by app (General last); only the meeting's list unless "other open tasks" (include_open, carried ones too) is on; format per series (048 `mom_template`), for a ONE-TIME meeting picked on its page and kept in `mom.template` (no migration; remembered once made): timeline | points
   ("Topic: text", no dates). Signed by the viewer (their name, title, email) when shown, copied or opened in Gmail.
 - Recording action items (041, `lib/transcript/*`, table `recording_transcripts`): NOT a transcript — only tasks/decisions as
   short English points. Opus pulled from the WebM by byte range (seek index) → Ogg → Gemini, 18-min pieces (inline, no upload) all sent at once (one per key) + one text merge (falls back to the pieces' points).
