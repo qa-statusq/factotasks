@@ -1,6 +1,7 @@
 "use client";
 
 import { postJson } from "@/lib/http";
+import { clientDevice } from "@/lib/client-device";
 import { timeoutSignal } from "@/lib/compat";
 
 /**
@@ -159,7 +160,7 @@ async function subscribeAndRegister(reg: ServiceWorkerRegistration, uid?: string
     if (!sub) return subscribeFailure(lastErr);
   }
   const json = sub.toJSON();
-  const { ok, data } = await postJson("/api/push", { endpoint: json.endpoint, keys: json.keys });
+  const { ok, data } = await postJson("/api/push", { endpoint: json.endpoint, keys: json.keys, device: clientDevice() });
   if (ok && uid) lsSet(OK_KEY(uid), `${sub.endpoint}|${Date.now()}`);
   return ok ? null : data?.error || "Couldn't save the subscription.";
 }

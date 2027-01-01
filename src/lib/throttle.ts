@@ -50,7 +50,9 @@ function matcher(spec: string): (ip: string) => boolean {
  * health-check ranges, and whatever XFF_TRUSTED_PROXIES lists (comma-separated addresses or
  * CIDRs — e.g. the app's own load-balancer address if the hosting appends it).
  */
-const PROXY_SPECS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "35.191.0.0/16", "130.211.0.0/22", "::1"];
+const PROXY_SPECS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "35.191.0.0/16", "130.211.0.0/22", "::1",
+  // Google's own front ends (not its cloud customers): App Hosting appends theirs, so every visitor used to look like Google.
+  "64.233.160.0/19", "66.102.0.0/20", "66.249.64.0/19", "72.14.192.0/18", "74.125.0.0/16", "108.177.0.0/17", "142.250.0.0/15", "172.217.0.0/16", "172.253.0.0/16", "173.194.0.0/16", "192.178.0.0/15", "209.85.128.0/17", "216.58.192.0/19", "216.239.32.0/19"];
 let proxyMatchers: ((ip: string) => boolean)[] | null = null;
 function isProxy(ip: string): boolean {
   if (!proxyMatchers) {

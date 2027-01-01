@@ -60,7 +60,8 @@ async function handlePUT(req: NextRequest, { params }: { params: Promise<{ id: s
     if (!r.done) {
       // Size and length so far, so the meeting's card shows a recording that is really happening
       // (every ~30 s: each write moves the change counter that every open tab watches).
-      if (Date.parse(rec.updated_at) < Date.now() - 30_000) {
+      // The first piece is written at once: a row without bytes counts as a recording that never began.
+      if (!rec.size_bytes || Date.parse(rec.updated_at) < Date.now() - 30_000) {
         after(async () => {
           await sb.from("meeting_recordings").update({ size_bytes: r.received, ...(duration != null && Number.isFinite(duration) && duration >= 0 ? { duration_sec: Math.round(duration) } : {}) }).eq("id", id);
         });

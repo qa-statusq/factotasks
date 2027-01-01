@@ -13,6 +13,7 @@ import { SessionProvider, useSession } from "@/components/providers/session-prov
 import { ThemeSync } from "@/lib/theme";
 import { ThemeQuick } from "@/components/theme-picker";
 import { RecorderProvider } from "@/lib/use-recorder";
+import { nameThisDevice } from "@/lib/client-device";
 import { TranscriptRunner } from "@/components/transcript-runner";
 import { ErrorReporter } from "@/components/error-reporter";
 import { RecorderOverlay } from "@/components/recording-controls";
@@ -704,6 +705,10 @@ function BottomBar({ pathname, items }: { pathname: string; items: { href: strin
 /** Recording action items keep moving from any page an ADMIN has open (only admins make them; no requests otherwise). */
 function SignedInRunner() {
   const { me, isAdmin } = useSession();
+  const uid = me?.id;
+  useEffect(() => {
+    if (uid) nameThisDevice(uid);
+  }, [uid]);
   return me && isAdmin ? <TranscriptRunner /> : null;
 }
 

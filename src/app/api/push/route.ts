@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { getSupabase } from "@/lib/supabase";
+import { browserOf } from "@/lib/sessions";
 import { ok, fail, serverError, readJsonObject, withErrors } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ async function handlePOST(req: NextRequest) {
   }
   if (!PUSH_HOSTS.some((re) => re.test(host))) return fail("Unsupported push service");
   if (typeof keys.p256dh !== "string" || typeof keys.auth !== "string" || keys.p256dh.length > 300 || keys.auth.length > 100) return fail("Invalid subscription keys");
-  const ua = (req.headers.get("user-agent") || "").slice(0, 200) || null;
+  const ua = browserOf(req, b.device)?.slice(0, 200) ?? null;
   const { count } = await getSupabase().from("push_subscriptions").select("id", { count: "exact", head: true }).eq("user_id", u.uid).neq("endpoint", endpoint);
   if ((count ?? 0) >= MAX_DEVICES) return fail(`Up to ${MAX_DEVICES} devices per person — turn notifications off on a device you no longer use`);
   const { error } = await getSupabase()

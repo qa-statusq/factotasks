@@ -81,8 +81,10 @@ export interface Capture {
    * came back). The recorded track never changes, so the recorder keeps going. False = nothing swapped.
    */
   swapMic: (mic: MediaStream) => boolean;
-  /** Stops every device and the audio graph. Safe to call twice. */
-  release: () => void;
+  /** The sound graph was put to sleep (a phone call, the screen off): wake it. */
+  wake: () => void;
+  /** Stops every device and the audio graph; `keep` leaves the devices on for the next part. Safe to call twice. */
+  release: (keep?: boolean) => void;
 }
 
 /**
@@ -99,10 +101,10 @@ export function buildCapture(mode: RecordMode, display: MediaStream | null, mic:
   let dest: MediaStreamAudioDestinationNode | null = null;
   let micSource: MediaStreamAudioSourceNode | null = null;
   let released = false;
-  const release = () => {
+  const release = (keep = false) => {
     if (released) return;
     released = true;
-    for (const s of opened) s.getTracks().forEach((t) => t.stop());
+    if (!keep) for (const s of opened) s.getTracks().forEach((t) => t.stop());
     void ctx?.close().catch(() => undefined);
   };
   try {
@@ -139,6 +141,9 @@ export function buildCapture(mode: RecordMode, display: MediaStream | null, mic:
       micMeter,
       systemMeter,
       release,
+      wake() {
+        if (!released && ctx && ctx.state !== "running") void ctx.resume().catch(() => undefined);
+      },
       swapMic(next) {
         const t = liveAudio(next);
         if (released || !ctx || !dest || !t) {

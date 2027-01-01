@@ -221,6 +221,10 @@ T-n"; app groups show the next
 - Recorder: sound always goes through one AudioContext mixer (even one source), so the recorded track never ends; a microphone unplugged
   and plugged back in (or a switched input) is re-opened and swapped in (`capture.swapMic`, `watchMic` in use-recorder: devicechange +
   2 s poll; the mic the recording started with is preferred when it comes back) without stopping the recording.
+- Recording never stops by itself (`lib/use-recorder.ts`, `lib/recorder/*`): only Stop ends it. `FileUpload` (one file's upload, tested alone) never gives up on a passing failure and re-sends the whole file
+  if its row is gone; `LocalCopy` (IndexedDB `ft-recorder`, per person, 7 days) is sent on the next open after the page closed or was killed (`leftBehind`); the screen share ending keeps the microphone
+  recording and offers "Share screen again" (= the next part, a new file); a failed browser recorder restarts as a new part (3 per minute); `keepAwake` holds the Screen Wake Lock (a LOCKED phone still loses the
+  microphone: no web page can prevent it). Causes go to `app_errors` (scope recorder). `expireStaleUploads` asks the storage before removing a row, never goes by `size_bytes`.
 - Store release notes (058 `releases.store_notes`, `lib/release-notes.ts`, `/api/releases/[id]/store-notes`): Gemini writes user-facing
   bullets from the version's done tasks (internal types qa/release/research/marketing never; nothing user-facing = "Bug fixes and performance improvements"; fallback: titles; Android 500 chars), written AUTOMATICALLY on release when none exist (`ensureStoreNotes`, before the chat post and the email; never over hand-written notes); edit / copy in the release sheet; added under the
   "is live" chat announcement. Weekly app digest (`lib/app-digest.ts`): Friday after 17:30 IST from the store-check cron, once per
@@ -323,9 +327,11 @@ T-n"; app groups show the next
   Sign-ins roll: the proxy re-issues a token older than 12 h (7 days from last use). While a meeting is being recorded
   a dead session never leaves the page (`holdSessionEnd`); chunk uploads wait for a new sign-in in another tab.
 - Security rules (audit 2026-12-29; tests `security.test.ts`, `security-account.test.ts`):
-  - Sign-ins end 30 days after they were made (`SESSION_MAX_DAYS`, lib/auth.ts) and after 7 unused days; a token without `sid` is never renewed. New passwords: `lib/password-rules.ts` (10+, not common, not the own name).
+  - Sign-ins end 30 days after they were made, but only once unused for 4 h (never mid-use; hard end at 37 days: `signInOver`, lib/auth.ts), and after 7 unused days; a token without `sid` is never renewed. New passwords: `lib/password-rules.ts` (10+, not common, not the own name).
   - Resetting someone's password, making or adding an admin needs the acting admin's OWN password (`confirmSelf`, lib/reauth.ts, `confirm_password`; 403 when wrong); own password only via /api/auth/password. Admins hear about it (`security.admin`).
-  - A sign-in on a browser without the signed `ft_device` cookie tells the person (`security.device`; can't be switched off).
+  - A sign-in on a browser without the signed `ft_device` cookie tells the person (`security.device`; can't be switched off). A browser already signed in is marked as known by `nameThisDevice` (PATCH /api/auth/sessions).
+  - App Hosting replaces the User-Agent with "Google": the browser's own name is sent by the page (`lib/client-device.ts`, read with `browserOf`), for display only. It also appends Google front-end IPs to
+    X-Forwarded-For: `PROXY_SPECS` (lib/throttle.ts) skips them.
   - Proxy: API writes with Sec-Fetch-Site cross-site / same-site get 403; an uploaded HTML file (`?run=1`) runs only in the viewer's iframe, opened on its own it downloads.
   - Any size read from an uploaded file is bounded before looping or buffering (EBML numbers max 8 bytes). Public pages use `publicLimited`.
   - Approvals send `seen` (requested_at): a request replaced meanwhile answers 409. Members can't move a version with tasks to another platform.

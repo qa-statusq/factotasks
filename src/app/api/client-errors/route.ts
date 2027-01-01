@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAccessUser } from "@/lib/guard";
 import { readCappedBody, withErrors } from "@/lib/api";
 import { rateLimited } from "@/lib/rate-limit";
+import { browserOf } from "@/lib/sessions";
 import { logError } from "@/lib/error-log";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ async function handlePOST(req: Request) {
   if (where) meta.where = where;
   const digest = str(body.digest, 120);
   if (digest) meta.digest = digest;
-  const ua = str(req.headers.get("user-agent"), 300);
+  const ua = browserOf(req, body.ua);
   if (ua) meta.ua = ua;
 
   try {

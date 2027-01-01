@@ -3,12 +3,11 @@ import { readJsonObject, withErrors } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword, verifyPassword, safeEqual } from "@/lib/password";
 import { createSession, setSessionCookie } from "@/lib/auth";
-import { openSession } from "@/lib/sessions";
+import { browserOf, deviceLabel, openSession } from "@/lib/sessions";
 import { rateLimited } from "@/lib/rate-limit";
 import { checkThrottle, registerFailure, clearThrottle, clientIp, reserveAttempt, overLimit, lockIfExceeded, accountKeys } from "@/lib/throttle";
 import { logActivity } from "@/lib/activity";
 import { rememberDevice } from "@/lib/device";
-import { deviceLabel } from "@/lib/sessions";
 import { notifyUsers } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +28,7 @@ const tooMany = (sec: number) => {
 };
 
 async function handlePOST(req: NextRequest) {
-  const { email, password } = await readJsonObject(req);
+  const { email, password, device } = await readJsonObject(req);
   const mail = String(email || "").trim().toLowerCase();
   const pass = String(password || "");
   if (!mail || !pass) {
@@ -86,7 +85,7 @@ async function handlePOST(req: NextRequest) {
       await logActivity({ action: "auth.login_blocked", actor: { id: user.id, email: user.email }, summary: "Sign-in blocked (account deactivated)", ip: clientIp(req) });
       return NextResponse.json({ error: "This account has been deactivated. Ask an admin to re-activate it." }, { status: 403 });
     }
-    const sid = await openSession(user.id, user.token_version ?? 0, req);
+    const sid = await openSession(user.id, user.token_version ?? 0, req, device);
     const token = await createSession({
       uid: user.id,
       role: user.role,
@@ -106,7 +105,7 @@ async function handlePOST(req: NextRequest) {
           kind: "security.device",
           url: "/profile",
           tag: `device:${sid ?? user.id}`,
-          message: `New sign-in to your account: ${deviceLabel(req.headers.get("user-agent"))}. Not you? Change your password now; that signs out every other device`,
+          message: `New sign-in to your account: ${deviceLabel(browserOf(req, device))}. Not you? Change your password now; that signs out every other device`,
         });
       }
       await Promise.all([clearThrottle(keys), sb.from("users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id)]);
@@ -143,7 +142,7 @@ async function handlePOST(req: NextRequest) {
     }
     console.warn("[auth] Bootstrapped admin account from APP_PASSWORD. Remove APP_PASSWORD from the environment after confirming you can sign in.");
     await clearThrottle(keys);
-    const sid = await openSession(created.id, created.token_version ?? 0, req);
+    const sid = await openSession(created.id, created.token_version ?? 0, req, device);
     const token = await createSession({ uid: created.id, role: created.role, email: created.email, tv: created.token_version ?? 0, mc: false, sid });
     await setSessionCookie(token);
     await logActivity({ action: "auth.bootstrap_admin", actor: { id: created.id, email: created.email }, summary: "Created the first admin account", ip: clientIp(req) });

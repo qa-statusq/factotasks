@@ -7,16 +7,19 @@ const st = vi.hoisted(() => ({ sb: null as null | ReturnType<typeof import("../h
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (f: () => unknown) => f() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (st.jar.has(n) ? { name: n, value: st.jar.get(n)! } : undefined), set: (n: string, v: string) => void st.jar.set(n, v) }) }));
 vi.mock("@/lib/supabase", () => ({ getSupabase: () => st.sb!.client }));
-vi.mock("@/lib/guard", () => ({ requireAccessUser: async () => ({ uid: ME, role: "admin", email: "boss@x.test", firstName: "Asha", lastName: "Patel", tv: 0, mc: false }) }));
+vi.mock("@/lib/guard", () => ({ requireAccessUser: async () => ({ uid: ME, sid: "sess-1", role: "admin", email: "boss@x.test", firstName: "Asha", lastName: "Patel", tv: 0, mc: false }) }));
 vi.mock("@/lib/rate-limit", () => ({ rateLimited: async () => st.limited }));
 vi.mock("@/lib/activity", () => ({ logActivity: async () => {} }));
 vi.mock("@/lib/notify", () => ({ notifyUsers: st.notify, adminIds: async () => [ME] }));
 
 import { PATCH } from "@/app/api/users/[id]/route";
 import { POST } from "@/app/api/users/route";
+import { PATCH as nameDevice } from "@/app/api/auth/sessions/route";
 import { rememberDevice } from "@/lib/device";
 import { hashPassword } from "@/lib/password";
-import { createSession, getAuthenticatedUser, invalidateAuthCache } from "@/lib/auth";
+import { createSession, getAuthenticatedUser, invalidateAuthCache, signInOver } from "@/lib/auth";
+import { browserOf, deviceLabel } from "@/lib/sessions";
+import { clientIp } from "@/lib/throttle";
 
 let hash = "";
 let calls: Call[] = [];
@@ -78,13 +81,48 @@ describe("known browsers", () => {
   });
 });
 
-describe("a sign-in ends 30 days after it was made", () => {
-  it("works at 29 days, not at 31", async () => {
+describe("a sign-in ends 30 days after it was made, but never while it is being used", () => {
+  const DAY = 86_400_000;
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  it("in use on day 30 it goes on; after a rest it is over; a week later it is over anyway", async () => {
+    expect(signInOver(ago(29 * DAY), ago(20 * 3600_000))).toBe(false);
+    expect(signInOver(ago(31 * DAY), ago(10 * 60_000))).toBe(false);
+    expect(signInOver(ago(31 * DAY), ago(14 * 3600_000))).toBe(true);
+    expect(signInOver(ago(38 * DAY), ago(1000))).toBe(true);
     st.jar.set("ft_session", await createSession({ uid: "u1", role: "member", email: "a@x.test", tv: 0, mc: false, sid: "s1" }));
-    madeDaysAgo = 29;
+    madeDaysAgo = 31; // last used just now
     expect(await getAuthenticatedUser()).not.toBeNull();
     invalidateAuthCache();
-    madeDaysAgo = 31;
+    madeDaysAgo = 38;
     expect(await getAuthenticatedUser()).toBeNull();
+  });
+});
+
+describe("a browser already signed in names itself once", () => {
+  it("fixes only its own sign-in's \"Google\" name, and signing in there later is no longer news", async () => {
+    const r = await (nameDevice as unknown as (r: Request) => Promise<Response>)(req({ device: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36" }));
+    expect(r.status).toBe(200);
+    const c = calls.find((x) => x.table === "user_sessions" && x.ops[0]?.[0] === "update")!;
+    expect(opArgs(c, "update")?.[0]).toEqual({ user_agent: expect.stringContaining("Windows NT") });
+    expect(c.ops.filter(([op]) => op === "eq").map(([, ...a]) => a.flat())).toEqual([["id", "sess-1"], ["user_id", ME], ["user_agent", "Google"]]);
+    expect(await rememberDevice(ME)).toBe(true);
+  });
+});
+
+describe("naming the browser behind the hosting's own User-Agent", () => {
+  const from = (ua: string) => new Request("http://localhost/", { headers: { "user-agent": ua } });
+  const PHONE = "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
+  it("uses what the page says; junk falls back to the header", () => {
+    expect(deviceLabel(browserOf(from("Google"), PHONE))).toBe("Chrome on Android");
+    expect(deviceLabel(browserOf(from("Google"), PHONE + " FactoTasksApp"))).toBe("FactoTasks app on Android");
+    expect(browserOf(from(PHONE), "<b>me</b>")).toBe(PHONE);
+    expect(browserOf(from(PHONE), { a: 1 })).toBe(PHONE);
+    expect(browserOf(from("Google"), "Mozilla/5.0 " + "x".repeat(900))!.length).toBe(300);
+  });
+  it("the visitor's address is found behind Google's front end", () => {
+    const ip = (xff: string) => clientIp(new Request("http://localhost/", { headers: { "x-forwarded-for": xff } }));
+    expect(ip("203.0.113.9, 64.233.172.10")).toBe("203.0.113.9");
+    expect(ip("1.1.1.1, 203.0.113.9, 192.178.11.2, 169.254.1.1")).toBe("203.0.113.9");
+    expect(ip("34.93.10.10")).toBe("34.93.10.10");
   });
 });

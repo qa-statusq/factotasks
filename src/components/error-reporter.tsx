@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { clientDevice } from "@/lib/client-device";
 
 /**
  * Sends browser-side crashes to /api/client-errors so they reach the server's error
@@ -30,7 +31,7 @@ export function reportClientError(e: unknown, kind: string, where?: string) {
     seen.add(sig);
     sent++;
     const r: Report = { kind, message, stack: cut(err?.stack, 8000), where: cut(where, 120), digest: cut(err?.digest, 120) };
-    const body = JSON.stringify({ ...r, route: window.location.pathname.slice(0, 300) });
+    const body = JSON.stringify({ ...r, route: window.location.pathname.slice(0, 300), ua: cut(clientDevice(), 300) });
     if (body.length > 15_000) return;
     void fetch("/api/client-errors", {
       method: "POST",

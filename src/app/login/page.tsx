@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/misc";
 import { Logo, BrandName } from "@/components/ui/logo";
 import { postJson } from "@/lib/http";
 import { clearAllCache } from "@/lib/client-cache";
+import { clientDevice } from "@/lib/client-device";
 import { IconEye, IconEyeOff, IconCheck } from "@/components/ui/icons";
 
 const POINTS = [
@@ -36,6 +37,7 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [ended, setEnded] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
   // ?signedout / ?expired did their job on the way in (the proxy expired the cookie). Drop them
   // from the address bar so reloading this tab later can't sign out a session made since.
@@ -52,6 +54,8 @@ export default function LoginPage() {
         gone = true;
       };
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the address, which is cleaned right below
+    if (u.searchParams.has("expired")) setEnded(true);
     u.searchParams.delete("signedout");
     u.searchParams.delete("expired");
     window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
@@ -69,7 +73,7 @@ export default function LoginPage() {
     }
     setLoading(true);
     setError("");
-    const { ok, data } = await postJson("/api/auth/login", { email: mail, password });
+    const { ok, data } = await postJson("/api/auth/login", { email: mail, password, device: clientDevice() });
     if (ok) {
       // A different account may have used this tab before — nothing cached may
       // survive into this session.
@@ -95,6 +99,8 @@ export default function LoginPage() {
 
           <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">Welcome back</h1>
           <p className="mt-1.5 text-sm text-ink-muted">Sign in to see your tasks, releases and this week&rsquo;s meeting.</p>
+
+          {ended && <p className="mt-5 rounded-xl border border-line bg-surface px-3.5 py-3 text-[13px] leading-relaxed text-ink-muted">You were signed out. This happens once every 30 days, after 7 days without use, or when a password is changed or a device is signed out.</p>}
 
           <form onSubmit={submit} className="mt-8 flex flex-col gap-4">
             <Field label="Email">

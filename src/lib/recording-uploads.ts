@@ -52,12 +52,15 @@ export async function closeUpload(rec: RecordingRow, durationSec?: number | null
  * recording paused on that wait is never closed under it (its next chunk would get 409).
  */
 const UPLOAD_IDLE_MS = SIGN_IN_WAIT_MS + 5 * 60_000;
-/** A recording that never received a byte within this time never started (the capture was refused or stopped at once). */
-const NEVER_STARTED_MS = 10 * 60_000;
+
+/** The storage forgets an open upload after a week: past that nothing can be closed any more. */
+const UPLOAD_GONE_MS = 8 * 86_400_000;
 
 /**
- * Tidy uploads nobody is feeding any more, so the lists never show a "recording" that is not happening:
- * rows that never received a byte are removed, and rows abandoned mid-way keep what arrived.
+ * Tidy uploads nobody is feeding any more, so the lists never show a "recording" that is not happening. What
+ * counts is what the STORAGE has (closeUpload asks it): nothing arrived = the row is removed, otherwise what
+ * arrived is kept. Never by the row's own size, and never early: a phone that lost its connection in the
+ * first minute is still recording, and taking its row away made the whole recording fail.
  */
 let lastSweep = 0;
 export async function expireStaleUploads(): Promise<void> {
@@ -67,15 +70,17 @@ export async function expireStaleUploads(): Promise<void> {
   lastSweep = Date.now();
   const sb = getSupabase();
   const now = Date.now();
-  const { data: dead } = await sb.from("meeting_recordings").select("id").eq("status", "uploading").eq("size_bytes", 0).lt("created_at", new Date(now - NEVER_STARTED_MS).toISOString()).limit(50);
-  if (dead?.length) await sb.from("meeting_recordings").delete().in("id", dead.map((r) => r.id as string));
-  const { data } = await sb.from("meeting_recordings").select(RECORDING_SELECT).eq("status", "uploading").gt("size_bytes", 0).lt("updated_at", new Date(now - UPLOAD_IDLE_MS).toISOString()).limit(10);
+  const { data } = await sb.from("meeting_recordings").select(RECORDING_SELECT).eq("status", "uploading").lt("updated_at", new Date(now - UPLOAD_IDLE_MS).toISOString()).limit(10);
   for (const row of (data ?? []) as unknown as Record<string, unknown>[]) {
     const rec = shapeRecording(row);
     try {
+      if (!rec.upload_uri) throw new Error("no upload session");
       await closeUpload(rec, rec.duration_sec ?? null);
-    } catch {
-      await sb.from("meeting_recordings").update({ status: "failed", upload_uri: null }).eq("id", rec.id);
+    } catch (e) {
+      // The storage didn't answer: the next sweep tries again, until it can't help any more.
+      // (A lost session is settled inside closeUpload.)
+      if (!rec.upload_uri || now - Date.parse(rec.updated_at) > UPLOAD_GONE_MS) await sb.from("meeting_recordings").update({ status: "failed", upload_uri: null }).eq("id", rec.id).eq("status", "uploading");
+      console.error("[recordings] could not close an abandoned upload:", e);
     }
   }
 }

@@ -25,6 +25,16 @@ export interface RecorderState {
   finishStartedAt: number;
   /** A live problem with the sound while recording ("No sound from your microphone…"); soft = may be fine. */
   warning: { text: string; soft: boolean } | null;
+  /** The shared screen went away; the sound is still being recorded. */
+  shareLost: boolean;
+  /** Nothing can be sent right now (the recording goes on and is kept on the device). */
+  waiting: "network" | "signin" | null;
+  /** The server refused this recording while it runs: it can only be downloaded at the end. */
+  refused: string | null;
+  /** The device paused the recording for a while: what is missing. */
+  gap: string | null;
+  /** The screen is kept on while recording; false = this device won't allow it. */
+  awake: boolean | null;
 }
 
-export const IDLE: RecorderState = { meetingId: null, title: "", mode: "screen", phase: "idle", seconds: 0, recordedBytes: 0, finishProgress: 0, error: null, saved: null, blob: null, note: null, finishStartedAt: 0, warning: null };
+export const IDLE: RecorderState = { meetingId: null, title: "", mode: "screen", phase: "idle", seconds: 0, recordedBytes: 0, finishProgress: 0, error: null, saved: null, blob: null, note: null, finishStartedAt: 0, warning: null, shareLost: false, waiting: null, refused: null, gap: null, awake: null };

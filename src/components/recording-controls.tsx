@@ -7,7 +7,7 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import dynamic from "next/dynamic";
 import { SectionBoundary } from "@/components/section-boundary";
-import { useRecorder, screenRecordingSupported, audioRecordingSupported, type RecordMode, type RecLevels } from "@/lib/use-recorder";
+import { useRecorder, screenRecordingSupported, audioRecordingSupported, type RecordMode, type RecLevels, type RecorderState } from "@/lib/use-recorder";
 import { fmtClock, fmtDuration, recordingLabel } from "@/lib/recordings";
 import { fmtBytes } from "@/lib/format";
 import { istDayKey } from "@/lib/ist";
@@ -230,6 +230,34 @@ function SoundWarning({ text, soft, className, onClose }: { text: string; soft: 
   );
 }
 
+/** The shared screen went away while recording: the sound goes on, the person decides. */
+function ShareLost({ onShare, onStop }: { onShare: () => void; onStop: () => void }) {
+  return (
+    <div role="alert" className="pointer-events-auto w-[26rem] max-w-full rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 shadow-[0_6px_24px_rgba(0,0,0,0.12)]">
+      <p className="flex items-start gap-2 text-[13px] font-semibold">
+        <IconMonitor size={15} className="mt-px shrink-0 text-amber-600" /> Screen sharing stopped
+      </p>
+      <p className="mt-1 text-[12.5px]">Your microphone is still being recorded. Share the screen again to go on with the picture, or stop and save.</p>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <Button size="sm" onClick={onShare}>Share screen again</Button>
+        <Button size="sm" variant="secondary" onClick={onStop}>Stop and save</Button>
+      </div>
+    </div>
+  );
+}
+
+/** The one thing worth saying while recording, the most serious first. */
+function recordingNotice(s: RecorderState): { text: string; soft: boolean } | null {
+  if (s.refused) return { text: `This recording can't be saved to the meeting: ${s.refused}. It goes on, and you can download it when you stop.`, soft: false };
+  if (s.waiting === "signin") return { text: "Your sign-in ended, but the recording goes on. Sign in again in a new tab of this browser and it saves by itself.", soft: false };
+  if (s.gap) return { text: s.gap, soft: false };
+  if (s.warning && !s.warning.soft) return s.warning;
+  if (s.waiting === "network") return { text: "No connection right now. The recording goes on and is kept on this device; it is sent when you are back online.", soft: true };
+  // Laptops keep recording with the screen off; phones don't.
+  if (s.awake === false && window.matchMedia("(pointer: coarse)").matches) return { text: "This device may turn its screen off, which can stop the recording. Turn off battery saver, or touch the screen now and then.", soft: false };
+  return s.warning;
+}
+
 /** A warning's kind without its numbers, so "for 3 min" → "for 4 min" doesn't bring a closed one back. */
 const warningKind = (w: { text: string; soft: boolean } | null) => (w ? `${w.soft}|${w.text.replace(/\d+/g, "#")}` : "");
 
@@ -285,7 +313,7 @@ function useSavingBar(active: boolean, startedAt: number, uploadFraction: number
  *  - on failure: the dialog with Try again and a download of the file.
  */
 export function RecorderOverlay() {
-  const { state, stop, retry, dismiss, begin, cancelCheck, levels } = useRecorder();
+  const { state, stop, shareAgain, retry, dismiss, begin, cancelCheck, levels, closeGap } = useRecorder();
   const pathname = usePathname();
   const presenting = /^\/meetings\/[^/]+\/present$/.test(pathname ?? "");
   useRecordCheckPreload(/^\/meetings\/[^/]+/.test(pathname ?? ""));
@@ -295,10 +323,11 @@ export function RecorderOverlay() {
   const [hold, setHold] = useState(false);
   // The kind of sound warning that was closed: it stays closed until a different warning comes (or this one clears and returns).
   const [closedKind, setClosedKind] = useState("");
-  const kind = warningKind(state.warning);
+  const notice = phase === "recording" ? recordingNotice(state) : null;
+  const kind = warningKind(notice);
   if (!kind && closedKind) setClosedKind("");
-  const warning = state.warning && kind !== closedKind ? state.warning : null;
-  const closeWarning = () => setClosedKind(kind);
+  const warning = notice && kind !== closedKind ? notice : null;
+  const closeWarning = () => (state.gap && notice?.text === state.gap ? closeGap() : setClosedKind(kind));
   const bar = useSavingBar(phase === "finishing", state.finishStartedAt, state.finishProgress / 0.95, state.recordedBytes);
   // The kept file's download link: one URL per file, revoked when the file goes (a blob can be hundreds of MB).
   const blobUrl = useMemo(() => (state.blob ? URL.createObjectURL(state.blob) : null), [state.blob]);
@@ -334,20 +363,24 @@ export function RecorderOverlay() {
   if (phase === "recording") {
     // On the deck its own band shows the time; a sound problem still has to be seen.
     if (presenting)
-      return warning ? (
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
-          <SoundWarning text={warning.text} soft={warning.soft} onClose={closeWarning} className="max-w-[40rem]" />
+      return state.shareLost || warning ? (
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex flex-col items-center gap-2 px-4">
+          {state.shareLost && <ShareLost onShare={() => void shareAgain()} onStop={stop} />}
+          {warning && <SoundWarning text={warning.text} soft={warning.soft} onClose={closeWarning} className="max-w-[40rem]" />}
         </div>
       ) : null;
     return (
       <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4">
+        {state.shareLost && <ShareLost onShare={() => void shareAgain()} onStop={stop} />}
         {warning && <SoundWarning text={warning.text} soft={warning.soft} onClose={closeWarning} className="max-w-[36rem]" />}
+        {/* Phones: locking the phone by hand still cuts the microphone off; no web page can prevent that. */}
+        {!warning && state.mode === "audio" && state.awake && <p className="hidden rounded-full border border-line bg-surface px-3 py-1 text-[12px] text-ink-muted shadow-sm [@media(pointer:coarse)]:block">The screen stays on. Don&rsquo;t lock the phone or leave this page.</p>}
         <div role="status" aria-live="polite" className="pointer-events-auto flex h-10 max-w-full items-center gap-3 rounded-full border border-line bg-surface pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-[0_6px_24px_rgba(0,0,0,0.12)]">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" aria-hidden />
           <span className="shrink-0 font-semibold tabular-nums">{fmtClock(state.seconds)}</span>
           <span className="hidden h-4 w-px shrink-0 bg-line sm:block" aria-hidden />
           <span className="hidden min-w-0 max-w-[34rem] truncate text-ink-muted sm:block" title={state.title}>
-            Recording {state.mode === "audio" ? "audio" : "the screen"} · {state.title}
+            Recording {state.mode === "audio" || state.shareLost ? "audio" : "the screen"} · {state.title}
           </span>
           <LevelWave levels={levels} />
           <span className="hidden w-[4.5rem] shrink-0 text-right tabular-nums text-ink-subtle md:inline">{fmtBytes(state.recordedBytes)}</span>
@@ -376,8 +409,12 @@ export function RecorderOverlay() {
                 <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-line border-t-ink" aria-hidden />
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-semibold leading-tight">Saving recording…</p>
-                  <p className="truncate text-[11.5px] text-ink-subtle">
-                    {fmtDuration(state.seconds)} · {fmtBytes(state.recordedBytes)} · keep this tab open
+                  <p className="text-[11.5px] text-ink-subtle">
+                    {state.waiting === "network"
+                      ? "No connection. It is kept on this device and sent when you are back online."
+                      : state.waiting === "signin"
+                        ? "Your sign-in ended. Sign in again in a new tab and it saves by itself."
+                        : `${fmtDuration(state.seconds)} · ${fmtBytes(state.recordedBytes)} · keep this tab open`}
                   </p>
                 </div>
                 <span className="w-9 text-right text-[11.5px] tabular-nums text-ink-subtle">{pct}%</span>

@@ -149,8 +149,20 @@ export function invalidateAuthCache(uid?: string) {
   for (const k of authCache.keys()) if (k.startsWith(`${uid}:`)) authCache.delete(k);
 }
 
-/** A sign-in ends this long after it was made, however much it is used (7 days when unused). */
+/**
+ * Everyone signs in again once every 30 days (NIST SP 800-63B, AAL1), and after 7 unused days. The 30-day end
+ * waits for a moment when nobody is working: it takes effect only once the sign-in has rested REST_MS, so it
+ * is met when the panel is opened in the morning, never in the middle of a meeting. Someone who never rests is
+ * ended a week later all the same.
+ */
 export const SESSION_MAX_DAYS = 30;
+const SESSION_LAST_DAYS = 37;
+const REST_MS = 4 * 3600_000;
+/** Is a sign-in made at `created`, last used at `seen`, over by age? */
+export function signInOver(created: string, seen: string, now = Date.now()): boolean {
+  const age = now - Date.parse(created);
+  return age > SESSION_LAST_DAYS * 86_400_000 || (age > SESSION_MAX_DAYS * 86_400_000 && now - Date.parse(seen) > REST_MS);
+}
 
 // A session's last_seen is refreshed at most this often (one small write per sign-in).
 const SEEN_EVERY_MS = 5 * 60_000;
@@ -195,7 +207,7 @@ export async function getAuthenticatedUser(): Promise<SessionUser | null> {
       if (sess) {
         if (sess.error) throw new AuthUnavailableError(sess.error);
         if (!sess.data || sess.data.revoked_at) return null;
-        if (Date.now() - Date.parse(sess.data.created_at as string) > SESSION_MAX_DAYS * 86_400_000) return null;
+        if (signInOver(sess.data.created_at as string, sess.data.last_seen as string)) return null;
         if (Date.now() - Date.parse(sess.data.last_seen as string) > SEEN_EVERY_MS) {
           void sb.from("user_sessions").update({ last_seen: new Date().toISOString() }).eq("id", decoded.sid!).then(() => undefined, () => undefined);
         }

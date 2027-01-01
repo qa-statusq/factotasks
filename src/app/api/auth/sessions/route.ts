@@ -6,7 +6,8 @@ import { fail, ok, serverError, readJsonObject, withErrors } from "@/lib/api";
 import { isUuid } from "@/lib/validate";
 import { rateLimited } from "@/lib/rate-limit";
 import { logActivity } from "@/lib/activity";
-import { SESSION_DAYS, deviceLabel, openSession, revokeSessions } from "@/lib/sessions";
+import { rememberDevice } from "@/lib/device";
+import { SESSION_DAYS, browserOf, deviceLabel, openSession, revokeSessions } from "@/lib/sessions";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,26 @@ async function handleGET() {
     // and "Sign out of all other devices" moves it onto a recorded one.
     untracked: !u.sid,
   });
+}
+
+/**
+ * { device } — this browser says what it is, once per sign-in (sent by the app shell). Names sign-ins made while
+ * only the hosting's own "Google" was recorded, and marks the browser as known: it is signed in already, so
+ * signing in on it again later is nothing to warn about.
+ */
+async function handlePATCH(req: NextRequest) {
+  const u = await requireAccessUser();
+  if (u instanceof NextResponse) return u;
+  const limited = await rateLimited(u.uid, "sessions", 30, 60);
+  if (limited) return limited;
+  const { device } = await readJsonObject(req);
+  await rememberDevice(u.uid);
+  const ua = browserOf(req, device);
+  if (u.sid && ua) {
+    const { error } = await getSupabase().from("user_sessions").update({ user_agent: ua }).eq("id", u.sid).eq("user_id", u.uid).eq("user_agent", "Google");
+    if (error) return serverError(error);
+  }
+  return ok();
 }
 
 /** End one of your own sign-ins: ?id=<session>. */
@@ -82,7 +103,7 @@ async function handlePOST(req: NextRequest) {
     return serverError(e);
   }
   if (sid) await sb.from("user_sessions").update({ token_version: nextVersion }).eq("id", sid);
-  else sid = await openSession(u.uid, nextVersion, req);
+  else sid = await openSession(u.uid, nextVersion, req, b.device);
   // Signed-out devices stop getting notifications too; this browser keeps its own.
   {
     let q = sb.from("push_subscriptions").delete().eq("user_id", u.uid);
@@ -95,5 +116,6 @@ async function handlePOST(req: NextRequest) {
 }
 
 export const GET = withErrors(handleGET);
+export const PATCH = withErrors(handlePATCH);
 export const DELETE = withErrors(handleDELETE);
 export const POST = withErrors(handlePOST);
