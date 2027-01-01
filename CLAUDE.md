@@ -327,7 +327,7 @@ T-n"; app groups show the next
   Sign-ins roll: the proxy re-issues a token older than 12 h (7 days from last use). While a meeting is being recorded
   a dead session never leaves the page (`holdSessionEnd`); chunk uploads wait for a new sign-in in another tab.
 - Security rules (audit 2026-12-29; tests `security.test.ts`, `security-account.test.ts`):
-  - Sign-ins end 30 days after they were made, but only once unused for 4 h (never mid-use; hard end at 37 days: `signInOver`, lib/auth.ts), and after 7 unused days; a token without `sid` is never renewed. New passwords: `lib/password-rules.ts` (10+, not common, not the own name).
+  - Sign-ins end 30 days after they were made, but only once unused for 8 h (never mid-use; a tab that never rests ends after day 37 between 2 and 5 at night IST; never during the person's own recording: `signInOver` + `recordingNow`, lib/auth.ts), and after 7 unused days; a token without `sid` is never renewed. New passwords: `lib/password-rules.ts` (10+, not common, not the own name).
   - Resetting someone's password, making or adding an admin needs the acting admin's OWN password (`confirmSelf`, lib/reauth.ts, `confirm_password`; 403 when wrong); own password only via /api/auth/password. Admins hear about it (`security.admin`).
   - A sign-in on a browser without the signed `ft_device` cookie tells the person (`security.device`; can't be switched off). A browser already signed in is marked as known by `nameThisDevice` (PATCH /api/auth/sessions).
   - App Hosting replaces the User-Agent with "Google": the browser's own name is sent by the page (`lib/client-device.ts`, read with `browserOf`), for display only. It also appends Google front-end IPs to

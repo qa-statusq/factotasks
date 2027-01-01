@@ -24,6 +24,8 @@ import { clientIp } from "@/lib/throttle";
 let hash = "";
 let calls: Call[] = [];
 let madeDaysAgo = 1;
+let seenAgo = 0;
+let recording: { data?: unknown; error?: unknown } = {};
 beforeAll(async () => void (hash = await hashPassword("my own words 7")));
 beforeEach(() => {
   st.jar.clear();
@@ -31,9 +33,12 @@ beforeEach(() => {
   invalidateAuthCache();
   calls = [];
   madeDaysAgo = 1;
+  seenAgo = 0;
+  recording = {};
   st.sb = fakeSupabase((c) => {
     calls.push(c);
-    if (c.table === "user_sessions") return { data: { revoked_at: null, last_seen: new Date().toISOString(), created_at: new Date(Date.now() - madeDaysAgo * 86_400_000).toISOString() } };
+    if (c.table === "user_sessions") return { data: { revoked_at: null, last_seen: new Date(Date.now() - seenAgo).toISOString(), created_at: new Date(Date.now() - madeDaysAgo * 86_400_000).toISOString() } };
+    if (c.table === "meeting_recordings") return recording;
     if (c.table !== "users") return {};
     const cols = String(opArgs(c, "select")?.[0] ?? "");
     if (cols === "password_hash") return { data: { password_hash: hash } };
@@ -81,20 +86,56 @@ describe("known browsers", () => {
   });
 });
 
-describe("a sign-in ends 30 days after it was made, but never while it is being used", () => {
-  const DAY = 86_400_000;
-  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-  it("in use on day 30 it goes on; after a rest it is over; a week later it is over anyway", async () => {
-    expect(signInOver(ago(29 * DAY), ago(20 * 3600_000))).toBe(false);
-    expect(signInOver(ago(31 * DAY), ago(10 * 60_000))).toBe(false);
-    expect(signInOver(ago(31 * DAY), ago(14 * 3600_000))).toBe(true);
-    expect(signInOver(ago(38 * DAY), ago(1000))).toBe(true);
-    st.jar.set("ft_session", await createSession({ uid: "u1", role: "member", email: "a@x.test", tv: 0, mc: false, sid: "s1" }));
-    madeDaysAgo = 31; // last used just now
-    expect(await getAuthenticatedUser()).not.toBeNull();
-    invalidateAuthCache();
-    madeDaysAgo = 38;
-    expect(await getAuthenticatedUser()).toBeNull();
+describe("a sign-in ends 30 days after it was made, but never while the person is working", () => {
+  const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  const ist = (d: string) => Date.parse(d + "+05:30");
+  const iso = (n: number) => new Date(n).toISOString();
+  const MADE = ist("2027-01-01T11:00:00");
+
+  it("minute by minute through days 29 to 60, with long breaks: not one sign-out between 9:00 and 23:59", () => {
+    let seen = MADE + 29 * DAY;
+    const ended: string[] = [];
+    for (let now = seen; now < MADE + 60 * DAY; now += MIN) {
+      const h = new Date(now + 5.5 * HOUR).getUTCHours();
+      // At work 9 to midnight, away 11 to 17 for a long meeting elsewhere; the laptop sleeps at night.
+      if (h < 9 || (h >= 11 && h < 17)) continue;
+      if (signInOver(iso(MADE), iso(seen), now)) {
+        ended.push(iso(now));
+        break;
+      }
+      seen = now;
+    }
+    // Over at the first opening after a night's rest, and nowhere else.
+    expect(ended).toEqual([iso(ist("2027-02-01T09:00:00"))]);
+  });
+  it("a tab that never rests: ends only at night, only after day 37", () => {
+    let first = 0;
+    for (let now = MADE; now < MADE + 60 * DAY && !first; now += MIN) if (signInOver(iso(MADE), iso(now - MIN), now)) first = now;
+    expect(iso(first)).toBe(iso(ist("2027-02-08T02:00:00")));
+    for (let h = 5; h < 26; h++) expect(signInOver(iso(MADE), iso(ist("2027-03-01T00:00:00") + h * HOUR - MIN), ist("2027-03-01T00:00:00") + h * HOUR)).toBe(false);
+  });
+  it("the server: in use on day 31 or 50 goes on; rested is over; recording is never over; an unreadable answer is not a sign-out", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: ist("2027-03-01T15:00:00") });
+    try {
+      st.jar.set("ft_session", await createSession({ uid: "u1", role: "member", email: "a@x.test", tv: 0, mc: false, sid: "s1" }));
+      const ask = (days: number, restedHours: number, rec: unknown = { data: [] }) => {
+        invalidateAuthCache();
+        madeDaysAgo = days;
+        seenAgo = restedHours * HOUR;
+        recording = rec as typeof recording;
+        return getAuthenticatedUser();
+      };
+      expect(await ask(31, 0)).not.toBeNull();
+      expect(await ask(50, 5)).not.toBeNull();
+      expect(await ask(31, 9)).toBeNull();
+      expect(await ask(31, 9, { data: [{ id: "r1" }] })).not.toBeNull();
+      await expect(ask(31, 9, { error: { message: "down" } })).rejects.toThrow();
+      vi.setSystemTime(ist("2027-03-02T03:00:00")); // late at night, still recording
+      expect(await ask(50, 0, { data: [{ id: "r1" }] })).not.toBeNull();
+      expect(await ask(50, 0)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

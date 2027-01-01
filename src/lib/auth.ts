@@ -151,17 +151,27 @@ export function invalidateAuthCache(uid?: string) {
 
 /**
  * Everyone signs in again once every 30 days (NIST SP 800-63B, AAL1), and after 7 unused days. The 30-day end
- * waits for a moment when nobody is working: it takes effect only once the sign-in has rested REST_MS, so it
- * is met when the panel is opened in the morning, never in the middle of a meeting. Someone who never rests is
- * ended a week later all the same.
+ * NEVER comes while someone is working: from day 30 on it waits until the sign-in has rested REST_MS, a night's
+ * break, so it is met when the panel is opened in the morning. A tab left open day and night never rests (its
+ * own background checks count as use): after a further week that one ends between 2 and 5 at night, IST.
+ * A running recording is never ended by either (recordingNow).
  */
 export const SESSION_MAX_DAYS = 30;
 const SESSION_LAST_DAYS = 37;
-const REST_MS = 4 * 3600_000;
+const REST_MS = 8 * 3600_000;
 /** Is a sign-in made at `created`, last used at `seen`, over by age? */
 export function signInOver(created: string, seen: string, now = Date.now()): boolean {
   const age = now - Date.parse(created);
-  return age > SESSION_LAST_DAYS * 86_400_000 || (age > SESSION_MAX_DAYS * 86_400_000 && now - Date.parse(seen) > REST_MS);
+  if (!(age > SESSION_MAX_DAYS * 86_400_000)) return false; // also when the date is missing
+  if (now - Date.parse(seen) > REST_MS) return true;
+  const hourIST = new Date(now + 5.5 * 3600_000).getUTCHours();
+  return age > SESSION_LAST_DAYS * 86_400_000 && hourIST >= 2 && hourIST < 5;
+}
+/** Is this person recording a meeting (also one whose phone has been offline for hours)? Asked only when a sign-in is about to end by age. */
+async function recordingNow(uid: string): Promise<boolean> {
+  const { data, error } = await getSupabase().from("meeting_recordings").select("id").eq("recorded_by", uid).eq("status", "uploading").gt("created_at", new Date(Date.now() - 86_400_000).toISOString()).limit(1);
+  if (error) throw new AuthUnavailableError(error); // unknown is not "signed out"
+  return !!data?.length;
 }
 
 // A session's last_seen is refreshed at most this often (one small write per sign-in).
@@ -207,7 +217,7 @@ export async function getAuthenticatedUser(): Promise<SessionUser | null> {
       if (sess) {
         if (sess.error) throw new AuthUnavailableError(sess.error);
         if (!sess.data || sess.data.revoked_at) return null;
-        if (signInOver(sess.data.created_at as string, sess.data.last_seen as string)) return null;
+        if (signInOver(sess.data.created_at as string, sess.data.last_seen as string) && !(await recordingNow(decoded.uid))) return null;
         if (Date.now() - Date.parse(sess.data.last_seen as string) > SEEN_EVERY_MS) {
           void sb.from("user_sessions").update({ last_seen: new Date().toISOString() }).eq("id", decoded.sid!).then(() => undefined, () => undefined);
         }
