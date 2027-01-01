@@ -48,6 +48,14 @@ type MeetingLite = {
 
 
 /**
+ * An open meeting has its agenda to work on: this part starts once it is closed, or as soon as there is
+ * something to work with — a task linked early, or action items / decisions heard in a recording.
+ */
+export function showsFollowUp(finalized: boolean, given: Pick<GivenPack, "tasks" | "action_items" | "decisions"> | null | undefined) {
+  return finalized || !!(given && (given.tasks.length || given.action_items?.length || given.decisions?.length));
+}
+
+/**
  * (041) After a meeting: the tasks people add to it (the check), then its MOM mail.
  *
  *   1. Members add the tasks they were given ("Add a task" here, or by attaching a task to this meeting's series).
@@ -71,13 +79,12 @@ export function MeetingFollowUp({
     useCachedFetch<GivenPack>(givenKey);
   const { data: momData, refresh: refreshMom } = useCachedFetch<{
     mom: MomView & { can_edit?: boolean };
-  }>(momKey, { enabled: finalized || !!given?.tasks.length });
+  }>(momKey, { enabled: showsFollowUp(finalized, given) });
   const mom = momData?.mom ?? null;
 
   // A closed meeting always has this part: its space is held while it loads, so the page never jumps.
   if (!given) return finalized ? <FollowUpSkeleton mom /> : null;
-  // An open meeting has its agenda to work on; this starts once it is closed (or tasks are linked early).
-  if (!finalized && !given.tasks.length) return null;
+  if (!showsFollowUp(finalized, given)) return null;
   const momWaiting = !momData && (finalized || !!given.checked);
   return (
     <>
