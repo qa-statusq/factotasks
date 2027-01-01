@@ -89,7 +89,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     if (e instanceof GeminiError) {
       if (e.status === 429) return NextResponse.json({ error: e.message, retry_after_sec: e.retryAfterSec ?? 30, daily: e.daily }, { status: 429 });
       console.error("[transcript] AI service:", e.status, e.message);
-      return NextResponse.json({ error: e.message, retry_after_sec: 20 }, { status: 503 });
+      return NextResponse.json({ error: e.message, retry_after_sec: e.retryAfterSec ?? 45 }, { status: 503 });
     }
     if (e instanceof DriveError) {
       console.error("[transcript] storage:", e.message);

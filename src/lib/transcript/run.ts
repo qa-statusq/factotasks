@@ -7,7 +7,7 @@ import { parseHead, extractOpus, rangeFor, type OpusTrack } from "./webm-opus";
 import { muxOggOpus, makeOpusHead, isOpusHead } from "./ogg";
 import { LANGUAGE } from "./language";
 import { heardOwners, heardSpeaker, readItem, withoutOwner } from "./owners";
-import { matchPeople, matchPerson, splitNames } from "@/lib/person-match";
+import { matchPeople, matchPerson } from "@/lib/person-match";
 import { safeText } from "@/lib/safe-text";
 import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
 
@@ -16,11 +16,14 @@ import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
  * someone said will be done, new tasks and decisions, as short English points whatever language
  * (Gujarati / Hindi / English) was spoken.
  *
- * The recording is cut into 18-minute pieces and ALL pieces are listened to at the same time (one
- * Gemini request each, spread over the API keys): each gives a short English gist and its points.
- * Then one small text request merges them into the final de-duplicated list (skipped for a
- * one-piece meeting; if it fails, the pieces' own points are the list — it never stalls there).
- * A 1-hour meeting = 4 requests at once + 1 (measured: 3 parts in ~15 s), well inside the free tier.
+ * The recording is cut into 4-minute pieces, listened to four at a time (one Gemini request each,
+ * spread over the API keys). For each the model first writes down what was said, sentence by sentence
+ * (never saved: it only makes it listen to everything), then the topics and the points. 18-minute
+ * pieces without that step gave 5-8 points each and passed over the small remarks.
+ * Then one small text request says which points are the same; the code puts those together, so no
+ * point can get lost there (skipped for a one-piece meeting, or when it fails).
+ * A 1-hour meeting = 15 requests in rounds of four + 1 (the free tier: 20 a day per model and key).
+ * Only the full models listen; a "lite" one is used when they stayed busy for LITE_AFTER tries.
  *
  * Every request has a time budget; a busy or slow model hands over to the next model at once
  * (lib/gemini), and a request that still fails is retried by the next unit (counted, MAX_TRIES).
@@ -28,14 +31,24 @@ import { LIMITS, TASK_TYPES, type TaskType } from "@/lib/domain";
  * right. Units are driven by any open admin tab (components/transcript-runner) and, with no tab
  * open, by the 30-minute cron — nobody has to keep a page open.
  */
-/** 18 minutes: at the recorder's 96 kbps that is ~13 MB, small enough to go inline (no upload step). */
-export const PIECE_SEC = 1080;
+/** 4 minutes: short enough to be written down in full, long enough to keep the number of requests low. */
+export const PIECE_SEC = 240;
+/** A piece also hears this much of the next one, so a point said across the cut is heard whole. */
+const OVERLAP_SEC = 12;
 /** Pieces listened to at the same time in one request. */
 const PARALLEL = 4;
 /** Longest wait for one model's answer on one piece before the next model is asked. */
-const ATTEMPT_MS = 75_000;
+const ATTEMPT_MS = 100_000;
 /** Tries per part before it stops with a clear message (a try = one request on that part). */
-const MAX_TRIES = 5;
+const MAX_TRIES = 12;
+/** From this try on a "lite" model may answer too, so a job always ends. */
+const LITE_AFTER = 10;
+/**
+ * When Google is crowded every ask costs a request of the day's allowance and brings nothing: after a
+ * failed try fewer parts are asked at once, and the next try waits longer (45 s … 10 min).
+ */
+export const partsAtOnce = (tryNo: number) => (tryNo <= 1 ? PARALLEL : tryNo === 2 ? 2 : 1);
+export const busyWaitSec = (tryNo: number) => Math.min(600, 45 * 2 ** Math.max(0, tryNo - 1));
 /** Each request finishes (and saves) inside this — well within the hosting's request limit (300 s). */
 const REQUEST_BUDGET_MS = 210_000;
 /** Audio up to this size goes inline with the request; larger goes through the Files API. */
@@ -208,10 +221,10 @@ async function readHead(fileId: string): Promise<OpusTrack> {
 }
 
 /** One piece of the recording as an Ogg Opus file (null when that stretch holds no sound). */
-async function pieceAudio(rec: TranscribableRecording, i: number, total: number, pieceSec: number): Promise<Uint8Array | null> {
+async function pieceAudio(rec: TranscribableRecording, i: number, total: number, pieceSec: number, overlapSec = 0): Promise<Uint8Array | null> {
   const info = await readHead(rec.drive_file_id);
   const t0 = i * pieceSec * 1000;
-  const t1 = i === total - 1 ? Number.POSITIVE_INFINITY : (i + 1) * pieceSec * 1000;
+  const t1 = i === total - 1 ? Number.POSITIVE_INFINITY : ((i + 1) * pieceSec + overlapSec) * 1000;
   // Read only this piece's bytes, found through the recording's seek index (built once if missing).
   const seek = await readSeekIndex(rec.id);
   let index = seek.index;
@@ -300,7 +313,7 @@ const RULES = [
 
 /** The time index: written first, so the points are picked from an understood meeting. */
 const TOPIC_RULES = [
-  "First write `topics`: EVERY topic discussed in this part, in the order it came up (usually 8–30 per 18 minutes; a new topic whenever the subject changes).",
+  "First write `topics`: EVERY topic discussed in this part, in the order it came up (about one every minute or so; a new topic whenever the subject changes).",
   "- at: when that topic STARTS in this audio, as MM:SS counted from the start of THIS audio part. Be as exact as you can: it is used to jump the recording to that moment.",
   "- topic: 3-8 simple English words naming it, keeping the team's own terms (\"5 star rating prompt in InOut\", \"Play Store listing screenshots\").",
   "- said: 1-2 short English sentences with what was actually said, asked, agreed or decided, with numbers, apps, screens and names as spoken — someone searching later must find it by its words. Start with the subject itself, never with \"The team discussed\".",
@@ -323,6 +336,8 @@ function cleanTopics(raw: unknown, offset: number, length: number): RecordingTop
     const said = safeText(String(o.said ?? "")).trim().slice(0, 500);
     if (!topic && !said) continue;
     const sec = clockSeconds(o.at);
+    // Heard in the overlap: it is the next part's topic.
+    if (sec !== null && sec >= length + 1 && sec <= length + OVERLAP_SEC + 5 && length >= 60) continue;
     const who = heardSpeaker(typeof o.who === "string" ? safeText(o.who) : null);
     out.push({ at: offset + Math.max(0, Math.min(length, sec ?? 0)), topic: topic || said.slice(0, 60), said, who });
   }
@@ -352,13 +367,14 @@ function pieceSystem(info: MeetingInfo): string {
   return [
     "You listen to a recorded meeting of a mobile app team in India.",
     ...LANGUAGE,
-    ...TOPIC_RULES,
-    "Then, from the topics, pick out:",
+    "First write `heard`: EVERYTHING that is said in this part, in order, sentence by sentence, as plain English. Skip nothing, however short: the small remarks are the ones that get lost. Write [unclear] where you can't hear; never guess.",
+    ...TOPIC_RULES.map((l, i) => (i ? l : l.replace("First write", "Then write"))),
+    "Last, go through `heard` line by line and pick out EVERY one of these, however small or passing (a button's place, a colour, a field to hide, a list to make, something to check or send):",
     '- tasks someone was told to do, or said they will do ("you need to…", "this will be done…", "karvanu che", "karna hai"),',
     "- new tasks or follow-ups that came up,",
     "- decisions that were taken.",
     "Ignore only what has nothing to act on: small talk, greetings, pure status reports, repetition.",
-    "A work meeting's part almost always contains several tasks or decisions: every gist line where someone is asked, agrees, plans, promises or decides something becomes a point. Return an empty list ONLY when the part is silent or truly has nothing to act on.",
+    "Every line where someone is asked, agrees, plans, promises or decides something becomes a point of its own; several small changes said together are several points. An idea that was turned down is a decision (\"… will not be done for now\"). How something works today, an opinion or a question nobody answered is not a point. Return an empty list ONLY when the part is silent or truly has nothing to act on.",
     ...RULES,
     "If nothing in this part qualifies, return an empty list of items.",
     ...contextLines(info),
@@ -405,20 +421,21 @@ const TOPIC_LIST = {
   },
 };
 
-/** Per piece: the topics first (understanding + the time index), then the points. */
+/** Per piece: what was said (so nothing is skipped; not saved), the topics (the time index), then the points. */
 const PIECE_SCHEMA = {
   type: "OBJECT",
-  properties: { topics: TOPIC_LIST, items: ITEM_LIST },
-  required: ["topics", "items"],
-  propertyOrdering: ["topics", "items"],
+  properties: { heard: { type: "ARRAY", items: { type: "STRING" } }, topics: TOPIC_LIST, items: ITEM_LIST },
+  required: ["heard", "topics", "items"],
+  propertyOrdering: ["heard", "topics", "items"],
 };
 /** Older recordings: the topics alone (their action items stay as they are). */
 const TOPICS_SCHEMA = { type: "OBJECT", properties: { topics: TOPIC_LIST }, required: ["topics"] };
 
-const ITEMS_SCHEMA = {
+/** The final pass: only WHICH points are the same (by number), never their text. */
+const SAME_SCHEMA = {
   type: "OBJECT",
-  properties: { items: ITEM_LIST },
-  required: ["items"],
+  properties: { groups: { type: "ARRAY", items: { type: "OBJECT", properties: { keep: { type: "INTEGER" }, same: { type: "ARRAY", items: { type: "INTEGER" } } }, required: ["keep", "same"], propertyOrdering: ["keep", "same"] } } },
+  required: ["groups"],
 };
 
 const EMPTY = /^(null|none|unknown|n\/a|-|team|everyone|all)$/i;
@@ -427,10 +444,11 @@ function matchApp(raw: string, apps: string[]): string | null {
   return apps.find((a) => a.toLowerCase() === n) ?? null;
 }
 
+/** Points kept for one recording (a 2-hour meeting gives about 120). */
+const MAX_ITEMS = 300;
 const oneLine = (v: unknown, max: number) => safeText(String(v ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
 
-/** `allowed`: the final list may only keep people the parts really heard. */
-function cleanItems(raw: unknown, info: MeetingInfo, allowed?: Set<string>): Item[] {
+function cleanItems(raw: unknown, info: MeetingInfo): Item[] {
   const list = Array.isArray((raw as { items?: unknown } | null)?.items) ? ((raw as { items: unknown[] }).items as Record<string, unknown>[]) : [];
   const seen = new Set<string>();
   const out: Item[] = [];
@@ -459,8 +477,7 @@ function cleanItems(raw: unknown, info: MeetingInfo, allowed?: Set<string>): Ite
     // them the task (the AI can't tell voices apart, so without those words it is a guess); kept as "A, B".
     const said = oneLine(a?.owner_said, 200);
     const claimed = ownerRaw && !EMPTY.test(ownerRaw) ? matchPeople(ownerRaw, info.people).join(", ") || null : null;
-    const heard = heardOwners(claimed, said);
-    const owner = heard && allowed ? splitNames(heard).filter((n) => allowed.has(n)).join(", ") || null : heard;
+    const owner = heardOwners(claimed, said);
     text = withoutOwner(text, info.people.join(", "));
     const dueRaw = a?.due ? String(a.due).trim().slice(0, 40) : "";
     const kind = a?.kind === "decision" ? "decision" : "task";
@@ -482,7 +499,7 @@ function cleanItems(raw: unknown, info: MeetingInfo, allowed?: Set<string>): Ite
     }
     out.push(item);
   }
-  return out.slice(0, 150);
+  return out.slice(0, MAX_ITEMS);
 }
 
 /* ---------------- one unit of work ---------------- */
@@ -558,8 +575,8 @@ async function finish(id: string, items: Item[]): Promise<Row> {
 }
 
 /** One piece: its audio → the AI → its points, saved (a part with no sound is saved with none). */
-async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: MeetingInfo, deadline: number, slot: number): Promise<void> {
-  const audio = await pieceAudio(rec, i, row.piece_count, row.piece_sec);
+async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: MeetingInfo, deadline: number, slot: number, noLite: boolean): Promise<void> {
+  const audio = await pieceAudio(rec, i, row.piece_count, row.piece_sec, OVERLAP_SEC);
   let items: Item[] = [];
   let gist = "";
   let topics: RecordingTopic[] = [];
@@ -580,20 +597,18 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
       const intro = `Part ${i + 1} of ${row.piece_count} of the meeting${rec.meetingTitle ? ` “${rec.meetingTitle}”` : ""}.`;
       // Parallel parts start on different keys (each key is its own free allowance).
       let used = "";
-      const ask = (avoid: string[]) => generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 8192, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot, avoidModels: avoid, onModel: (m) => (used = m) });
+      const ask = (avoid: string[]) => generateJson<unknown>([{ text: intro }, part], { system: pieceSystem(info), schema: PIECE_SCHEMA, temperature: 0.2, maxOutputTokens: 16_384, attemptMs: ATTEMPT_MS, deadline, keyIndex: fileKey, startKey: slot, avoidModels: avoid, noLite, onModel: (m) => (used = m) });
       const out = await ask([]);
       items = cleanItems(out, info);
       topics = cleanTopics(out, offset, length);
       gist = topicsGist(topics);
-      // A part with real talk but (almost) no points was missed, not empty (seen: 2 of 4 parts of a
-      // 58-minute meeting came back with a gist and no points). Listen once more with another model
-      // and keep the fuller answer; a failure here keeps the first answer.
-      const minutes = pieceMinutes(rec, i, row);
-      if (minutes >= 4 && items.length < Math.max(2, Math.floor(minutes / 6)) && deadline - Date.now() > ATTEMPT_MS / 2) {
+      // Written down far too thinly for its length, or plenty of talk and not one point: the model skipped
+      // through it. Listen once more with another model and keep the fuller answer; a failure keeps the first.
+      if (skippedThrough(out, items.length, pieceMinutes(rec, i, row)) && deadline - Date.now() > ATTEMPT_MS / 2) {
         try {
           const again = await ask(used ? [used] : []);
           const more = cleanItems(again, info);
-          if (more.length > items.length) {
+          if (more.length > items.length || (more.length === items.length && heardWords(again) > heardWords(out))) {
             items = more;
             const t2 = cleanTopics(again, offset, length);
             if (t2.length >= topics.length) {
@@ -612,6 +627,18 @@ async function listenTo(rec: TranscribableRecording, row: Row, i: number, info: 
   await savePiece(rec.id, { i, items, gist, topics, v: PIECE_FORMAT });
 }
 
+/** Words the model wrote down for a piece. */
+function heardWords(raw: unknown): number {
+  const h = (raw as { heard?: unknown } | null)?.heard;
+  return Array.isArray(h) ? h.reduce<number>((n, x) => n + (typeof x === "string" ? x.split(/\s+/).filter(Boolean).length : 0), 0) : 0;
+}
+/** Did the model skip through the piece? (Talk runs at 100+ words a minute; a quiet piece has few words AND no points.) */
+export function skippedThrough(raw: unknown, points: number, minutes: number): boolean {
+  if (minutes < 2) return false;
+  const perMinute = heardWords(raw) / minutes;
+  return points === 0 ? perMinute >= 15 : perMinute < 35;
+}
+
 /** How long piece i of the recording is, in minutes. */
 function pieceMinutes(rec: TranscribableRecording, i: number, row: Row): number {
   const start = i * row.piece_sec;
@@ -628,28 +655,63 @@ function weightiest(errors: unknown[]): unknown {
   );
 }
 
-/** The final list from the parts' points: one quick text request; if that fails for any reason, the parts' own points (never a stall). */
+/**
+ * Puts points the AI called the same together: the kept one's wording, with the owner, due day, app or
+ * details another one had. Only points of one kind, each used once; everything else stays as it is.
+ */
+export function mergeSame(items: Item[], raw: unknown): Item[] {
+  const groups = (raw as { groups?: unknown } | null)?.groups;
+  if (!Array.isArray(groups)) return items;
+  const out: (Item | null)[] = [...items];
+  const used = new Set<number>();
+  for (const g of groups as { keep?: unknown; same?: unknown }[]) {
+    const keep = Number(g?.keep) - 1;
+    const base = items[keep];
+    if (!base || used.has(keep)) continue;
+    const rest = [...new Set((Array.isArray(g.same) ? g.same : []).map((n) => Number(n) - 1))].filter((i) => i !== keep && items[i] && !used.has(i) && (items[i].kind ?? "task") === (base.kind ?? "task"));
+    // A handful at most are ever one point: a longer list means the AI grouped by subject.
+    if (!rest.length || rest.length > 5) continue;
+    const merged: Item = { ...base };
+    for (const i of rest) {
+      const o = items[i];
+      if (!merged.owner && o.owner) Object.assign(merged, { owner: o.owner, ...(o.owner_said ? { owner_said: o.owner_said } : {}) });
+      merged.due = merged.due ?? o.due;
+      merged.app = merged.app ?? o.app;
+      if ((o.description?.length ?? 0) > (merged.description?.length ?? 0)) merged.description = o.description;
+      out[i] = null;
+      used.add(i);
+    }
+    used.add(keep);
+    out[keep] = merged;
+  }
+  return out.filter((x): x is Item => !!x);
+}
+
+/** The final list: the parts' points, with the repeated ones put together (one short text request; without it, all of them). */
 async function finalList(row: Row, info: MeetingInfo, deadline: number): Promise<Item[]> {
   const ordered = [...row.pieces].sort((a, b) => a.i - b.i);
   // Every point re-checked against this meeting's people and apps.
   const all = cleanItems({ items: ordered.flatMap((p) => p.items ?? []) }, info);
   if (row.piece_count <= 1 || all.length <= 1) return all;
-  const gists = ordered.map((p) => (p.gist ? `Part ${p.i + 1}: ${p.gist}` : "")).filter(Boolean).join("\n\n");
-  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.title ? ` | title: ${a.title}` : ""}${a.description ? ` | details: ${a.description.replace(/\s+/g, " ")}` : ""}${a.type ? ` | type: ${a.type}` : ""}${a.scope ? ` | scope: ${a.scope}` : ""}${a.app ? ` | app: ${a.app}` : ""}${a.owner ? ` | owner: ${a.owner} | owner_said: ${a.owner_said}` : ""}${a.due ? ` | due: ${a.due}` : ""}`).join("\n");
+  const points = all.map((a, i) => `${i + 1}. [${a.kind ?? "task"}] ${a.text}${a.due ? ` (due: ${a.due})` : ""}`).join("\n");
   try {
-    const out = await generateJson<unknown>([{ text: `${gists ? `What was said, part by part:\n${gists}\n\n` : ""}Points picked out:\n${points}` }], {
-      system: ["These points were picked out of consecutive parts of ONE meeting (the gists say what was said). Make one final list:", "- combine points that are the same task or decision (keep the most specific wording, title, details, owner and due),", "- fix a point the gists show was misunderstood; add a task or decision the gists clearly contain but the points missed,", "- keep the meeting's order; drop anything that is not a task or a decision.", ...RULES, ...contextLines(info, false)].filter(Boolean).join("\n"),
-      schema: ITEMS_SCHEMA,
-      temperature: 0.1,
-      maxOutputTokens: 10_240,
-      attemptMs: 45_000,
-      deadline: Math.min(deadline, Date.now() + 90_000),
+    const out = await generateJson<unknown>([{ text: points }], {
+      system: [
+        "These numbered points were picked out of consecutive parts of ONE meeting, in order. Find the points that say the SAME thing again: the same work on the same item, or the same decision repeated.",
+        "- keep: the number of the one to keep: the most complete wording; when a later one changes an earlier one (a number, a date, the final choice), the later one.",
+        "- same: the numbers of the others that say that same thing.",
+        "- Points on the same subject that ask for different things are NOT the same (collecting prices and writing a comparison are two). A task and a decision are never the same. When unsure, leave them apart.",
+        "- List only real repeats; no repeats = an empty list.",
+      ].join("\n"),
+      schema: SAME_SCHEMA,
+      temperature: 0,
+      maxOutputTokens: 4096,
+      attemptMs: 30_000,
+      deadline: Math.min(deadline, Date.now() + 75_000),
     });
-    const cleaned = cleanItems(out, info, new Set(all.flatMap((a) => splitNames(a.owner ?? ""))));
-    // Combining repeats shortens the list a little; one that lost most of the points dropped them — keep the parts' points.
-    return cleaned.length >= Math.ceil(all.length * 0.45) ? cleaned : all;
+    return mergeSame(all, out);
   } catch (e) {
-    console.error("[transcript] final list from the AI failed, keeping the parts' points:", e instanceof Error ? e.message : e);
+    console.error("[transcript] finding repeats failed, keeping every point:", e instanceof Error ? e.message : e);
     return all;
   }
 }
@@ -702,8 +764,8 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
     await sb.from("recording_transcripts").update({ error: `[try ${n}/part ${unit}] ${prev && prev.part === unit ? prev.message : ""}`.trim() }).eq("recording_id", rec.id);
     const info = await meetingInfo(rec.meetingId);
     if (todo.length) {
-      const batch = todo.slice(0, PARALLEL);
-      const results = await Promise.allSettled(batch.map((i, slot) => listenTo(rec, row!, i, info, deadline, slot)));
+      const batch = todo.slice(0, partsAtOnce(n));
+      const results = await Promise.allSettled(batch.map((i, slot) => listenTo(rec, row!, i, info, deadline, slot, n < LITE_AFTER)));
       const errors = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => r.reason);
       if (errors.length === batch.length) {
         // Parts refused before anything was sent don't make this a failed try; a real failure among them does.
@@ -728,13 +790,14 @@ export async function step(rec: TranscribableRecording, budgetMs = REQUEST_BUDGE
         if (!pausedUntil(cur) || (pausedUntil(cur) ?? 0) <= Date.now()) await sb.from("recording_transcripts").update({ error: `[paused until ${nextQuotaReset().toISOString()}] ${e.message}` }).eq("recording_id", rec.id).eq("status", "running");
         throw e;
       }
-      // Nothing was sent (every model waiting out its minute): take this try back — a wait, not a failure.
-      if (e instanceof GeminiError && e.skipped && beforeTry !== undefined) {
+      // Every model is waiting out its minute: take this try back — a wait, not a failure.
+      if (e instanceof GeminiError && (e.skipped || e.status === 429) && beforeTry !== undefined) {
         await sb.from("recording_transcripts").update({ error: beforeTry }).eq("recording_id", rec.id).eq("status", "running");
         throw e;
       }
       const prev = tryInfo((await loadTranscript(rec.id).catch(() => null))?.error ?? null);
       if (prev && prev.part === unit) await sb.from("recording_transcripts").update({ error: `[try ${prev.n}/part ${unit}] ${e instanceof GeminiError || e instanceof SaveError ? e.message : "Couldn't read the recording"}` }).eq("recording_id", rec.id).eq("status", "running");
+      if (e instanceof GeminiError && e.status !== 429) e.retryAfterSec = busyWaitSec(prev?.n ?? 1);
       throw e instanceof GeminiError || e instanceof DriveError ? e : new GeminiError(e instanceof SaveError ? e.message : "A connection dropped — it will try again", 503);
     }
     if (e instanceof TranscriptError && e.status === 503) throw e; // already marked failed above (too many tries)

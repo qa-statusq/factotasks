@@ -357,7 +357,7 @@ function TranscriptSheetView({ r, onClose }: { r: Recording; onClose: () => void
           <p className="text-[13px] leading-relaxed text-ink-muted">
             The AI listens to the recording and lists only <b className="text-ink">what has to be done</b> — instructions, &ldquo;this will be done&rdquo;, new tasks — and the <b className="text-ink">decisions</b>, as short English points, whether the meeting was in English, Hindi or Gujarati.
           </p>
-          <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. Usually one to two minutes, even for a long meeting.</p>
+          <p className="text-[12px] text-ink-subtle">It runs in the background: close this and carry on; open it again any time to see how far it is. Usually a few minutes; longer when the free AI service is busy.</p>
           {isAdmin ? (
             <Button onClick={() => start("start")} disabled={busy}>
               {busy ? <Spinner /> : <IconCheck size={14} />} Find action items

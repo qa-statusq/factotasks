@@ -52,29 +52,26 @@ export function renderMom(d: MomDraft, signer: MomSigner): { html: string; text:
   const bold = (topic: string | undefined) => (topic ? `<b>${esc(topic)}:</b> ` : "");
   const plain = (l: { topic?: string; text: string }) => `${l.topic ? `${l.topic}: ` : ""}${l.text}`;
   d.groups.forEach((g, gi) => {
-    // Apps are set apart by a blank line, each under its own bold, underlined name.
+    // Apps are set apart by a blank line, each under its own name on a light bar.
     if (gi > 0) {
       html.push(`<p style="margin:0">&nbsp;</p>`);
       text.push("");
     }
     if (g.app) {
       const app = momHeading(d, gi);
-      html.push(`<p style="margin:14px 0 8px;font-size:15px;font-weight:bold;color:#111">${esc(app)}</p>`);
+      html.push(`<p style="margin:14px 0 8px;padding:7px 10px;font-size:15px;font-weight:bold;color:#1f3864;background-color:#e8eef7">${esc(app)}</p>`);
       text.push(app, "");
     }
     for (const s of g.sections) {
       if (!s.lines.length) continue;
-      if (s.key === "points") {
-        // "• Topic: what was decided / will be done", one bullet each; the parts of a bigger point numbered under it.
-        html.push(`<ul style="margin:0 0 6px;padding-left:22px">${s.lines.map((l) => `<li style="margin:0 0 6px">${bold(l.topic)}${esc(l.text)}${l.subs?.length ? `<ol style="margin:6px 0 0;padding-left:22px">${l.subs.map((x) => `<li style="margin:0 0 4px">${bold(x.topic)}${esc(x.text)}</li>`).join("")}</ol>` : ""}</li>`).join("")}</ul>`);
-        for (const l of s.lines) text.push(`• ${plain(l)}`, ...(l.subs ?? []).map((x, i) => `   ${i + 1}. ${plain(x)}`));
-        text.push("");
-        continue;
+      // "• Topic: what was decided / will be done", one bullet each; the parts of a bigger point numbered under it.
+      if (s.heading) {
+        html.push(`<p style="margin:10px 0 4px;font-weight:bold;color:#1f5fa8">${esc(s.heading)}</p>`);
+        text.push(s.heading);
       }
-      html.push(
-        `<p style="margin:10px 0 2px"><b>${esc(s.heading)}</b></p><ul style="margin:0 0 6px;padding-left:22px">${s.lines.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul>`,
-      );
-      text.push(s.heading, ...s.lines.map((l) => `• ${l.text}`), "");
+      html.push(`<ul style="margin:0 0 8px;padding-left:22px">${s.lines.map((l) => `<li style="margin:0 0 6px">${bold(l.topic)}${esc(l.text)}${l.subs?.length ? `<ol style="margin:6px 0 0;padding-left:22px">${l.subs.map((x) => `<li style="margin:0 0 4px">${bold(x.topic)}${esc(x.text)}</li>`).join("")}</ol>` : ""}</li>`).join("")}</ul>`);
+      for (const l of s.lines) text.push(`• ${plain(l)}`, ...(l.subs ?? []).map((x, i) => `   ${i + 1}. ${plain(x)}`));
+      text.push("");
     }
   });
   html.push(`<p style="margin-top:22px">${points ? "Best Regards" : "Best regards"},<br><b>${esc(signer.name)}</b></p>`);
@@ -527,7 +524,7 @@ export function MomCard({
                   checked={includeDecisions}
                   onChange={setIncludeDecisions}
                   label={`Decisions from the recording (${decisionsCount})`}
-                  description={template === "points" ? "What was decided or agreed, and what was discussed with a clear result, written in with the other points." : "What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."}
+                  description={template === "points" ? "What was decided or agreed, and what was discussed with a clear result, under a Decisions heading for each product." : "What was decided or agreed, under a Decisions heading in each app. Turn on either switch, or both."}
                 />
               )}
             </div>
@@ -625,19 +622,19 @@ export function MomCard({
                         <div className="mb-3 flex items-baseline gap-2 border-b border-line/80 pb-1.5">
                           <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{momHeading(draft, gi)}</h3>
                           <span className="text-[11.5px] text-ink-subtle">
-                            {count} {format === "points" ? (count === 1 ? "point" : "points") : count === 1 ? "task" : "tasks"}
+                            {count} {format === "points" || g.sections.some((s) => s.key === "decisions") ? (count === 1 ? "point" : "points") : count === 1 ? "task" : "tasks"}
                           </span>
                         </div>
                       )}
                       {g.sections.map((s, si) => (
-                        <div key={s.key} className={cn(s.key !== "points" && "mt-3 first:mt-0")}>
+                        <div key={s.key} className="mt-3 first:mt-0">
                           {s.heading && <p className="mb-1 text-[13px] font-semibold text-ink">{s.heading}</p>}
                           <ul className="ml-5 list-disc space-y-1.5 marker:text-ink-subtle">
                             {s.lines.map((l) => (
                               <li key={l.task_id || l.text} className="group pl-0.5">
                                 <span className="inline-flex w-full max-w-full items-start gap-1">
                                   <span className="min-w-0 flex-1">
-                                    {s.key === "points" && !!l.topic && (
+                                    {!!l.topic && (
                                       <>
                                         <EditableText value={l.topic} editable={editable} className="align-top font-semibold after:content-[':']" onSave={(v) => mapLine(gi, si, (ls) => ls.map((x) => (x === l ? { ...x, topic: v.replace(/:+$/, "") } : x)))} />{" "}
                                       </>

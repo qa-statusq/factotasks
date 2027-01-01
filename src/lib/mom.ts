@@ -20,11 +20,12 @@ import { splitMeetingPack, type SplittablePack } from "./meeting-split";
 export type MomActions = "none" | "extra" | "only";
 /*
  * Decisions heard in the recording are a separate switch (decisions: true): each app group gets a
- * "Decisions:" section with them, written as the recording put them (no AI wording). With "only"
+ * "Decisions:" section with them. Both are worded by ONE AI call (lib/mom-minutes), which also finds the
+ * product each is about; left-out points are put back as noted. With "only"
  * they come along with the action items; with decisions alone (actions "none"/"extra" off) they sit
  * next to the tasks. "only" with no action items but decisions on = a MOM of just the decisions.
- * The "points" format has no such section: action items and decisions are written together, as one set of
- * minutes (lib/mom-minutes).
+ * The "points" format shows Decisions first, then Action items; the timeline format puts the action items
+ * in its date sections, the decisions last.
  */
 
 /**
@@ -54,7 +55,7 @@ export interface MomLine {
   text: string;
   /** (points format) The point's short topic, shown in bold before the text. */
   topic?: string;
-  /** (points format) The parts of a bigger point, numbered under it. */
+  /** The parts of a bigger point, numbered under it. */
   subs?: { topic: string; text: string }[];
 }
 export interface MomSection {
@@ -439,53 +440,32 @@ export async function buildMom(meetingId: string, opts: { /** A one-time meeting
   const placed = cards.map((t) => ({ t, k: sectionOf(t, deadline, doneSince, includeDone) })).filter((x): x is { t: TaskCard; k: MomSectionKey } => !!x.k);
   const printed = placed.map((x) => x.t);
 
-  // The recording's action items (things to do; decisions stay in the recording's list), as lines of their own.
-  const actionCards: TaskCard[] = [];
-  // The recording's decisions: per app (General when none), the recording's own words.
-  const decisionsByApp = new Map<string, MomLine[]>();
-  let decisionCount = 0;
-  // The points format: action items and decisions, written together as one set of minutes.
+  // The recording's action items and decisions, in the order they were said: written together as one set of
+  // minutes (lib/mom-minutes), whatever the format.
   const noted: MinutesItem[] = [];
+  /** The day behind a due as noted ("Friday (25 December 2026)" → 2026-12-25). */
+  const dueDay = new Map<string, string>();
   if (actions !== "none" || withDecisions) {
     const { items } = await meetingActionState(meetingId);
     const seen = new Set<string>();
-    if (withDecisions) {
-      for (const it of items) {
-        if (it.kind !== "decision" || !it.text?.trim()) continue;
-        const text = safeText(it.text).replace(/\s+/g, " ").trim().slice(0, 500);
-        const id = `dc-${createHash("sha1").update(text.toLowerCase()).digest("hex").slice(0, 16)}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (tpl === "points") {
-          noted.push({ kind: "decision", text, app: it.app?.trim() || null, owner: null, due: dueWords(it.due ?? null, heldYmd) });
-          decisionCount++;
-          continue;
-        }
-        const app = it.app?.trim() || generalLabel(tpl);
-        decisionsByApp.set(app, [...(decisionsByApp.get(app) ?? []), { task_id: id, number: 0, text: /[.!?]$/.test(text) ? text : `${text}.` }]);
-        decisionCount++;
-      }
-    }
-    for (const it of actions === "none" ? [] : items) {
-      if (it.kind === "decision" || !it.text?.trim()) continue;
+    for (const it of items) {
+      const text = safeText(it.text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+      if (!text) continue;
+      const kind = it.kind === "decision" ? "decision" : "task";
+      if (kind === "decision" ? !withDecisions : actions === "none") continue;
       // "extra": only what nobody added as a task (the same check the meeting page shows as "Looks added").
       // Also skipped: an item that matches a task already printed in this MOM (a carried open task), so nothing shows twice.
-      if (actions === "extra" && (it.task_number || likelyTask(it, givenCards) || likelyTask(it, printed))) continue;
-      const title = (it.title?.trim() || it.text.trim()).slice(0, 300);
-      const id = `ai-${createHash("sha1").update(it.text.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
+      if (kind === "task" && actions === "extra" && (it.task_number || likelyTask(it, givenCards) || likelyTask(it, printed))) continue;
+      const id = `${kind}|${text.toLowerCase()}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      if (tpl === "points") {
-        noted.push({ kind: "task", text: safeText(it.text).trim(), description: it.description?.trim() || null, app: it.app?.trim() || null, owner: it.owner ?? null, due: dueWords(it.due ?? null, heldYmd) });
-        continue;
-      }
-      const due = spokenDue(it.due ?? null, heldYmd);
-      const card = { id, number: 0, title, description: it.description?.trim() || null, status: "todo", priority: "medium", due_date: due, targets: [], general_apps: it.app ? [{ name: it.app }] : [] } as unknown as TaskCard;
-      actionCards.push(card);
-      placed.push({ t: card, k: due ? (due <= deadline ? "due" : "pending") : "unknown" });
+      const due = dueWords(it.due ?? null, heldYmd);
+      const day = spokenDue(it.due ?? null, heldYmd);
+      if (due && day) dueDay.set(due, day);
+      noted.push({ kind, text, description: kind === "task" ? it.description?.trim() || null : null, app: it.app?.trim() || null, owner: kind === "task" ? (it.owner ?? null) : null, due });
     }
   }
-  if (onlyActions && !actionCards.length && !noted.length && !decisionCount)
+  if (onlyActions && !noted.length)
     return release({ error: withDecisions ? "The recording has no action items or decisions to write the MOM from" : "The recording has no action items to write the MOM from", status: 409 } as Fail);
   const GENERAL = generalLabel(tpl);
   const appsOf = (t: TaskCard) => {
@@ -500,7 +480,7 @@ export async function buildMom(meetingId: string, opts: { /** A one-time meeting
   const writeNoted = async () => {
     if (!noted.length) return;
     const [topics, scope] = await Promise.all([minutesTopics(meetingId), minutesApps(meetingId)]);
-    const input = { items: noted, topics, apps: [...new Set([...scope, ...noted.map((n) => n.app).filter((a): a is string => !!a)])], tasks: printed.map((t) => t.title), discussed: withDecisions };
+    const input = { items: noted, topics, apps: [...new Set([...scope, ...noted.map((n) => n.app).filter((a): a is string => !!a)])], tasks: printed.map((t) => t.title), discussed: withDecisions && tpl === "points" };
     const h = minutesHash(input);
     if (state.minutes?.h === h) return void (minutes = state.minutes);
     // Not saved under its hash when the AI couldn't be used: the next make tries again.
@@ -536,45 +516,61 @@ export async function buildMom(meetingId: string, opts: { /** A one-time meeting
     }
   }
   await writing;
-  const notedByApp = new Map<string, MomLine[]>();
+  // Per product: what was decided, and what is to be done by the section it belongs in.
+  const decisionsByApp = new Map<string, MomLine[]>();
+  const todoByApp = new Map<string, { k: MomSectionKey; line: MomLine }[]>();
   for (const p of minutes?.points ?? []) {
     const app = p.app ?? GENERAL;
     const id = `pt-${createHash("sha1").update(`${p.topic}|${p.text}`.toLowerCase()).digest("hex").slice(0, 16)}`;
-    const have = notedByApp.get(app) ?? [];
-    if (!have.some((l) => l.task_id === id)) notedByApp.set(app, [...have, { task_id: id, number: 0, text: p.text, topic: p.topic, ...(p.subs.length ? { subs: p.subs } : {}) }]);
+    // The timeline's lines are plain sentences, as the tasks' are; the points carry their label.
+    const line: MomLine = { task_id: id, number: 0, text: p.text, ...(tpl === "points" ? { topic: p.topic } : {}) };
+    if (p.kind === "decision") {
+      const have = decisionsByApp.get(app) ?? [];
+      if (!have.some((l) => l.task_id === id)) decisionsByApp.set(app, [...have, line]);
+      continue;
+    }
+    const day = p.due.map((d) => dueDay.get(d)).filter((d): d is string => !!d).sort()[0];
+    const have = todoByApp.get(app) ?? [];
+    if (!have.some((x) => x.line.task_id === id)) todoByApp.set(app, [...have, { k: day ? (day <= deadline ? "due" : "pending") : "unknown", line }]);
   }
-  const appNames = new Set([...placed.flatMap((x) => appsOf(x.t)), ...decisionsByApp.keys(), ...notedByApp.keys()]);
+  const appNames = new Set([...placed.flatMap((x) => appsOf(x.t)), ...decisionsByApp.keys(), ...todoByApp.keys()]);
   const fresh = (t: TaskCard) => lines[t.id]?.h === hashOf(t, tpl);
   const textOf = (t: TaskCard) => (fresh(t) ? lines[t.id].t : t.title);
   // Without the AI a point is the title as written, under a topic made of its first words.
   const topicOf = (t: TaskCard) => (fresh(t) && lines[t.id].k ? lines[t.id].k! : t.title.split(/\s+/).slice(0, 4).join(" "));
   const sortTasks = (a: TaskCard, b: TaskCard) => (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.number - b.number;
-  const sectionsFor = (items: { t: TaskCard; k: MomSectionKey }[]): MomSection[] =>
+  const sectionsFor = (items: { t: TaskCard; k: MomSectionKey }[], app: string): MomSection[] =>
     ORDER.map((k) => ({
       key: k,
       heading: heading(k, deadline),
-      lines: items
-        .filter((x) => x.k === k)
-        .map((x) => x.t)
-        .sort(sortTasks)
-        .map((t) => ({ task_id: t.id, number: t.number, text: textOf(t) })),
+      lines: [
+        ...items
+          .filter((x) => x.k === k)
+          .map((x) => x.t)
+          .sort(sortTasks)
+          .map((t): MomLine => ({ task_id: t.id, number: t.number, text: textOf(t) })),
+        ...(todoByApp.get(app) ?? []).filter((x) => x.k === k).map((x) => x.line),
+      ],
     })).filter((x) => x.lines.length > 0);
-  // The points format: one list per app, open work first (in the timeline's order), no headings.
+  // The points format: one list per app, open work first (in the timeline's order). With decisions in the mail
+  // it gets a heading of its own, after theirs; without, there is nothing to tell apart.
+  const todoHeading = decisionsByApp.size ? "Action items:" : "";
   const pointsFor = (items: { t: TaskCard; k: MomSectionKey }[], app: string): MomSection[] => {
     const lines: MomLine[] = [...items]
       .sort((a, b) => ORDER.indexOf(a.k) - ORDER.indexOf(b.k) || sortTasks(a.t, b.t))
       .map((x) => ({ task_id: x.t.id, number: x.t.number, text: textOf(x.t), topic: topicOf(x.t) }));
-    lines.push(...(notedByApp.get(app) ?? []));
-    return lines.length ? [{ key: "points", heading: "", lines }] : [];
+    lines.push(...(todoByApp.get(app) ?? []).map((x) => x.line));
+    return lines.length ? [{ key: "points", heading: todoHeading, lines }] : [];
   };
-  // Always app by app (every app its own heading), tasks on no app last.
+  // Always app by app (every app its own heading), what several share after them, General last.
+  const lastness = (app: string) => (app === GENERAL ? 2 : /^common\b/i.test(app) ? 1 : 0);
   const groups: MomGroup[] = [...appNames]
-    .sort((a, b) => (a === GENERAL ? 1 : b === GENERAL ? -1 : a.localeCompare(b)))
+    .sort((a, b) => lastness(a) - lastness(b) || a.localeCompare(b))
     .map((app) => {
       const items = placed.filter((x) => appsOf(x.t).includes(app));
       const dec = decisionsByApp.get(app);
       const decSection: MomSection[] = dec?.length ? [{ key: "decisions", heading: heading("decisions", deadline), lines: dec }] : [];
-      return { app, sections: [...(tpl === "points" ? pointsFor(items, app) : sectionsFor(items)), ...decSection] };
+      return { app, sections: tpl === "points" ? [...decSection, ...pointsFor(items, app)] : [...sectionsFor(items, app), ...decSection] };
     })
     .filter((g) => g.sections.length > 0);
 
@@ -611,7 +607,7 @@ export async function buildMom(meetingId: string, opts: { /** A one-time meeting
   };
   // Keep only lines of tasks still in the mail, so the cache never grows without bound.
   const keep: Record<string, { h: string; t: string; k?: string }> = {};
-  for (const t of [...cards, ...actionCards]) if (lines[t.id]) keep[t.id] = lines[t.id];
+  for (const t of cards) if (lines[t.id]) keep[t.id] = lines[t.id];
   const makes = { ...(state.makes ?? {}) };
   if (opts.countFor) makes[opts.countFor] = (makes[opts.countFor] ?? 0) + 1;
   const next: MomState = { ...(m.series_id ? {} : { template: tpl }), lines: keep, ...(minutes?.h ? { minutes } : {}), deadline, include_done: includeDone, include_open: includeOpen, include_others: includeOthers, actions, decisions: withDecisions, draft, status: "draft", finalized_at: null, finalized_by: null, updated_at: now, makes, making: null };
@@ -649,10 +645,10 @@ function cleanDraft(raw: unknown, base: MomDraft): MomDraft | null {
         .filter((x) => x && keys.has(x.key))
         .map((x) => ({
           key: x.key,
-          heading: x.key === "points" ? "" : str(x.heading, 160) || heading(x.key, base.deadline),
+          heading: str(x.heading, 160) || heading(x.key, base.deadline),
           lines: (Array.isArray(x.lines) ? x.lines : [])
             .slice(0, 300)
-            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600), ...(x.key === "points" ? { topic: str(l?.topic, 120), ...cleanSubs(l?.subs) } : {}) }))
+            .map((l) => ({ task_id: str(l?.task_id, 64), number: Number(l?.number) || 0, text: str(l?.text, 600), ...(x.key === "points" || l?.topic ? { topic: str(l?.topic, 120) } : {}), ...cleanSubs(l?.subs) }))
             .filter((l) => l.text),
         }))
         .filter((x) => x.lines.length),

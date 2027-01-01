@@ -576,11 +576,11 @@ describe("MOM from the recording: action items and decisions", () => {
   ];
   const shape = (d: MomDraft) => d.groups.map((g) => [g.app, g.sections.map((s) => [s.key, s.heading, s.lines.map((l) => l.text)])]);
 
-  it("action items and decisions: a Decisions section per app, the recording's own words", async () => {
+  it("action items and decisions the AI left out: as noted, a Decisions section per app", async () => {
     rec.items = items();
     const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
     expect(shape(v.draft!)).toEqual([
-      ["Alpha", [["unknown", "Timeline Unknown:", ["Usage points by active licenses (worded)."]], ["decisions", "Decisions:", ["Usage points are counted from active licenses, not all employees."]]]],
+      ["Alpha", [["unknown", "Timeline Unknown:", ["Check the usage points with the active license count."]], ["decisions", "Decisions:", ["Usage points are counted from active licenses, not all employees."]]]],
       ["General Tasks", [["decisions", "Decisions:", ["The next release goes out on Friday."]]]],
     ]);
     expect(v.decisions).toBe(true);
@@ -591,7 +591,7 @@ describe("MOM from the recording: action items and decisions", () => {
   it("action items only: no decisions", async () => {
     rec.items = items();
     const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: false, signer: "Admin" }));
-    expect(shape(v.draft!)).toEqual([["Alpha", [["unknown", "Timeline Unknown:", ["Usage points by active licenses (worded)."]]]]]);
+    expect(shape(v.draft!)).toEqual([["Alpha", [["unknown", "Timeline Unknown:", ["Check the usage points with the active license count."]]]]]);
     expect(v.decisions).toBe(false);
   });
 
@@ -617,22 +617,43 @@ describe("MOM from the recording: action items and decisions", () => {
     expect(r).toMatchObject({ status: 409 });
   });
 
-  it("points format: one set of minutes, without a Decisions heading; nothing noted is lost", async () => {
+  it("points format: Decisions and Action items apart; nothing noted is lost", async () => {
     rec.items = items();
     state.template = "points";
-    vi.mocked(generateJson).mockResolvedValue({ points: [{ from: [1], app: "General", topic: "First Point.", text: "The team will do it", subs: [{ topic: "Part", text: "We will check it." }, { topic: "Other", text: "It is done." }] }], discussed: [] } as never);
+    vi.mocked(generateJson).mockResolvedValue({ points: [{ from: [1], app: "General", topic: "First Point.", text: "The team will do it"}], discussed: [] } as never);
     const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
     const lines = v.draft!.groups.flatMap((g) => g.sections.flatMap((s) => s.lines));
-    expect(v.draft!.groups.flatMap((g) => g.sections.map((s) => s.key)).every((k) => k === "points")).toBe(true);
+    expect(v.draft!.groups.map((g) => [g.app, g.sections.map((s) => s.heading)])).toEqual([["Alpha", ["Decisions:", "Action items:"]], ["General Action Points", ["Decisions:"]]]);
     expect(lines).toHaveLength(items().length); // one written, the rest as noted
-    expect(lines.find((l) => l.topic === "First Point")).toMatchObject({ text: "Do it.", subs: [{ topic: "Part", text: "Check it." }, { topic: "Other", text: "It is done." }] });
+    expect(lines.find((l) => l.topic === "First Point")).toMatchObject({ text: "Do it." });
     expect(lines.some((l) => /\bthe team will\b/i.test(l.text))).toBe(false);
-    // Edited and saved: the parts stay. Made again from the same recording: no second AI call.
-    const edited = ok(await saveDraft(MID, v.draft, v.updated_at));
+    // Edited and saved: the parts of an older draft stay. Made again from the same recording: no second AI call.
+    const subs = [{ topic: "Part", text: "Check it." }, { topic: "Other", text: "It is done." }];
+    const withParts = { ...v.draft!, groups: v.draft!.groups.map((g) => ({ ...g, sections: g.sections.map((x) => ({ ...x, lines: x.lines.map((l) => (l.topic === "First Point" ? { ...l, subs } : l)) })) })) };
+    const edited = ok(await saveDraft(MID, withParts, v.updated_at));
     expect(edited.draft!.groups.flatMap((g) => g.sections.flatMap((s) => s.lines)).find((l) => l.subs)!.subs).toHaveLength(2);
     const calls = vi.mocked(generateJson).mock.calls.length;
     ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
     expect(vi.mocked(generateJson).mock.calls.length).toBe(calls);
+  });
+
+  it("timeline format: the AI's wording under the product it named, by the day that was said", async () => {
+    rec.items = [
+      { kind: "task", text: "Hide extra fields", due: "Friday" },
+      { kind: "task", text: "Move the check-in button" },
+      { kind: "decision", text: "No new modules for now" },
+    ];
+    vi.mocked(generateJson).mockResolvedValue({ points: [
+      { from: [1], app: "Panel Web", topic: "Extra fields", text: "Hide the extra fields on the Shift page."},
+      { from: [2], app: "panel web", topic: "Check-in button", text: "Show the check-in button at the top of the card."},
+      { from: [3], app: "Common for A and B", topic: "New modules", text: "No new modules will be added for now."},
+    ] } as never);
+    const v = ok(await buildMom(MID, { deadline: DEADLINE, actions: "only", decisions: true, signer: "Admin" }));
+    // A group named for one entry only is no group: it goes to General.
+    expect(v.draft!.groups.map((g) => [g.app, g.sections.map((s) => [s.key, s.lines.map((l) => l.text)])])).toEqual([
+      ["Panel Web", [["due", ["Hide the extra fields on the Shift page."]], ["unknown", ["Show the check-in button at the top of the card."]]]],
+      ["General Tasks", [["decisions", ["No new modules will be added for now."]]]],
+    ]);
   });
 
   it("points format when the AI is busy: the points as noted, with a warning", async () => {

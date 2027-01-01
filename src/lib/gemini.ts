@@ -110,6 +110,8 @@ export interface GenerateOptions {
   startKey?: number;
   /** Ask other models first (a second opinion): these go last. */
   avoidModels?: string[];
+  /** Never use the "lite" models: they mishear audio and make points up. Better to wait for a good one. */
+  noLite?: boolean;
   /** Don't start another try with less time than this left (default 12 s — long jobs; quick answers pass ~2 s). */
   minLeftMs?: number;
   /** Told which model gave the answer. */
@@ -150,7 +152,9 @@ const lighter = (t: Think, msg: string): Think | undefined => (t === "minimal" ?
  */
 export async function generate(parts: GeminiPart[], opts: GenerateOptions = {}): Promise<string> {
   const now = Date.now();
-  const all = modelOrder().filter((m) => (missing.get(m) ?? 0) <= now);
+  const order = modelOrder();
+  const good = opts.noLite ? order.filter((m) => !/lite/i.test(m)) : order;
+  const all = (good.length ? good : order).filter((m) => (missing.get(m) ?? 0) <= now);
   const ready = [...all.filter((m) => (busy.get(m) ?? 0) <= now), ...all.filter((m) => (busy.get(m) ?? 0) > now)];
   const avoid = new Set(opts.avoidModels ?? []);
   const models = [...ready.filter((m) => !avoid.has(m)), ...ready.filter((m) => avoid.has(m))];

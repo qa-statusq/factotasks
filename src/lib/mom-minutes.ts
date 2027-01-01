@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { getSupabase } from "./supabase";
-import { generateJson } from "./gemini";
+import { generateJson, modelOrder } from "./gemini";
 import { safeText } from "./safe-text";
 import { NO_APPS_ID } from "./meeting-agenda";
 
 /**
- * The minutes of a recorded meeting in the "points" format, written as ONE piece: the action items and the
- * decisions together, under the app each is about, related ones as sub-points of one point — the way a
- * person writes them. The AI gets what the recording really gave (who was named for it, the due day, what
+ * The minutes of a recorded meeting, for both MOM formats, written as ONE piece: the action items and the
+ * decisions under the product each is about (a listed app, or another one the meeting names, e.g. the website),
+ * each a short label and one or two sentences — the way a person writes them. The AI gets what the recording really gave (who was named for it, the due day, what
  * was said around it); every item it leaves out is put back, so a point can't get lost.
  */
 
@@ -24,16 +24,15 @@ export interface MinutesTopic {
   topic: string;
   said: string;
 }
-export interface MinutesSub {
-  topic: string;
-  text: string;
-}
 export interface MinutesPoint {
+  /** Something to do, or something decided: each has its own heading in the mail. */
+  kind: "task" | "decision";
+  /** The days said for the noted points it covers, as noted. */
+  due: string[];
   /** null = no app (General). */
   app: string | null;
   topic: string;
   text: string;
-  subs: MinutesSub[];
 }
 
 const TEAM = "(?:the|our)\\s+(?:whole\\s+|entire\\s+)?team";
@@ -51,40 +50,39 @@ export const NO_TEAM = `- NEVER write "The team will …", "The team discussed �
 /** The AI's word for "no app". */
 const NONE = "General";
 
-const SYSTEM = `You write the Minutes of Meeting of a mobile app team, as an experienced project lead would write them by hand for a mail. You get the points noted from the recording (numbered) and an index of what was discussed. Write the minutes from them.
+const SYSTEM = `You write the Minutes of Meeting of a software product team, as an experienced project lead would write them by hand for a mail. You get the points noted from the recording (numbered) and an index of what was discussed. Write the minutes from them.
 How to write:
-- One entry per subject: "topic" = 2-5 words in Title Case naming it ("Billing and Subscription", "Punch Performance Testing"), at most five words, no period; "text" = usually two or three clear sentences (20-55 words) that a reader who missed the meeting understands: what was discussed or decided, what will be done and by whom, and the condition, reason, dependency or date when given (a day once: "by Friday, 25 December").
+- One entry per subject: "topic" = 1-4 words naming it, like a label ("Check-in button", "Free plan", "Support ticket types"), no period; "text" = one or two short, clear sentences (usually 10-30 words) that a reader who missed the meeting understands on their own, even without the topic: what exactly, where (screen, report, module), and the condition, reason or day when given (a day once: "by Friday, 25 December").
+- A thing to do starts with its verb ("List the support ticket types that need changes from the backend team.", "Change the colour of the Draft status on the Goal screen."). A decision is written as decided ("Plans will start from 5 employees.", "No separate mobile screens will be built."). Never mix the two: an entry covers only things to do or only decisions.
 ${NO_TEAM}
-- A decision is written as decided ("Deletion will be available to admins only."); a thing to do says what is pending and what happens next. Do not mark which is which.
-- One entry = ONE subject. Merge noted points only when they say the same thing or are steps of the same piece of work. Never join two different subjects in one entry or one topic: documents, APIs, costs, a comparison, migration and testing are each their own entry.
-- When several separate matters belong to one bigger subject (open business decisions waiting for the same meeting, several parts of one feature or one report), write ONE entry whose "text" is a single sentence introducing them ("The following decisions are pending and will be taken in Monday's meeting.") and put each matter in "subs" with its own topic and full text. The introduction must not repeat what the subs say. Only for two or more matters; the other entries have empty subs.
-- "from": the numbers of ALL noted points an entry (its subs included) covers. Every noted point must be covered by exactly one entry. Do not just repeat the first line of a point: bring in what its Details say and, from the index, the reason or the current state. Never drop a detail: numbers, names of people, reports, screens, limits, days. Pad nothing: a small point may stay one sentence.
-- Use the index of discussions only for context (the reason, the current state) of the point it belongs to.
-- "app": decide it for every entry. An entry that concerns a listed app (its screens, reports, APIs, plans, prices, clients, data, billing, tests) goes under that app, even when the point has no "App:" line. People say a short name: a short name that is part of only one listed name means that app. "${NONE}" is only for an entry that concerns none of the listed apps, or several of them equally.
-- Order the entries by importance: pending development and decisions first, small matters last.
-- Plain, professional English with common words; complete sentences; keep the team's own names of screens, reports, features and products. No emojis, no markdown, no "ensure", "leverage", "comprehensive". Never invent anything: no name, date, number or reason that isn't given.`;
+- One entry = ONE subject; most noted points become an entry of their own. Merge only points that say the same thing or are steps of the same piece of work (two or three at most). Never write an entry that sums up several subjects ("Various tasks", "Decisions").
+- "from": the numbers of ALL noted points an entry covers. Every noted point must be covered by exactly one entry. Never drop a detail: numbers, names of people, reports, screens, limits, days. Pad nothing.
+- Two noted points that contradict each other: the later one (the higher number) is what was finally said.
+- Use the index of discussions only for context of the point it belongs to.
+- First "groups": the products or areas these points are about, at most six: the mail is grouped by them, so a mobile app and a website must never be mixed. Then "app" of each entry: the one of them it is about, judged by the screen, page or plan it changes, not by who asked. A listed app (its screens, reports, plans, prices, clients, data, billing, tests) = its exact name from the list; people say a short name: one that is part of only one listed name means that app. Work on another product, a website or web panel that is not listed = a short name for it, as the points say it ("factoHR Web"), written the same way every time. An entry that concerns two of them equally = "Common for <first> and <second>", written the same way every time. "${NONE}" = none of these (people, process, several products).
+- Order the entries of a group by importance, related ones next to each other.
+- Plain, professional English with common words; complete sentences; keep the team's own names of screens, reports, features and products. No emojis, no markdown, no "ensure", "leverage", "comprehensive". Never invent anything: no name, date, number or reason that isn't given, and no purpose added at the end ("to improve visibility") unless a point says it.`;
 
-const WITH_DISCUSSED = `- "discussed": then go through the index of discussions line by line. For each subject with a concrete result (a planned release or date, a state reached, a problem found, a next step) that no entry above tells and that is not in the tasks already in the mail, add an entry here, written the same way. Skip general talk and explanations of how something works. Empty when nothing is left.`;
+const WITH_DISCUSSED = `- "discussed": then go through the index of discussions line by line. For each subject with a concrete result (a planned release or date, a state reached, a problem found, a next step) that no entry above tells and that is not in the tasks already in the mail, add an entry here, written the same way ("kind": "task" for a next step, else "decision"). Skip general talk and explanations of how something works. Empty when nothing is left.`;
 
 const str = { type: "string" };
-const schemaFor = (apps: string[], discussed: boolean) => {
-  const app = { type: "string", enum: [...apps, NONE] };
-  const entry = { app, topic: str, text: str };
+const schemaFor = (discussed: boolean) => {
+  const entry = { app: str, topic: str, text: str };
   const points = {
     type: "array",
     items: {
       type: "object",
-      properties: { from: { type: "array", items: { type: "integer" } }, ...entry, subs: { type: "array", items: { type: "object", properties: { topic: str, text: str }, required: ["topic", "text"] } } },
-      required: ["from", "app", "topic", "text", "subs"],
-      propertyOrdering: ["from", "app", "topic", "text", "subs"],
+      properties: { from: { type: "array", items: { type: "integer" } }, ...entry },
+      required: ["from", "app", "topic", "text"],
+      propertyOrdering: ["from", "app", "topic", "text"],
     },
   };
-  const extra = { type: "array", items: { type: "object", properties: entry, required: ["app", "topic", "text"], propertyOrdering: ["app", "topic", "text"] } };
+  const extra = { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["task", "decision"] }, ...entry }, required: ["kind", "app", "topic", "text"], propertyOrdering: ["kind", "app", "topic", "text"] } };
   return {
     type: "object",
-    properties: { points, ...(discussed ? { discussed: extra } : {}) },
-    required: ["points", ...(discussed ? ["discussed"] : [])],
-    propertyOrdering: ["points", ...(discussed ? ["discussed"] : [])],
+    properties: { groups: { type: "array", items: str }, points, ...(discussed ? { discussed: extra } : {}) },
+    required: ["groups", "points", ...(discussed ? ["discussed"] : [])],
+    propertyOrdering: ["groups", "points", ...(discussed ? ["discussed"] : [])],
   };
 };
 
@@ -99,7 +97,7 @@ export interface MinutesInput {
 }
 
 /** Bumped when the rules change, so saved minutes are written again. */
-const VERSION = 1;
+const VERSION = 2;
 export const minutesHash = (input: MinutesInput) => createHash("sha1").update(`${VERSION}|${JSON.stringify(input)}`).digest("hex").slice(0, 16);
 
 const line = (v: unknown, max: number) => (typeof v === "string" ? safeText(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -111,16 +109,26 @@ const topicOf = (v: unknown) => line(v, 80).replace(/[.:]+$/, "").trim();
 
 /** A noted point as it stands, for when the AI can't be used or left it out. */
 export function plainPoint(it: MinutesItem): MinutesPoint {
-  return { app: it.app, topic: "", text: sentence(it.kind === "decision" ? it.text : it.description || it.text), subs: [] };
+  return { kind: it.kind, due: it.due ? [it.due] : [], app: it.app, topic: "", text: sentence(it.text) };
 }
+
+/** Noted points one entry may put together. */
+const MAX_MERGED = 4;
 
 /** The AI's answer → clean points; whatever it left out is added as noted. */
 export function cleanMinutes(raw: unknown, input: MinutesInput): MinutesPoint[] {
   const answer = (raw ?? {}) as { points?: unknown; discussed?: unknown };
   const rows = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]).slice(0, 150) : []);
+  const groups = new Map<string, string>();
   const appOf = (v: unknown) => {
     const asked = line(v, 120).toLowerCase();
-    return input.apps.find((a) => a.toLowerCase() === asked) ?? null;
+    if (!asked || asked === NONE.toLowerCase()) return null;
+    // Another product or area the meeting named, written one way throughout.
+    const said = line(v, 60);
+    const known = input.apps.find((a) => a.toLowerCase() === asked) ?? groups.get(asked);
+    if (known) return known;
+    groups.set(asked, said);
+    return said;
   };
   const out: MinutesPoint[] = [];
   const covered = new Set<number>();
@@ -129,17 +137,16 @@ export function cleanMinutes(raw: unknown, input: MinutesInput): MinutesPoint[] 
     const text = sentence(p?.text);
     const from = (Array.isArray(p?.from) ? p.from : []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= input.items.length);
     if (!topic || !text || !from.length) continue;
+    // An entry made of many points is a summary, not minutes: its points come back one by one.
+    if (from.length > MAX_MERGED) continue;
     // Said twice: the second entry adds nothing.
     if (from.every((n) => covered.has(n))) continue;
     from.forEach((n) => covered.add(n));
-    const subs = (Array.isArray(p?.subs) ? (p.subs as Record<string, unknown>[]) : [])
-      .slice(0, 20)
-      .map((s) => ({ topic: topicOf(s?.topic), text: sentence(s?.text) }))
-      .filter((s) => s.text);
-    // The app the recording named for these points wins over the AI's choice.
-    const named = [...new Set(from.map((n) => input.items[n - 1].app).filter((a): a is string => !!a))];
-    const app = named.length === 1 ? named[0] : appOf(p?.app);
-    out.push({ app, topic, text, subs });
+    const noted = from.map((n) => input.items[n - 1]);
+    // The app the recording named for ALL of these points wins over the AI's choice.
+    const named = [...new Set(noted.map((n) => n.app))];
+    const app = named.length === 1 && named[0] ? named[0] : appOf(p?.app);
+    out.push({ kind: noted.some((n) => n.kind === "task") ? "task" : "decision", due: [...new Set(noted.map((n) => n.due).filter((d): d is string => !!d))], app, topic, text });
   }
   input.items.forEach((it, i) => {
     if (!covered.has(i + 1)) out.push(plainPoint(it));
@@ -147,9 +154,16 @@ export function cleanMinutes(raw: unknown, input: MinutesInput): MinutesPoint[] 
   for (const p of input.discussed ? rows(answer.discussed) : []) {
     const topic = topicOf(p?.topic);
     const text = sentence(p?.text);
-    if (topic && text && !out.some((x) => x.topic.toLowerCase() === topic.toLowerCase())) out.push({ app: appOf(p?.app), topic, text, subs: [] });
+    if (topic && text && !out.some((x) => x.topic.toLowerCase() === topic.toLowerCase())) out.push({ kind: p?.kind === "task" ? "task" : "decision", due: [], app: appOf(p?.app), topic, text });
   }
-  return out;
+  return withoutStrays(out, input.apps);
+}
+
+/** A group the AI named for a single entry is no group: it goes to General (listed apps always keep theirs). */
+function withoutStrays(points: MinutesPoint[], apps: string[]): MinutesPoint[] {
+  const count = new Map<string, number>();
+  for (const p of points) if (p.app) count.set(p.app, (count.get(p.app) ?? 0) + 1);
+  return points.map((p) => (p.app && !apps.includes(p.app) && (count.get(p.app) ?? 0) < 2 ? { ...p, app: null } : p));
 }
 
 export async function writeMinutes(input: MinutesInput): Promise<MinutesPoint[]> {
@@ -165,7 +179,7 @@ export async function writeMinutes(input: MinutesInput): Promise<MinutesPoint[]>
       .join("\n"),
   );
   const text = [
-    `App list: ${input.apps.length ? input.apps.join("; ") : "none (app is always null)"}`,
+    `App list: ${input.apps.length ? input.apps.join("; ") : "none"}`,
     `Noted points:\n${noted.join("\n")}`,
     input.topics.length ? `Index of discussions, in order:\n${input.topics.map((t) => `- ${t.topic}: ${t.said}`).join("\n").slice(0, 40_000)}` : "",
     input.tasks.length ? `Tasks already in the mail (do not write them again):\n${input.tasks.slice(0, 150).map((t) => `- ${t}`).join("\n")}` : "",
@@ -176,9 +190,11 @@ export async function writeMinutes(input: MinutesInput): Promise<MinutesPoint[]>
     system: input.discussed ? `${SYSTEM}\n${WITH_DISCUSSED}` : SYSTEM,
     temperature: 0.2,
     maxOutputTokens: 16_384,
-    attemptMs: 45_000,
-    deadline: Date.now() + 90_000,
-    schema: schemaFor(input.apps, input.discussed),
+    attemptMs: 32_000,
+    // The full models write it; a "lite" one only when none of them answers.
+    avoidModels: modelOrder().filter((m) => /lite/i.test(m)),
+    deadline: Date.now() + 95_000,
+    schema: schemaFor(input.discussed),
   });
   return cleanMinutes(raw, input);
 }

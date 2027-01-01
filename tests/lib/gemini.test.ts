@@ -42,6 +42,15 @@ describe("generate: skipped key × model pairs", () => {
     expect(e.retryAfterSec).toBeLessThanOrEqual(30);
   });
 
+  it("noLite: a lite model is never asked, even when the others are busy", async () => {
+    vi.stubEnv("GEMINI_FALLBACK_MODELS", "m1,m1-lite");
+    const fetchMock = vi.fn(async () => quota429(false));
+    vi.stubGlobal("fetch", fetchMock);
+    const { generate } = await import("@/lib/gemini");
+    await expect(generate([{ text: "hi" }], { noLite: true })).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("a pair skipped for the day still pauses until the reset", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => quota429(true)));
     const { generate } = await import("@/lib/gemini");
